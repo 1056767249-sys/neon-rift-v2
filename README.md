@@ -1,17 +1,18 @@
 # Neon Rift V2
 
-A 640x480 cyberpunk platform roguelite for Gizlet OS and desktop. Run, jump, shoot, dash, die, bank echoes and return stronger. This first release is a deliberately small playable slice: one agent, one room template, one weapon and the death-to-station loop.
+A 640x480 cyberpunk platform roguelite for Gizlet OS and desktop. Run, jump, shoot, dash, clear rooms, swap weapons, die, bank echoes and return stronger.
 
 The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b717067f6e2`.
 
-## First scope
+## Scope
 
 - One character: R-07, a cyan-visored rift agent.
-- One weapon: pulse pistol with pooled bullets.
+- Three rooms: Neon Street, Lattice and Core Chamber, connected by exit gates.
+- Three weapons: pulse pistol, scatter array and rail lance, found as pickups.
 - Three enemy archetypes: patrol drone, echo wraith and ring-core elite.
-- One room chain: station, combat room, settlement, back to station.
-- Versioned save under `GIZLET_SAVE_DIR`; echoes survive death.
-- Four-corner HUD and A/B-first controls for R36S.
+- Permanent upgrades at the Echo Station: vitality, damage and dash cooldown.
+- Versioned save under `GIZLET_SAVE_DIR`; echoes survive death and v1 saves migrate automatically.
+- Four-corner HUD, hit feedback, health bars, exit prompts and A/B-first controls for R36S.
 
 ## Setup
 
@@ -43,9 +44,9 @@ Gizlet buttons are read through `gizlet-device-input`, which applies the player'
 
 | Gizlet button | Action | Default desktop key |
 | --- | --- | --- |
-| D-pad | Move and aim | Arrow keys / WASD |
-| A | Jump / confirm | Space, Enter, K |
-| B | Fire pulse pistol | Backspace, J |
+| D-pad | Move and aim; Up/Down selects station options | Arrow keys / WASD |
+| A | Jump, confirm, buy upgrade, or enter an open gate | Space, Enter, K |
+| B | Fire the equipped weapon | Backspace, J |
 | Down + B | Slide dash | Down + Backspace |
 | X | EMP burst | I |
 | Start | Pause | P |

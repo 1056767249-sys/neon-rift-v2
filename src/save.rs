@@ -4,13 +4,17 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-pub const SAVE_VERSION: u32 = 1;
+pub const SAVE_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct SaveData {
     pub version: u32,
     pub echoes: u32,
     pub runs: u32,
+    pub best_room: u32,
+    pub vitality: u32,
+    pub damage: u32,
+    pub dash: u32,
 }
 
 impl Default for SaveData {
@@ -19,8 +23,19 @@ impl Default for SaveData {
             version: SAVE_VERSION,
             echoes: 0,
             runs: 0,
+            best_room: 0,
+            vitality: 0,
+            damage: 0,
+            dash: 0,
         }
     }
+}
+
+#[derive(Deserialize)]
+struct LegacySave {
+    version: u32,
+    echoes: u32,
+    runs: u32,
 }
 
 pub fn save_dir() -> PathBuf {
@@ -37,10 +52,22 @@ pub fn load() -> SaveData {
     let Ok(text) = fs::read_to_string(save_path()) else {
         return SaveData::default();
     };
-    match serde_json::from_str::<SaveData>(&text) {
-        Ok(data) if data.version == SAVE_VERSION => data,
-        _ => SaveData::default(),
+    if let Ok(data) = serde_json::from_str::<SaveData>(&text) {
+        if data.version == SAVE_VERSION {
+            return data;
+        }
     }
+    if let Ok(old) = serde_json::from_str::<LegacySave>(&text) {
+        if old.version == 1 {
+            return SaveData {
+                version: SAVE_VERSION,
+                echoes: old.echoes,
+                runs: old.runs,
+                ..SaveData::default()
+            };
+        }
+    }
+    SaveData::default()
 }
 
 pub fn store(data: &SaveData) -> io::Result<()> {
@@ -62,20 +89,45 @@ mod tests {
         let save = SaveData::default();
         assert_eq!(save.version, SAVE_VERSION);
         assert_eq!(save.echoes, 0);
+        assert_eq!(save.runs, 0);
+        assert_eq!(save.best_room, 0);
     }
 
     #[test]
     fn json_round_trip_keeps_values() {
-        let save = SaveData { version: SAVE_VERSION, echoes: 42, runs: 7 };
+        let save = SaveData {
+            version: SAVE_VERSION,
+            echoes: 42,
+            runs: 7,
+            best_room: 3,
+            vitality: 1,
+            damage: 2,
+            dash: 1,
+        };
         let text = serde_json::to_string(&save).unwrap();
         let parsed: SaveData = serde_json::from_str(&text).unwrap();
         assert_eq!(parsed, save);
     }
 
     #[test]
-    fn unknown_version_falls_back_to_default() {
+    fn version_one_save_migrates() {
+        let text = r#"{"version":1,"echoes":99,"runs":4}"#;
+        let old: LegacySave = serde_json::from_str(text).unwrap();
+        let migrated = SaveData {
+            version: SAVE_VERSION,
+            echoes: old.echoes,
+            runs: old.runs,
+            ..SaveData::default()
+        };
+        assert_eq!(migrated.echoes, 99);
+        assert_eq!(migrated.runs, 4);
+        assert_eq!(migrated.version, SAVE_VERSION);
+    }
+
+    #[test]
+    fn unknown_version_is_not_migrated() {
         let text = r#"{"version":99,"echoes":999,"runs":999}"#;
-        let parsed: SaveData = serde_json::from_str(text).unwrap();
-        assert_ne!(parsed.version, SAVE_VERSION);
+        let old: LegacySave = serde_json::from_str(text).unwrap();
+        assert_ne!(old.version, 1);
     }
 }

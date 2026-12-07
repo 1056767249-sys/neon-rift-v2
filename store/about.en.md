@@ -1,26 +1,28 @@
 # Neon Rift V2
 
-Run, jump and shoot through a neon-lit rift room. Dodge the ring-core elite, clear the wave, then fall and wake back at the Echo Station.
+Fight through three connected neon rooms, switch weapons mid-run, and spend banked echoes on permanent upgrades at the Echo Station.
 
 ## What to do
 
-- Press A at the station to enter the rift.
-- Move with the D-pad, aim up or down, jump with A and fire with B.
-- Hold Down and press B to slide through danger.
-- Press X for a short EMP burst that clears nearby bullets.
-- Die or finish the room to bank echoes and return to the station.
+- At the station, use Up/Down to select an option and A to confirm. Enter the rift or buy vitality, damage, or dash upgrades.
+- In combat, use the D-pad to move and aim, A to jump, B to fire, and Down+B to slide.
+- Press X for an EMP burst that clears nearby enemy bullets.
+- Clear every enemy to unlock the exit gate, then walk to the gate and press A to advance.
+- Pick up weapon icons in the first two rooms to switch to the scatter array or rail lance.
+- Die or clear the final room to bank echoes and return to the station.
 
 ## Features
 
-- A compact 640x480 cyberpunk platform shooter.
-- Three enemy archetypes with distinct movement and attacks.
-- Pooled bullets, simple particles and a four-corner HUD.
-- Versioned saves under `GIZLET_SAVE_DIR`.
+- A compact 640x480 cyberpunk platform shooter with three-room progression.
+- Three weapons: pulse pistol, scatter array, and high-damage rail lance.
+- Three enemy archetypes, a ring-core elite, hit feedback, and health bars.
+- Permanent upgrades saved under `GIZLET_SAVE_DIR`, with automatic v1 save migration.
+- Pooled bullets, lightweight particles, and a four-corner HUD.
 - Gizlet button mapping through `gizlet-device-input`.
 
 ## Tips
 
-The pulse pistol fires in your aim direction. The slide gives brief invulnerability. Echoes are the only resource that survives death.
+The slide gives brief invulnerability. The rail lance fires slowly but deals two damage before upgrades. Echoes are the only resource that survives death, so spend them between runs.
 
 ## Credits
 
