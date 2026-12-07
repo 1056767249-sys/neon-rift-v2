@@ -50,7 +50,7 @@ jobs:
             unshare --user --mount --map-root-user true
           fi
           rustup target add aarch64-unknown-linux-gnu
-      - run: ./scripts/dev.sh test
+      - run: bash scripts/dev.sh test
       - uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab
         with:
           bazelisk-cache: true
@@ -66,7 +66,7 @@ jobs:
       - name: Build Gizlet packages
         env:
           GIZLET_RAYLIB_LIB: ${{ github.workspace }}/gizlet-os/bazel-bin/runtime
-        run: ./scripts/dev.sh package
+        run: bash scripts/dev.sh package
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gizlet-packages-gizlet-os
@@ -94,8 +94,8 @@ jobs:
       # Writes this run's version, such as 0.2.1-dev.52, into the runner's gizlet.toml.
       - uses: gizlet/.github/.github/actions/version@latest
       - run: rustup target add x86_64-pc-windows-msvc
-      - run: ./scripts/dev.sh test
-      - run: ./scripts/dev.sh package x86_64-pc-windows-msvc
+      - run: bash scripts/dev.sh test
+      - run: bash scripts/dev.sh package x86_64-pc-windows-msvc
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gizlet-packages-windows
@@ -117,8 +117,8 @@ jobs:
       # Writes this run's version, such as 0.2.1-dev.52, into the runner's gizlet.toml.
       - uses: gizlet/.github/.github/actions/version@latest
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - run: ./scripts/dev.sh test
-      - run: ./scripts/dev.sh package aarch64-apple-darwin x86_64-apple-darwin
+      - run: bash scripts/dev.sh test
+      - run: bash scripts/dev.sh package aarch64-apple-darwin x86_64-apple-darwin
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gizlet-packages-macos

@@ -30,6 +30,7 @@ for target in $targets; do
         echo "zig's glibc headers are missing under $inc" >&2
         exit 1
       }
+      chmod +x "$root/scripts/zig-cc"
       export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="$root/scripts/zig-cc"
       export CC_aarch64_unknown_linux_gnu="$root/scripts/zig-cc"
       export BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_gnu="-isystem $inc/aarch64-linux-gnu -isystem $inc/generic-glibc -isystem $inc/any-linux-any"
