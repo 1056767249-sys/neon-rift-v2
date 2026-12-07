@@ -1,3 +1,18 @@
 #!/bin/sh
 # Zig cc wrapper for cross-compiling the Gizlet OS ARM64 package.
+# Rust's aarch64 target spec passes a GNU-ld-only workaround flag that zig cc
+# does not understand, so drop it before forwarding the remaining arguments.
+set -eu
+
+for arg in "$@"; do
+  case "$arg" in
+    -Wl,--fix-cortex-a53-843419|--fix-cortex-a53-843419)
+      shift
+      continue
+      ;;
+  esac
+  shift
+  set -- "$@" "$arg"
+done
+
 exec zig cc "$@"
