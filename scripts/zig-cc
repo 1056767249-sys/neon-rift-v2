@@ -1,0 +1,3 @@
+#!/bin/sh
+# Zig cc wrapper for cross-compiling the Gizlet OS ARM64 package.
+exec zig cc "$@"

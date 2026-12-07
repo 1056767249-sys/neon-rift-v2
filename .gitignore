@@ -1,0 +1,9 @@
+/target/
+/dist/
+*.gzl
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.tmp
