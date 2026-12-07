@@ -21,6 +21,13 @@ Toolchain versions used here: Rust 1.100.1, Cargo 1.100.1, Python 3.13, CMake 4.
 rustup target add aarch64-unknown-linux-gnu
 ```
 
+On Windows with MinGW, `raylib-sys` needs `libclang.dll` and the MinGW headers. This project's local verification used a NuGet `libclang.runtime.win-x64` DLL and these variables, with `MINGW` pointing at the MinGW root:
+
+```sh
+export LIBCLANG_PATH=/path/to/libclang/directory
+export BINDGEN_EXTRA_CLANG_ARGS="-isystem $MINGW/lib/gcc/x86_64-w64-mingw32/16.2.0/include -isystem $MINGW/lib/gcc/x86_64-w64-mingw32/16.2.0/include-fixed -isystem $MINGW/x86_64-w64-mingw32/include"
+```
+
 ## Commands
 
 | Command | Does |
