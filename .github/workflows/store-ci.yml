@@ -1,8 +1,9 @@
-name: Gizlet CI and Store Release
+name: Gizlet CI (Store release on tag only)
 
-# Pull requests build and test. Every push to main publishes a development
-# release <version>-dev.<run number> to the Store's dev channel; pushing the tag
-# v<version> on main publishes the stable release. Do not add paths filters.
+# Pull requests and pushes to main only build, test and package artifacts.
+# Store upload happens ONLY when a v<version> tag is pushed deliberately, so
+# ordinary development commits can never publish without explicit approval.
+# Do not add paths filters.
 
 on:
   pull_request:
@@ -124,9 +125,9 @@ jobs:
 
   release:
     needs: packages
-    if: >-
-      github.event_name == 'push' ||
-      (github.event_name == 'workflow_dispatch' && (github.ref_type == 'tag' || github.ref == 'refs/heads/main'))
+    # Deliberate tag push is the single Store upload gate. Manual dispatch and
+    # pushes to main intentionally stop after packaging, with no publish step.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
       id-token: write

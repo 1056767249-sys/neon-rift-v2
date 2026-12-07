@@ -1,10 +1,17 @@
+use crate::actor_frames::{ACTOR_SCALE, HERO_COUNT, HERO_NAMES};
+use crate::boss_frames::{BossSheet, BOSS_COUNT, BOSS_SHEETS};
+use crate::platforms::{Material, PlatformSkin};
 use crate::save::SaveData;
 
 pub const SCREEN_W: i32 = 640;
 pub const SCREEN_H: i32 = 480;
-pub const MAX_BULLETS: usize = 160;
+pub const MAX_BULLETS: usize = 260;
 pub const MAX_PARTICLES: usize = 260;
-pub const ROOM_COUNT: usize = 3;
+pub const ROOM_COUNT: usize = 7;
+/// How many combat rooms a single run can clear at most: three fixed
+/// fights, three gamble slots and the boss.  This is what the station's
+/// "best" readout counts, so it is separate from the room count.
+pub const MAX_ROOMS_PER_RUN: u32 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
@@ -28,7 +35,16 @@ impl Rect {
 }
 
 pub fn gate_rect() -> Rect {
-    Rect::new(600.0, 352.0, 24.0, 72.0)
+    Rect::new(596.0, 346.0, 34.0, 78.0)
+}
+
+/// One platform: where it sits and what it is built from.  The material
+/// follows the room; the shape is rolled when the room loads, so the same
+/// room never plays the same way twice.
+#[derive(Clone, Copy, Debug)]
+pub struct Platform {
+    pub rect: Rect,
+    pub skin: PlatformSkin,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -39,6 +55,8 @@ pub struct InputState {
     pub down: bool,
     pub up_pressed: bool,
     pub down_pressed: bool,
+    pub left_pressed: bool,
+    pub right_pressed: bool,
     pub jump: bool,
     pub fire: bool,
     pub dash: bool,
@@ -51,6 +69,12 @@ pub struct InputState {
 pub enum Scene {
     Station,
     Combat,
+    /// Three-card build choice, drawn over the room.
+    Boon,
+    /// Data-coin shop, drawn over the room.
+    Shop,
+    /// Fork picker at an open gate: the run's shape is chosen here.
+    Route,
     Settlement,
     Paused,
 }
@@ -60,48 +84,173 @@ pub enum WeaponKind {
     Pulse,
     Scatter,
     Rail,
+    Triple,
+    Storm,
+    Siege,
+    Edge,
+    Ring,
+    Orb,
+    Beacon,
+}
+
+/// One row of the weapon table.  Everything that differs between guns lives
+/// here, so adding a weapon never means touching the firing code.
+pub struct WeaponSpec {
+    pub label: &'static str,
+    pub cooldown: f32,
+    pub speed: f32,
+    pub damage: i32,
+    /// Fan angles, in radians, one bullet per entry.
+    pub offsets: &'static [f32],
+    /// How the projectile is drawn - see `draw_bullet`.
+    pub style: u8,
 }
 
 impl WeaponKind {
-    pub fn label(self) -> &'static str {
+    pub const ALL: [WeaponKind; 10] = [
+        WeaponKind::Pulse,
+        WeaponKind::Scatter,
+        WeaponKind::Rail,
+        WeaponKind::Triple,
+        WeaponKind::Storm,
+        WeaponKind::Siege,
+        WeaponKind::Edge,
+        WeaponKind::Ring,
+        WeaponKind::Orb,
+        WeaponKind::Beacon,
+    ];
+
+    pub fn index(self) -> usize {
         match self {
-            WeaponKind::Pulse => "PULSE PISTOL",
-            WeaponKind::Scatter => "SCATTER ARRAY",
-            WeaponKind::Rail => "RAIL LANCE",
+            WeaponKind::Pulse => 0,
+            WeaponKind::Scatter => 1,
+            WeaponKind::Rail => 2,
+            WeaponKind::Triple => 3,
+            WeaponKind::Storm => 4,
+            WeaponKind::Siege => 5,
+            WeaponKind::Edge => 6,
+            WeaponKind::Ring => 7,
+            WeaponKind::Orb => 8,
+            WeaponKind::Beacon => 9,
         }
+    }
+
+    pub fn spec(self) -> &'static WeaponSpec {
+        &WEAPONS[self.index()]
+    }
+
+    pub fn label(self) -> &'static str {
+        self.spec().label
+    }
+
+    pub fn style(self) -> u8 {
+        self.spec().style
     }
 
     fn cooldown(self) -> f32 {
-        match self {
-            WeaponKind::Pulse => 0.16,
-            WeaponKind::Scatter => 0.34,
-            WeaponKind::Rail => 0.50,
-        }
+        self.spec().cooldown
     }
 
     fn speed(self) -> f32 {
-        match self {
-            WeaponKind::Pulse => 430.0,
-            WeaponKind::Scatter => 360.0,
-            WeaponKind::Rail => 560.0,
-        }
+        self.spec().speed
     }
 
-    fn damage_bonus(self) -> i32 {
-        match self {
-            WeaponKind::Pulse | WeaponKind::Scatter => 0,
-            WeaponKind::Rail => 1,
-        }
+    pub fn damage_bonus(self) -> i32 {
+        self.spec().damage
     }
 
     fn offsets(self) -> &'static [f32] {
-        match self {
-            WeaponKind::Pulse => &[0.0],
-            WeaponKind::Scatter => &[-0.20, 0.0, 0.20],
-            WeaponKind::Rail => &[0.0],
-        }
+        self.spec().offsets
     }
 }
+
+/// Style tag for hostile projectiles; out of range on purpose so it never
+/// collides with a weapon style.
+pub const ENEMY_STYLE: u8 = 255;
+
+/// Indexed by `WeaponKind::index`, so keep the order in sync with the enum.
+pub static WEAPONS: [WeaponSpec; 10] = [
+    WeaponSpec {
+        label: "脉冲手枪",
+        cooldown: 0.16,
+        speed: 430.0,
+        damage: 0,
+        offsets: &[0.0],
+        style: 0,
+    },
+    WeaponSpec {
+        label: "霓虹霰弹",
+        cooldown: 0.36,
+        speed: 350.0,
+        damage: 0,
+        offsets: &[-0.22, -0.07, 0.07, 0.22],
+        style: 1,
+    },
+    WeaponSpec {
+        label: "穿甲长枪",
+        cooldown: 0.50,
+        speed: 620.0,
+        damage: 1,
+        offsets: &[0.0],
+        style: 2,
+    },
+    WeaponSpec {
+        label: "三联重炮",
+        cooldown: 0.46,
+        speed: 330.0,
+        damage: 1,
+        offsets: &[-0.10, 0.0, 0.10],
+        style: 3,
+    },
+    WeaponSpec {
+        label: "紫电风暴",
+        cooldown: 0.09,
+        speed: 470.0,
+        damage: 0,
+        offsets: &[0.0],
+        style: 4,
+    },
+    WeaponSpec {
+        label: "裂地重炮",
+        cooldown: 0.64,
+        speed: 290.0,
+        damage: 2,
+        offsets: &[-0.07, 0.07],
+        style: 5,
+    },
+    WeaponSpec {
+        label: "幻光刃",
+        cooldown: 0.26,
+        speed: 400.0,
+        damage: 1,
+        offsets: &[0.0],
+        style: 6,
+    },
+    WeaponSpec {
+        label: "回旋环刃",
+        cooldown: 0.40,
+        speed: 380.0,
+        damage: 1,
+        offsets: &[0.0],
+        style: 7,
+    },
+    WeaponSpec {
+        label: "磁轨球",
+        cooldown: 0.55,
+        speed: 310.0,
+        damage: 1,
+        offsets: &[0.0],
+        style: 8,
+    },
+    WeaponSpec {
+        label: "相位光塔",
+        cooldown: 0.30,
+        speed: 660.0,
+        damage: 1,
+        offsets: &[0.0],
+        style: 9,
+    },
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StationChoice {
@@ -132,24 +281,517 @@ impl StationChoice {
 
     pub fn label(self) -> &'static str {
         match self {
-            StationChoice::EnterRift => "ENTER THE RIFT",
-            StationChoice::Vitality => "VITALITY +1",
-            StationChoice::Damage => "DAMAGE +1",
-            StationChoice::Dash => "DASH COOLDOWN -0.08",
+            StationChoice::EnterRift => "进入裂隙",
+            StationChoice::Vitality => "生命上限 +1",
+            StationChoice::Damage => "伤害 +1",
+            StationChoice::Dash => "闪避冷却 -8%",
         }
     }
+}
+
+/// Six floor drops.  Each one is a small, single-purpose reward: none of them
+/// changes the weapon, so picking loot up never hides the gun you are holding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropKind {
+    /// Blue pad: skill and dash come back instantly.
+    Pad,
+    /// Violet shard: straight echoes.
+    Shard,
+    /// Datacard: permanent +1 damage for this run.
+    Card,
+    /// Medkit: restores health.
+    Medkit,
+    /// Shield cell: refills the shield layer.
+    Cell,
+    /// Meltdown disc: a room-wide shock that damages everything on screen.
+    Meltdown,
+}
+
+impl DropKind {
+    #[allow(dead_code)]
+    pub const ALL: [DropKind; 6] = [
+        DropKind::Pad,
+        DropKind::Shard,
+        DropKind::Card,
+        DropKind::Medkit,
+        DropKind::Cell,
+        DropKind::Meltdown,
+    ];
+
+    pub fn index(self) -> usize {
+        match self {
+            DropKind::Pad => 0,
+            DropKind::Shard => 1,
+            DropKind::Card => 2,
+            DropKind::Medkit => 3,
+            DropKind::Cell => 4,
+            DropKind::Meltdown => 5,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DropKind::Pad => "能量垫",
+            DropKind::Shard => "晶核",
+            DropKind::Card => "数据卡",
+            DropKind::Medkit => "急救包",
+            DropKind::Cell => "护盾电池",
+            DropKind::Meltdown => "熔核",
+        }
+    }
+
+    /// Halo colour, so the six drops read apart at 21 px on a dark floor.
+    pub fn glow(self) -> (u8, u8, u8) {
+        match self {
+            DropKind::Pad => (32, 224, 236),
+            DropKind::Shard => (168, 108, 255),
+            DropKind::Card => (150, 210, 255),
+            DropKind::Medkit => (255, 92, 110),
+            DropKind::Cell => (56, 168, 255),
+            DropKind::Meltdown => (255, 156, 56),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Drop {
+    pub active: bool,
+    pub kind: DropKind,
+    pub rect: Rect,
+    pub phase: f32,
+}
+
+impl Drop {
+    pub fn new(kind: DropKind, x: f32, y: f32) -> Self {
+        Self {
+            active: true,
+            kind,
+            rect: Rect::new(x, y, 26.0, 26.0),
+            phase: 0.0,
+        }
+    }
+}
+
+/// A run walks a seven-slot route with three forks.  Two forks are rests, one
+/// is a gamble, and the last slot is always the boss: the shape of a run is
+/// decided while playing instead of being a fixed table.
+pub const NODE_COUNT: usize = 7;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeKind {
+    /// Timed waves of trash plus two elites on the last wave.
+    Combat,
+    /// Three-way build choice.
+    Boon,
+    /// Spend data coins.
+    Shop,
+    /// Short, mean waves paid at double, with the shield stripped on entry.
+    Risk,
+    /// Three elites and a small escort, as the run's climax.
+    Elite,
+    /// One boss, one gauge, and the run's last door.
+    Boss,
+}
+
+impl NodeKind {
+    pub fn is_combat(self) -> bool {
+        matches!(
+            self,
+            NodeKind::Combat | NodeKind::Risk | NodeKind::Elite | NodeKind::Boss
+        )
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            NodeKind::Combat => "战斗节点",
+            NodeKind::Boon => "增幅节点",
+            NodeKind::Shop => "补给站",
+            NodeKind::Risk => "风险节点",
+            NodeKind::Elite => "精英节点",
+            NodeKind::Boss => "首领节点",
+        }
+    }
+}
+
+/// One slot on the route.  A fixed slot repeats the same kind twice so the
+/// fork screen and the route bar can treat every slot the same way.
+#[derive(Clone, Copy, Debug)]
+pub struct RouteSlot {
+    pub options: [NodeKind; 2],
+    /// Background theme this slot borrows, so a rest stop still sits in the
+    /// same city as the fight before it.
+    pub room: usize,
+}
+
+impl RouteSlot {
+    const fn fixed(kind: NodeKind, room: usize) -> Self {
+        Self {
+            options: [kind, kind],
+            room,
+        }
+    }
+
+    const fn fork(a: NodeKind, b: NodeKind, room: usize) -> Self {
+        Self {
+            options: [a, b],
+            room,
+        }
+    }
+
+    pub fn is_fork(self) -> bool {
+        self.options[0] != self.options[1]
+    }
+}
+
+pub const ROUTE_SLOTS: [RouteSlot; NODE_COUNT] = [
+    // 开场固定一战，把武器和手感先定下来。
+    RouteSlot::fixed(NodeKind::Combat, 0),
+    // 第一次分叉：稳拿增幅，或用护盾换一份风险奖励。
+    RouteSlot::fork(NodeKind::Boon, NodeKind::Risk, 1),
+    RouteSlot::fixed(NodeKind::Combat, 3),
+    // 第二次分叉：补给，或再抽一张增幅。
+    RouteSlot::fork(NodeKind::Shop, NodeKind::Boon, 4),
+    RouteSlot::fixed(NodeKind::Combat, 6),
+    // 第三次分叉：进首领房前最后一次补给，或再啃一个精英房。
+    RouteSlot::fork(NodeKind::Shop, NodeKind::Elite, 5),
+    // 首领关回到熔核圣坛：那道光柱就是终点的标记。
+    RouteSlot::fixed(NodeKind::Boss, 2),
+];
+
+/// Default pick per slot, so the route bar and the readouts have something to
+/// show before a fork is resolved.
+fn initial_route() -> [NodeKind; NODE_COUNT] {
+    let mut route = [NodeKind::Combat; NODE_COUNT];
+    for (index, slot) in ROUTE_SLOTS.iter().enumerate() {
+        route[index] = slot.options[0];
+    }
+    route
+}
+
+/// In-run build pieces.  Every one is read at the point of use (firing,
+/// movement, damage), so stacking never needs a resolve pass.
+pub const BOON_COUNT: usize = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoonKind {
+    /// +1 flat damage per shot.
+    Power,
+    /// Faster fire, multiplicative.
+    Rapid,
+    /// One extra projectile per shot, fanned out.
+    Split,
+    /// Bullets punch through one more body.
+    Pierce,
+    /// Chance to double a shot's damage.
+    Crit,
+    /// Kills feed health back.
+    Leech,
+    /// Bigger shield buffer.
+    Aegis,
+    /// Faster feet.
+    Sprint,
+}
+
+impl BoonKind {
+    pub const ALL: [BoonKind; BOON_COUNT] = [
+        BoonKind::Power,
+        BoonKind::Rapid,
+        BoonKind::Split,
+        BoonKind::Pierce,
+        BoonKind::Crit,
+        BoonKind::Leech,
+        BoonKind::Aegis,
+        BoonKind::Sprint,
+    ];
+
+    pub fn index(self) -> usize {
+        match self {
+            BoonKind::Power => 0,
+            BoonKind::Rapid => 1,
+            BoonKind::Split => 2,
+            BoonKind::Pierce => 3,
+            BoonKind::Crit => 4,
+            BoonKind::Leech => 5,
+            BoonKind::Aegis => 6,
+            BoonKind::Sprint => 7,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BoonKind::Power => "弹芯超载",
+            BoonKind::Rapid => "急速线圈",
+            BoonKind::Split => "分裂矩阵",
+            BoonKind::Pierce => "穿甲协议",
+            BoonKind::Crit => "弱点解析",
+            BoonKind::Leech => "汲取回路",
+            BoonKind::Aegis => "护盾矩阵",
+            BoonKind::Sprint => "疾行骨架",
+        }
+    }
+
+    /// One short line, sized for a 152 px card at 12 px type.
+    pub fn detail(self) -> &'static str {
+        match self {
+            BoonKind::Power => "伤害 +1",
+            BoonKind::Rapid => "射速 +14%",
+            BoonKind::Split => "每发多一颗子弹",
+            BoonKind::Pierce => "子弹多穿一人",
+            BoonKind::Crit => "暴击率 +12%",
+            BoonKind::Leech => "击杀回复生命",
+            BoonKind::Aegis => "护盾上限 +2",
+            BoonKind::Sprint => "移速 +15%",
+        }
+    }
+
+    /// Second line: flavour only, never rules.
+    pub fn flavour(self) -> &'static str {
+        match self {
+            BoonKind::Power => "弹芯越过阈值",
+            BoonKind::Rapid => "线圈烧成赤红",
+            BoonKind::Split => "一枪裂成三束",
+            BoonKind::Pierce => "子弹不认身体",
+            BoonKind::Crit => "弱点无处可躲",
+            BoonKind::Leech => "伤口接上回路",
+            BoonKind::Aegis => "护盾自己生长",
+            BoonKind::Sprint => "骨头换成轨道",
+        }
+    }
+
+    pub fn max(self) -> u32 {
+        match self {
+            BoonKind::Split | BoonKind::Pierce => 3,
+            BoonKind::Leech | BoonKind::Aegis | BoonKind::Sprint => 4,
+            _ => 5,
+        }
+    }
+
+    pub fn color(self) -> (u8, u8, u8) {
+        match self {
+            BoonKind::Power => (255, 122, 92),
+            BoonKind::Rapid => (255, 214, 92),
+            BoonKind::Split => (108, 220, 255),
+            BoonKind::Pierce => (180, 200, 255),
+            BoonKind::Crit => (255, 92, 168),
+            BoonKind::Leech => (120, 240, 140),
+            BoonKind::Aegis => (86, 176, 255),
+            BoonKind::Sprint => (170, 130, 255),
+        }
+    }
+}
+
+/// Shop stock.  Four rows, each buyable once per visit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShopItem {
+    Heal,
+    Shield,
+    Power,
+    Boon,
+}
+
+impl ShopItem {
+    pub fn label(self) -> &'static str {
+        match self {
+            ShopItem::Heal => "急救包",
+            ShopItem::Shield => "护盾电池",
+            ShopItem::Power => "弹道校准",
+            ShopItem::Boon => "增幅芯片",
+        }
+    }
+
+    pub fn detail(self) -> &'static str {
+        match self {
+            ShopItem::Heal => "回复 2 生命",
+            ShopItem::Shield => "护盾补满",
+            ShopItem::Power => "本局伤害 +1",
+            ShopItem::Boon => "随机增幅 +1",
+        }
+    }
+
+    /// Priced so a normal combat node (~70 coins) buys two rows and a short
+    /// one buys one: the stop is a decision, not a vending machine.
+    pub fn price(self) -> u32 {
+        match self {
+            ShopItem::Heal => 18,
+            ShopItem::Shield => 14,
+            ShopItem::Power => 36,
+            ShopItem::Boon => 48,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ShopEntry {
+    pub item: ShopItem,
+    pub sold: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnemyKind {
     Drone,
+    Cleaner,
+    Orb,
+    Mage,
+    Cloud,
+    Maw,
+}
+
+impl EnemyKind {
+    #[allow(dead_code)]
+    pub const ALL: [EnemyKind; 6] = [
+        EnemyKind::Drone,
+        EnemyKind::Cleaner,
+        EnemyKind::Orb,
+        EnemyKind::Mage,
+        EnemyKind::Cloud,
+        EnemyKind::Maw,
+    ];
+
+    pub fn index(self) -> usize {
+        match self {
+            EnemyKind::Drone => 0,
+            EnemyKind::Cleaner => 1,
+            EnemyKind::Orb => 2,
+            EnemyKind::Mage => 3,
+            EnemyKind::Cloud => 4,
+            EnemyKind::Maw => 5,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        crate::actor_frames::ENEMY_NAMES[self.index()]
+    }
+
+    /// Body box in game pixels, already at the 60% actor scale.  Slightly
+    /// tighter than the drawn silhouette so a clipped wing is not a hit.
+    fn stats(self) -> (f32, f32, i32) {
+        // Hit boxes are 25% up from the sizes that matched the hero, keeping
+        // the same inset against the art so contact still feels fair.
+        match self {
+            EnemyKind::Drone => (39.0, 26.0, 2),
+            EnemyKind::Cleaner => (20.0, 39.0, 3),
+            EnemyKind::Orb => (34.0, 34.0, 2),
+            EnemyKind::Mage => (18.0, 39.0, 3),
+            EnemyKind::Cloud => (28.0, 31.0, 2),
+            EnemyKind::Maw => (35.0, 34.0, 3),
+        }
+    }
+
+    pub fn is_flying(self) -> bool {
+        matches!(
+            self,
+            EnemyKind::Drone | EnemyKind::Mage | EnemyKind::Cloud
+        )
+    }
+
+    /// How far the body hangs above its floor line.  The sprite frame and the
+    /// hit box both use it, so a flyer never stands on an invisible pedestal.
+    fn float_lift(self) -> f32 {
+        if self.is_flying() {
+            20.0 * ACTOR_SCALE
+        } else {
+            0.0
+        }
+    }
+
+    fn contact_damage(self) -> i32 {
+        match self {
+            EnemyKind::Cleaner | EnemyKind::Maw => 2,
+            _ => 1,
+        }
+    }
+}
+
+/// The five supplied boss sheets.  One is drawn per run, recoloured into one
+/// of `BOSS_VARIANT_COUNT` palettes, so the finale never looks identical twice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BossKind {
+    /// Winged bell with an eye in the bell mouth.
+    Bell,
+    /// CRT monitor on crab legs, eye on the tube.
+    Monitor,
+    /// Hooded swordsman with a light blade.
     Wraith,
-    Elite,
+    /// Bone priest under a crown of skulls.
+    Crown,
+    /// Cloaked figure in permanent rain.
+    Veil,
+}
+
+impl BossKind {
+    pub const ALL: [BossKind; BOSS_COUNT] = [
+        BossKind::Bell,
+        BossKind::Monitor,
+        BossKind::Wraith,
+        BossKind::Crown,
+        BossKind::Veil,
+    ];
+
+    pub fn index(self) -> usize {
+        match self {
+            BossKind::Bell => 0,
+            BossKind::Monitor => 1,
+            BossKind::Wraith => 2,
+            BossKind::Crown => 3,
+            BossKind::Veil => 4,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        crate::boss_frames::BOSS_NOUNS[self.index()]
+    }
+
+    pub fn sheet(self) -> &'static BossSheet {
+        BOSS_SHEETS[self.index()]
+    }
+
+    /// Body silhouette used for anything that reads `Enemy::kind`.  Bosses
+    /// never draw it, but keeping it plausible means a missed branch degrades
+    /// into a normal monster instead of a missing sprite.
+    fn body(self) -> EnemyKind {
+        match self {
+            BossKind::Bell => EnemyKind::Cloud,
+            BossKind::Monitor => EnemyKind::Drone,
+            BossKind::Wraith => EnemyKind::Mage,
+            BossKind::Crown => EnemyKind::Maw,
+            BossKind::Veil => EnemyKind::Mage,
+        }
+    }
+
+    /// Hit box (game pixels) and health.  The box follows the sliced idle
+    /// silhouette at ~66% width / 90% height, so a swung weapon is never a hit
+    /// target and the body always matches what the player sees.
+    fn stats(self) -> (f32, f32, i32) {
+        let sheet = self.sheet();
+        let w = sheet.body_w * 0.66;
+        let h = sheet.body_h * 0.90;
+        let hp = match self {
+            BossKind::Bell => 360,
+            BossKind::Monitor => 340,
+            BossKind::Wraith => 300,
+            BossKind::Crown => 390,
+            BossKind::Veil => 350,
+        };
+        (w, h, hp)
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct Enemy {
     pub kind: EnemyKind,
+    /// Set for the five boss sheets.  A boss keeps its own art, gauge and
+    /// attack script; `kind` then only supplies a fallback body silhouette.
+    pub boss: Option<BossKind>,
+    /// Which of the 233 recolour variants this boss was rolled with.
+    pub boss_variant: u32,
+    /// Boss wind-up timer: while it runs the boss plays its cast pose and the
+    /// incoming pattern is already decided.
+    pub boss_timer: f32,
+    /// Countdown on the firing pose, started when a pattern is released.
+    pub boss_pose: f32,
+    /// Time left on the death pose, so a boss does not vanish on the frame its
+    /// last hit lands.
+    pub death_t: f32,
     pub rect: Rect,
     pub hp: i32,
     pub max_hp: i32,
@@ -157,24 +799,217 @@ pub struct Enemy {
     pub phase: f32,
     pub dir: f32,
     pub hit_flash: f32,
+    /// Violet elite variant: tinted, larger, far more health.
+    pub elite: bool,
+    pub float_lift: f32,
+    /// The floor / hover line this enemy was spawned against.
+    pub floor_y: f32,
+    /// Drift anchor: a boss sways around this x instead of chasing the player.
+    pub home_x: f32,
+    /// Materialisation timer: a freshly spawned monster is visible but cannot
+    /// hurt the player until it has fully arrived.
+    pub spawn_fx: f32,
 }
 
 impl Enemy {
-    pub fn new(kind: EnemyKind, x: f32, y: f32) -> Self {
-        let (w, h, hp) = match kind {
-            EnemyKind::Drone => (28.0, 28.0, 3),
-            EnemyKind::Wraith => (24.0, 36.0, 2),
-            EnemyKind::Elite => (64.0, 64.0, 12),
-        };
+    pub fn new(kind: EnemyKind, x: f32, floor_y: f32) -> Self {
+        let (w, h, hp) = kind.stats();
+        let lift = kind.float_lift();
         Self {
             kind,
-            rect: Rect::new(x, y, w, h),
+            boss: None,
+            boss_variant: 0,
+            boss_timer: 0.0,
+            boss_pose: 0.0,
+            death_t: 0.0,
+            rect: Rect::new(x, floor_y - h - lift, w, h),
             hp,
             max_hp: hp,
             fire_timer: 1.0,
             phase: 0.0,
             dir: -1.0,
             hit_flash: 0.0,
+            elite: false,
+            float_lift: lift,
+            floor_y,
+            home_x: x,
+            spawn_fx: 0.0,
+        }
+    }
+
+    /// Boss spawn: the box comes from the sliced idle silhouette, so the hit
+    /// box and the art agree even though every sheet has its own aspect.
+    pub fn new_boss(kind: BossKind, x: f32, variant: u32) -> Self {
+        let (w, h, hp) = kind.stats();
+        let mut enemy = Self::new(kind.body(), x, FLOOR_Y);
+        enemy.boss = Some(kind);
+        enemy.boss_variant = variant;
+        enemy.rect = Rect::new(x - w / 2.0, FLOOR_Y - h, w, h);
+        enemy.hp = hp;
+        enemy.max_hp = hp;
+        enemy.fire_timer = 1.2;
+        enemy.phase = 0.0;
+        enemy
+    }
+
+    pub fn make_elite(&mut self) {
+        self.elite = true;
+        self.hp *= 4;
+        self.max_hp = self.hp;
+    }
+
+    pub fn is_boss(&self) -> bool {
+        self.boss.is_some()
+    }
+
+    /// Contact damage.  A boss body hurts more than any monster, and the call
+    /// site does not have to know whether it is looking at a boss.
+    pub fn contact_damage(&self) -> i32 {
+        match self.boss {
+            Some(_) => BOSS_CONTACT_DAMAGE,
+            None => self.kind.contact_damage(),
+        }
+    }
+}
+
+/// Boss brain, one step.  Kept free of `&mut Game` so it can run inside the
+/// enemy loop: projectiles and summons are collected and applied afterwards,
+/// which is the same pattern the monsters use.
+fn boss_step(
+    enemy: &mut Enemy,
+    boss: BossKind,
+    player: &Player,
+    dt: f32,
+    spawns: &mut Vec<(f32, f32, f32, f32)>,
+    summons: &mut Vec<(EnemyKind, f32)>,
+) {
+    enemy.phase += dt;
+    enemy.boss_pose = (enemy.boss_pose - dt).max(0.0);
+    let px = player.rect.x + player.rect.w / 2.0;
+    let py = player.rect.y + player.rect.h / 2.0;
+    let cx = enemy.rect.x + enemy.rect.w / 2.0;
+    enemy.dir = if px < cx { -1.0 } else { 1.0 };
+
+    // Materialising: visible, harmless, and not yet attacking.
+    if enemy.spawn_fx > 0.0 {
+        return;
+    }
+
+    // A boss owns its patch of floor.  It sways around the anchor instead of
+    // walking at the player, so the arena keeps a readable silhouette.
+    let drift = match boss {
+        BossKind::Bell => 30.0,
+        BossKind::Monitor => 24.0,
+        BossKind::Wraith => 56.0,
+        BossKind::Crown => 26.0,
+        BossKind::Veil => 42.0,
+    };
+    let sway = (enemy.phase * 0.9).sin();
+    let centre = enemy.home_x + sway * drift;
+    enemy.rect.x = (centre - enemy.rect.w / 2.0).clamp(8.0, SCREEN_W as f32 - enemy.rect.w - 8.0);
+
+    // Below half health the boss stops waiting between patterns.
+    let rage = enemy.hp * 2 <= enemy.max_hp;
+
+    if enemy.boss_timer > 0.0 {
+        enemy.boss_timer -= dt;
+        if enemy.boss_timer <= 0.0 {
+            enemy.boss_timer = 0.0;
+            boss_release(enemy, boss, px, py, rage, spawns, summons);
+            enemy.boss_pose = BOSS_POSE_TIME;
+            enemy.fire_timer = if rage { 1.15 } else { 1.75 };
+        }
+        return;
+    }
+
+    enemy.fire_timer -= dt;
+    if enemy.fire_timer <= 0.0 {
+        // Telegraphed wind-up: the boss plays its cast pose for this long, and
+        // the player gets a beat to move before the pattern lands.
+        enemy.boss_timer = if rage { 0.34 } else { 0.46 };
+    }
+}
+
+/// The five attack scripts.  Each one answers "what do I have to *do* here?",
+/// so the bosses read as different fights rather than different colours.
+fn boss_release(
+    enemy: &mut Enemy,
+    boss: BossKind,
+    px: f32,
+    py: f32,
+    rage: bool,
+    spawns: &mut Vec<(f32, f32, f32, f32)>,
+    summons: &mut Vec<(EnemyKind, f32)>,
+) {
+    use std::f32::consts::TAU;
+    let cx = enemy.rect.x + enemy.rect.w / 2.0;
+    let cy = enemy.rect.y + enemy.rect.h * 0.45;
+    let base = (py - cy).atan2(px - cx);
+
+    match boss {
+        // 钟渊: a slow ring you walk through, plus one aimed round that does
+        // not let you stand still while threading it.
+        BossKind::Bell => {
+            let count = if rage { 14 } else { 10 };
+            let spin = enemy.phase * 0.7;
+            for k in 0..count {
+                let angle = k as f32 / count as f32 * TAU + spin;
+                spawns.push((cx, cy, angle.cos() * 138.0, angle.sin() * 138.0));
+            }
+            spawns.push((cx, cy, base.cos() * 268.0, base.sin() * 268.0));
+        }
+        // 阴极: a fast aimed fan.  No bullet to dodge sideways — the answer is
+        // to break line of sight or dash through the gap between shots.
+        BossKind::Monitor => {
+            let shots: &[i32] = if rage {
+                &[-2, -1, 0, 1, 2, 3]
+            } else {
+                &[-1, 0, 1]
+            };
+            let speed = if rage { 330.0 } else { 296.0 };
+            for &k in shots {
+                let angle = base + k as f32 * 0.16;
+                spawns.push((cx, cy, angle.cos() * speed, angle.sin() * speed));
+            }
+        }
+        // 霜刃: blinks to the far side of the player, then cuts three ways.
+        // The teleport is the attack; the shots only punish standing still.
+        BossKind::Wraith => {
+            let behind = px + if px < SCREEN_W as f32 / 2.0 { 132.0 } else { -132.0 };
+            let target = behind.clamp(56.0, SCREEN_W as f32 - 56.0);
+            enemy.home_x = target;
+            enemy.rect.x = target - enemy.rect.w / 2.0;
+            for k in -1..=1 {
+                let angle = base + k as f32 * 0.34;
+                spawns.push((cx, cy, angle.cos() * 312.0, angle.sin() * 312.0));
+            }
+        }
+        // 骸冠: a full circle that forces movement, then two bodies to keep
+        // the floor busy while the ring closes in.
+        BossKind::Crown => {
+            let count = if rage { 14 } else { 11 };
+            for k in 0..count {
+                let angle = k as f32 / count as f32 * TAU;
+                spawns.push((cx, cy, angle.cos() * 120.0, angle.sin() * 120.0));
+            }
+            summons.push((EnemyKind::Maw, (cx - 90.0).clamp(30.0, 610.0)));
+            if rage {
+                summons.push((EnemyKind::Drone, (cx + 90.0).clamp(30.0, 610.0)));
+            }
+        }
+        // 雨幕: rain from above.  Columns bracket the player, so the safe gap
+        // moves rather than sits.
+        BossKind::Veil => {
+            let lanes = if rage { 7 } else { 5 };
+            let step = 78.0;
+            let start = px - (lanes as f32 - 1.0) / 2.0 * step;
+            for k in 0..lanes {
+                let x = (start + k as f32 * step).clamp(12.0, SCREEN_W as f32 - 12.0);
+                spawns.push((x, 26.0, 0.0, 300.0));
+            }
+            for k in [-1.0f32, 1.0] {
+                spawns.push((cx, cy, base.cos() * 200.0 + k * 40.0, base.sin() * 200.0));
+            }
         }
     }
 }
@@ -189,6 +1024,12 @@ pub struct Bullet {
     pub life: f32,
     pub friendly: bool,
     pub damage: i32,
+    /// Projectile look; `WeaponKind::style()` for the player, `ENEMY_STYLE` for
+    /// hostile shots.  Kept on the bullet so a shot keeps its look even after
+    /// the player swaps weapons mid-flight.
+    pub style: u8,
+    /// Extra bodies this shot may pass through (穿甲协议).
+    pub pierce: u8,
 }
 
 impl Default for Bullet {
@@ -202,9 +1043,12 @@ impl Default for Bullet {
             life: 0.0,
             friendly: true,
             damage: 1,
+            style: 0,
+            pierce: 0,
         }
     }
 }
+
 
 #[derive(Clone, Debug)]
 pub struct Particle {
@@ -232,6 +1076,8 @@ pub struct Player {
     pub hp: i32,
     pub max_hp: i32,
     pub shield: i32,
+    /// Shield the HUD scales against; the Aegis boon raises it.
+    pub shield_cap: i32,
     pub on_ground: bool,
     pub facing: f32,
     pub aim_x: f32,
@@ -243,17 +1089,28 @@ pub struct Player {
     pub skill_cd: f32,
     pub fire_cd: f32,
     pub damage: i32,
+    /// Walk-cycle clock. Advances with movement speed so the frame sequence
+    /// stays in step with actual motion instead of global time.
+    pub anim: f32,
+    /// Muzzle-kick amount, 1.0 right after firing and easing back to 0.
+    pub recoil: f32,
+    /// Countdowns that drive the attack / skill / hurt animation tracks. They
+    /// run down on their own so a one-shot animation cannot stick.
+    pub attack_time: f32,
+    pub skill_time: f32,
+    pub hurt_time: f32,
 }
 
 impl Default for Player {
     fn default() -> Self {
         Self {
-            rect: Rect::new(64.0, 360.0, 20.0, 34.0),
+            rect: Rect::new(64.0, 424.0 - 104.0 * ACTOR_SCALE, 40.0 * ACTOR_SCALE, 104.0 * ACTOR_SCALE),
             vx: 0.0,
             vy: 0.0,
             hp: 5,
             max_hp: 5,
             shield: 2,
+            shield_cap: 6,
             on_ground: false,
             facing: 1.0,
             aim_x: 1.0,
@@ -265,6 +1122,11 @@ impl Default for Player {
             skill_cd: 0.0,
             fire_cd: 0.0,
             damage: 1,
+            anim: 0.0,
+            recoil: 0.0,
+            attack_time: 0.0,
+            skill_time: 0.0,
+            hurt_time: 0.0,
         }
     }
 }
@@ -275,63 +1137,226 @@ impl Player {
         p.max_hp = 5 + save.vitality as i32;
         p.hp = p.max_hp;
         p.damage = 1 + save.damage as i32;
-        p.dash_cd_max = (0.9 - 0.08 * save.dash as f32).max(0.5);
+        p.dash_cd_max = (0.9 * 0.92_f32.powi(save.dash as i32)).max(0.5);
         p
     }
 }
 
+/// Encounter shape: every room rolls 2-8 waves of 16 monsters, and the final
+/// wave brings two violet elites along.
+pub const WAVE_SIZE: usize = 16;
+pub const ELITES_IN_LAST_WAVE: usize = 2;
+pub const WAVE_GAP: f32 = 0.9;
+const MIN_WAVES: u32 = 2;
+const MAX_WAVES: u32 = 8;
+const FLOOR_Y: f32 = 424.0;
+/// Chance a normal monster leaves loot, and the hard cap on live drops.
+const DROP_CHANCE: f32 = 0.09;
+const MAX_DROPS: usize = 7;
+/// Chain window: a kill this soon after the last one keeps the chain alive.
+const COMBO_WINDOW: f32 = 1.8;
+/// Echoes paid for finishing a wave / clearing a room.
+const WAVE_CLEAR_BONUS: u32 = 2;
+/// Fade-in window for newly spawned monsters.
+pub const SPAWN_TIME: f32 = 0.45;
+const ROOM_CLEAR_BONUS: u32 = 10;
+/// Data coins: local currency, wiped at the end of a run.
+const KILL_COINS: u32 = 1;
+const ELITE_COINS: u32 = 6;
+const ROOM_COINS: u32 = 8;
+/// 风险节点：两波短促的精英混编，结算双倍。
+const RISK_WAVES: u32 = 2;
+const RISK_ELITE_PER_WAVE: usize = 1;
+/// Elite node shape: a short, sharp climax instead of a long wave.
+const ELITE_PACK: usize = 3;
+const ELITE_ESCORT: usize = 4;
+/// Boss node: one finale per run, recoloured across this many palettes.  233
+/// is not a round number on purpose — with a golden-angle hue step every index
+/// lands somewhere the previous ones did not, so the eye never meets the same
+/// boss twice.
+pub const BOSS_VARIANT_COUNT: u32 = 233;
+const BOSS_CONTACT_DAMAGE: i32 = 2;
+/// How long the death pose and the firing pose stay on screen.
+pub const BOSS_DEATH_TIME: f32 = 0.95;
+pub const BOSS_POSE_TIME: f32 = 0.55;
+/// A boss pays like six rooms: it is the run's payday before the wheel spins.
+const BOSS_COINS: u32 = ROOM_COINS * 6;
+/// Loot magnetism: pulls within this radius at this speed (px/s).
+const MAGNET_RANGE: f32 = 54.0;
+const MAGNET_SPEED: f32 = 240.0;
+
 struct RoomDef {
     name: &'static str,
     platforms: Vec<Rect>,
-    enemies: Vec<(EnemyKind, f32, f32)>,
-    pickup: Option<(WeaponKind, f32, f32)>,
+    /// The bestiary this room draws its waves from.
+    cast: &'static [EnemyKind],
+    pickups: Vec<(WeaponKind, f32, f32)>,
+    /// Hand-placed loot, besides whatever the monsters scatter on death.
+    drops: Vec<(DropKind, f32, f32)>,
 }
 
 fn room_def(index: usize) -> RoomDef {
     match index {
         0 => RoomDef {
-            name: "NEON STREET",
+            name: "霓虹街道",
             platforms: vec![
-                Rect::new(0.0, 424.0, 640.0, 56.0),
+                Rect::new(0.0, FLOOR_Y, 640.0, 56.0),
                 Rect::new(160.0, 344.0, 150.0, 16.0),
                 Rect::new(400.0, 300.0, 124.0, 16.0),
             ],
-            enemies: vec![
-                (EnemyKind::Drone, 210.0, 396.0),
-                (EnemyKind::Drone, 470.0, 396.0),
-                (EnemyKind::Wraith, 350.0, 304.0),
+            cast: &[EnemyKind::Drone, EnemyKind::Cleaner, EnemyKind::Orb],
+            // Every gun in the pack is reachable; spread them so each room
+            // shows a different set of projectile looks.
+            pickups: vec![
+                (WeaponKind::Scatter, 416.0, 268.0),
+                (WeaponKind::Storm, 190.0, 320.0),
             ],
-            pickup: Some((WeaponKind::Scatter, 414.0, 274.0)),
+            drops: vec![
+                (DropKind::Medkit, 92.0, 400.0),
+                (DropKind::Shard, 462.0, 400.0),
+                (DropKind::Cell, 236.0, 314.0),
+            ],
         },
         1 => RoomDef {
-            name: "LATTICE",
+            name: "崩塌晶格",
             platforms: vec![
-                Rect::new(0.0, 424.0, 640.0, 56.0),
+                Rect::new(0.0, FLOOR_Y, 640.0, 56.0),
                 Rect::new(96.0, 348.0, 140.0, 16.0),
                 Rect::new(300.0, 286.0, 140.0, 16.0),
                 Rect::new(492.0, 344.0, 110.0, 16.0),
             ],
-            enemies: vec![
-                (EnemyKind::Drone, 180.0, 396.0),
-                (EnemyKind::Wraith, 300.0, 236.0),
-                (EnemyKind::Wraith, 500.0, 244.0),
-                (EnemyKind::Drone, 430.0, 396.0),
+            cast: &[
+                EnemyKind::Orb,
+                EnemyKind::Mage,
+                EnemyKind::Cloud,
+                EnemyKind::Maw,
             ],
-            pickup: Some((WeaponKind::Rail, 350.0, 246.0)),
+            pickups: vec![
+                (WeaponKind::Rail, 330.0, 262.0),
+                (WeaponKind::Triple, 118.0, 322.0),
+            ],
+            drops: vec![
+                (DropKind::Pad, 74.0, 400.0),
+                (DropKind::Medkit, 306.0, 400.0),
+                (DropKind::Card, 540.0, 314.0),
+                (DropKind::Shard, 168.0, 258.0),
+            ],
         },
-        _ => RoomDef {
-            name: "CORE CHAMBER",
+        2 => RoomDef {
+            name: "熔核圣坛",
             platforms: vec![
-                Rect::new(0.0, 424.0, 640.0, 56.0),
+                Rect::new(0.0, FLOOR_Y, 640.0, 56.0),
                 Rect::new(140.0, 340.0, 130.0, 16.0),
                 Rect::new(360.0, 300.0, 140.0, 16.0),
             ],
-            enemies: vec![
-                (EnemyKind::Elite, 500.0, 336.0),
-                (EnemyKind::Drone, 190.0, 396.0),
-                (EnemyKind::Wraith, 290.0, 238.0),
+            cast: &[
+                EnemyKind::Maw,
+                EnemyKind::Mage,
+                EnemyKind::Cleaner,
+                EnemyKind::Drone,
             ],
-            pickup: None,
+            pickups: vec![
+                (WeaponKind::Siege, 168.0, 314.0),
+                (WeaponKind::Beacon, 300.0, 398.0),
+            ],
+            drops: vec![
+                (DropKind::Cell, 60.0, 400.0),
+                (DropKind::Meltdown, 236.0, 398.0),
+                (DropKind::Card, 402.0, 274.0),
+                (DropKind::Medkit, 520.0, 400.0),
+            ],
+        },
+        3 => RoomDef {
+            name: "静谧墓园",
+            platforms: vec![
+                Rect::new(0.0, FLOOR_Y, 640.0, 56.0),
+                Rect::new(80.0, 352.0, 120.0, 16.0),
+                Rect::new(260.0, 312.0, 120.0, 16.0),
+                Rect::new(450.0, 336.0, 120.0, 16.0),
+            ],
+            cast: &[
+                EnemyKind::Maw,
+                EnemyKind::Mage,
+                EnemyKind::Cloud,
+            ],
+            pickups: vec![
+                (WeaponKind::Edge, 118.0, 322.0),
+                (WeaponKind::Ring, 490.0, 310.0),
+            ],
+            drops: vec![
+                (DropKind::Shard, 130.0, 400.0),
+                (DropKind::Pad, 300.0, 400.0),
+                (DropKind::Medkit, 510.0, 400.0),
+            ],
+        },
+        4 => RoomDef {
+            name: "雷暴港区",
+            platforms: vec![
+                Rect::new(0.0, FLOOR_Y, 640.0, 56.0),
+                Rect::new(120.0, 346.0, 150.0, 16.0),
+                Rect::new(330.0, 296.0, 120.0, 16.0),
+                Rect::new(500.0, 340.0, 100.0, 16.0),
+            ],
+            cast: &[
+                EnemyKind::Drone,
+                EnemyKind::Cleaner,
+                EnemyKind::Orb,
+            ],
+            pickups: vec![
+                (WeaponKind::Orb, 360.0, 272.0),
+                (WeaponKind::Pulse, 150.0, 322.0),
+            ],
+            drops: vec![
+                (DropKind::Cell, 84.0, 400.0),
+                (DropKind::Card, 250.0, 400.0),
+                (DropKind::Shard, 520.0, 400.0),
+            ],
+        },
+        5 => RoomDef {
+            name: "漩涡回廊",
+            platforms: vec![
+                Rect::new(0.0, FLOOR_Y, 640.0, 56.0),
+                Rect::new(100.0, 350.0, 130.0, 16.0),
+                Rect::new(290.0, 302.0, 120.0, 16.0),
+                Rect::new(460.0, 336.0, 120.0, 16.0),
+            ],
+            cast: &[
+                EnemyKind::Mage,
+                EnemyKind::Cloud,
+                EnemyKind::Maw,
+            ],
+            pickups: vec![
+                (WeaponKind::Scatter, 320.0, 278.0),
+                (WeaponKind::Rail, 490.0, 312.0),
+            ],
+            drops: vec![
+                (DropKind::Pad, 140.0, 400.0),
+                (DropKind::Meltdown, 330.0, 400.0),
+                (DropKind::Medkit, 520.0, 400.0),
+            ],
+        },
+        _ => RoomDef {
+            name: "废弃站台",
+            platforms: vec![
+                Rect::new(0.0, FLOOR_Y, 640.0, 56.0),
+                Rect::new(150.0, 342.0, 140.0, 16.0),
+                Rect::new(370.0, 296.0, 130.0, 16.0),
+            ],
+            cast: &[
+                EnemyKind::Drone,
+                EnemyKind::Cleaner,
+                EnemyKind::Orb,
+                EnemyKind::Mage,
+            ],
+            pickups: vec![
+                (WeaponKind::Triple, 180.0, 318.0),
+                (WeaponKind::Edge, 400.0, 272.0),
+            ],
+            drops: vec![
+                (DropKind::Shard, 90.0, 400.0),
+                (DropKind::Cell, 300.0, 400.0),
+                (DropKind::Card, 540.0, 400.0),
+            ],
         },
     }
 }
@@ -349,7 +1374,8 @@ pub struct Game {
     pub bullets: Vec<Bullet>,
     pub particles: Vec<Particle>,
     pub pickups: Vec<Pickup>,
-    pub platforms: Vec<Rect>,
+    pub drops: Vec<Drop>,
+    pub platforms: Vec<Platform>,
     pub weapon: WeaponKind,
     pub time: f32,
     pub kills: u32,
@@ -358,8 +1384,57 @@ pub struct Game {
     pub toast: String,
     pub toast_timer: f32,
     pub save_dirty: bool,
+    /// Which of the seven supplied characters the player is using.
+    pub hero: usize,
+    /// Wave counter for the current room: 1-based, `wave_total` rolled 2..=8.
+    pub wave: u32,
+    pub wave_total: u32,
+    /// Countdown between a cleared wave and the next one.
+    pub wave_timer: f32,
+    /// Kill chain: every kill adds one, and 1.8 s without a kill resets it.
+    pub combo: u32,
+    pub combo_timer: f32,
+    pub best_combo: u32,
+    /// Extra echoes from kill chains and cleared waves.  Added to the kill and
+    /// room payout when the run ends.
+    pub bonus_echoes: u32,
+    /// Screen shake in pixels, decaying every frame.
+    pub shake: f32,
+    /// True until the player actually loses health, used by the end rating.
+    pub no_hit: bool,
+    /// Guards the per-wave payout so one cleared wave pays exactly once.
+    wave_bonus_paid: bool,
+    /// Which route slot the run is standing on.
+    pub node_index: usize,
+    pub node_kind: NodeKind,
+    /// Which boss the finale draws, and which of the 233 palettes it wears.
+    pub boss: BossKind,
+    pub boss_variant: u32,
+    /// Resolved kind per slot.  A fork starts on its first option and is
+    /// overwritten when the player picks one at the gate.
+    pub route: [NodeKind; NODE_COUNT],
+    pub route_chosen: [bool; NODE_COUNT],
+    /// Which card the fork screen is pointing at.
+    pub route_cursor: usize,
+    /// Data coins earned this run; wiped with the rest of the build.
+    pub coins: u32,
+    pub coins_earned: u32,
+    /// One counter per `BoonKind`, read at the point of use.
+    pub boons: [u32; BOON_COUNT],
+    /// The three cards currently offered.
+    pub boon_choices: Vec<BoonKind>,
+    pub boon_cursor: usize,
+    pub shop: Vec<ShopEntry>,
+    pub shop_cursor: usize,
+    /// Kills since the last Leech payout.
+    pub kills_since_heal: u32,
     pub save: SaveData,
+    dust_cd: f32,
     rng: u64,
+    /// A second stream, used only for room cosmetics.  Keeping it apart from
+    /// `rng` means the host can reseed the look of a room without making the
+    /// gameplay rolls depend on the wall clock.
+    layout_rng: u64,
 }
 
 impl Game {
@@ -377,6 +1452,7 @@ impl Game {
             bullets: Vec::new(),
             particles: Vec::new(),
             pickups: Vec::new(),
+            drops: Vec::new(),
             platforms: Vec::new(),
             weapon: WeaponKind::Pulse,
             time: 0.0,
@@ -386,11 +1462,47 @@ impl Game {
             toast: String::new(),
             toast_timer: 0.0,
             save_dirty: false,
+            hero: 0,
+            wave: 0,
+            wave_total: MIN_WAVES,
+            wave_timer: 0.0,
+            combo: 0,
+            combo_timer: 0.0,
+            best_combo: 0,
+            bonus_echoes: 0,
+            shake: 0.0,
+            no_hit: true,
+            wave_bonus_paid: false,
+            node_index: 0,
+            node_kind: NodeKind::Combat,
+            boss: BossKind::Bell,
+            boss_variant: 0,
+            route: initial_route(),
+            route_chosen: [false; NODE_COUNT],
+            route_cursor: 0,
+            coins: 0,
+            coins_earned: 0,
+            boons: [0; BOON_COUNT],
+            boon_choices: Vec::new(),
+            boon_cursor: 0,
+            shop: Vec::new(),
+            shop_cursor: 0,
+            kills_since_heal: 0,
+            dust_cd: 0.0,
             save,
             rng: 0x2545_F491_4F6C_DD1D,
+            layout_rng: 0x9E37_79B9_7F4A_7C15,
         };
-        game.load_room(0);
+        game.load_node(0);
+        game.scene = Scene::Station;
         game
+    }
+
+    /// Reseed the room-cosmetic stream.  The host calls this at startup so a
+    /// fresh launch reshuffles the platform shapes; the deterministic
+    /// gameplay rolls in `rng` are left alone.
+    pub fn reseed_layout(&mut self, seed: u64) {
+        self.layout_rng = if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed };
     }
 
     pub fn room_name(&self) -> &'static str {
@@ -401,51 +1513,405 @@ impl Game {
         self.rng ^= self.rng << 13;
         self.rng ^= self.rng >> 7;
         self.rng ^= self.rng << 17;
-        (self.rng >> 40) as f32 / 65535.0
+        (self.rng & 0xFFFF) as f32 / 65535.0
     }
 
-    fn load_room(&mut self, index: usize) {
-        let def = room_def(index);
-        self.room_index = index;
-        self.platforms = def.platforms.to_vec();
-        self.enemies = def
-            .enemies
-            .iter()
-            .map(|(kind, x, y)| Enemy::new(*kind, *x, *y))
-            .collect();
-        self.pickups = def
-            .pickup
-            .into_iter()
-            .map(|(kind, x, y)| Pickup {
-                active: true,
-                kind,
-                rect: Rect::new(x, y, 18.0, 18.0),
-                phase: 0.0,
-            })
-            .collect();
+    fn next_layout_rand(&mut self) -> f32 {
+        self.layout_rng ^= self.layout_rng << 13;
+        self.layout_rng ^= self.layout_rng >> 7;
+        self.layout_rng ^= self.layout_rng << 17;
+        (self.layout_rng & 0xFFFF) as f32 / 65535.0
+    }
+
+    /// Geometry, loot and the player's start position for a given theme.
+    /// Combat-only content (waves, elites) is added by `load_node`.
+    fn load_room(&mut self, theme: usize, populate: bool) {
+        let def = room_def(theme.min(ROOM_COUNT - 1));
+        self.room_index = theme.min(ROOM_COUNT - 1);
+        // Every room has its own material, and every platform in it rolls its
+        // own shape out of that material's set.  Two visits to the same room
+        // therefore look different without changing the collision geometry.
+        let material = Material::of_room(self.room_index);
+        let shapes = material.shapes();
+        // Every platform in a room gets a different shape where the material
+        // offers enough of them, so one room never shows the same silhouette
+        // twice side by side.
+        let mut pool: Vec<usize> = (0..shapes.len()).collect();
+        for index in (1..pool.len()).rev() {
+            let swap = (self.next_layout_rand() * (index + 1) as f32) as usize % (index + 1);
+            pool.swap(index, swap);
+        }
+        let mut built: Vec<Platform> = Vec::with_capacity(def.platforms.len());
+        for (index, rect) in def.platforms.iter().enumerate() {
+            let pick = pool[index % pool.len()];
+            built.push(Platform {
+                rect: *rect,
+                skin: PlatformSkin {
+                    material,
+                    shape: shapes[pick],
+                    seed: (self.next_layout_rand() * 4096.0) as u32 ^ index as u32,
+                },
+            });
+        }
+        self.platforms = built;
+        self.enemies.clear();
+        self.drops = if populate {
+            def.drops
+                .iter()
+                .map(|(kind, x, y)| Drop::new(*kind, *x, *y))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.pickups = if populate {
+            def.pickups
+                .iter()
+                .map(|(kind, x, y)| Pickup {
+                    active: true,
+                    kind: *kind,
+                    rect: Rect::new(*x, *y, 30.0, 30.0),
+                    phase: 0.0,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         self.bullets.clear();
         self.particles.clear();
         self.gate_open = false;
         self.room_cleared = false;
+        self.wave = 0;
+        self.wave_total = 0;
+        self.wave_timer = 0.0;
         self.player.rect.x = 64.0;
-        self.player.rect.y = 360.0;
+        self.player.rect.y = FLOOR_Y - self.player.rect.h;
         self.player.vx = 0.0;
         self.player.vy = 0.0;
         self.player.on_ground = false;
         self.player.invuln = 0.5;
     }
 
-    pub fn start_run(&mut self) {
+    /// Load a route slot: a fight, a build choice, a shop, a gamble, or the
+    /// elite climax.
+    pub fn load_node(&mut self, index: usize) {
+        let index = index.min(NODE_COUNT - 1);
+        let slot = ROUTE_SLOTS[index];
+        let kind = self.route[index];
+        self.node_index = index;
+        self.node_kind = kind;
+        self.load_room(slot.room, kind.is_combat());
+        match kind {
+            NodeKind::Combat => {
+                self.wave_total =
+                    (MIN_WAVES + (self.next_rand() * (MAX_WAVES - MIN_WAVES + 1) as f32) as u32)
+                        .min(MAX_WAVES);
+                self.start_wave();
+                self.scene = Scene::Combat;
+            }
+            NodeKind::Risk => {
+                // The price is paid on the doorstep: no shield to hide behind.
+                self.player.shield = 0;
+                self.wave_total = RISK_WAVES;
+                self.start_wave();
+                self.scene = Scene::Combat;
+                self.toast = "风险节点 · 护盾已被剥离".into();
+                self.toast_timer = 2.4;
+            }
+            NodeKind::Elite => {
+                self.wave = 1;
+                self.wave_total = 1;
+                self.spawn_elite_pack();
+                self.scene = Scene::Combat;
+            }
+            NodeKind::Boss => {
+                self.wave = 1;
+                self.wave_total = 1;
+                self.spawn_boss();
+                self.scene = Scene::Combat;
+            }
+            NodeKind::Boon => {
+                self.room_cleared = true;
+                self.gate_open = true;
+                self.roll_boons();
+                self.scene = Scene::Boon;
+            }
+            NodeKind::Shop => {
+                self.room_cleared = true;
+                self.gate_open = true;
+                self.roll_shop();
+                self.scene = Scene::Shop;
+            }
+        }
+    }
+
+    /// Count the fights the resolved route walks through up to `index`.
+    #[cfg(test)]
+    pub fn combat_number(&self, index: usize) -> usize {
+        self.route
+            .iter()
+            .take(index + 1)
+            .filter(|kind| kind.is_combat())
+            .count()
+    }
+
+    /// Open the fork after `self.node_index`, if there is one.
+    fn open_fork(&mut self) -> bool {
+        let next = self.node_index + 1;
+        if next < NODE_COUNT && ROUTE_SLOTS[next].is_fork() && !self.route_chosen[next] {
+            self.route_cursor = 0;
+            self.scene = Scene::Route;
+            self.gate_open = true;
+            return true;
+        }
+        false
+    }
+
+    /// Three elites and a light escort: short, readable, and meaner than a wave.
+    fn spawn_elite_pack(&mut self) {
+        let cast = room_def(self.room_index.min(ROOM_COUNT - 1)).cast;
+        let kinds = cast.len().max(1);
+        for i in 0..ELITE_PACK {
+            let kind = cast[(self.next_rand() * kinds as f32) as usize % kinds];
+            let x = (150.0 + i as f32 * 170.0 + self.next_rand() * 40.0).clamp(26.0, 556.0);
+            let floor = if kind.is_flying() { 318.0 } else { FLOOR_Y };
+            let mut enemy = Enemy::new(kind, x, floor);
+            enemy.phase = self.next_rand() * 8.0;
+            enemy.fire_timer = 0.8;
+            enemy.spawn_fx = SPAWN_TIME;
+            enemy.make_elite();
+            self.enemies.push(enemy);
+        }
+        for i in 0..ELITE_ESCORT {
+            let kind = cast[(self.next_rand() * kinds as f32) as usize % kinds];
+            let x = (60.0 + i as f32 * 130.0 + self.next_rand() * 40.0).clamp(18.0, 580.0);
+            let floor = if kind.is_flying() {
+                300.0 + self.next_rand() * 40.0
+            } else {
+                FLOOR_Y
+            };
+            let mut enemy = Enemy::new(kind, x, floor);
+            enemy.phase = self.next_rand() * 8.0;
+            enemy.fire_timer = 1.1;
+            enemy.spawn_fx = SPAWN_TIME;
+            self.enemies.push(enemy);
+        }
+        self.toast = "精英节点 · 三个精英".into();
+        self.toast_timer = 2.2;
+    }
+
+    /// One boss, centred on the right half so the player enters on its left.
+    fn spawn_boss(&mut self) {
+        let kind = self.boss;
+        let mut enemy = Enemy::new_boss(kind, 432.0, self.boss_variant);
+        enemy.spawn_fx = 0.9;
+        enemy.fire_timer = 1.6;
+        self.enemies.push(enemy);
+        self.shake = self.shake.max(7.0);
+        self.toast = format!(
+            "首领 · {}   样式 {:03}/{}",
+            kind.label(),
+            self.boss_variant + 1,
+            BOSS_VARIANT_COUNT
+        );
+        self.toast_timer = 3.0;
+    }
+
+    /// The boss on the field, if one is still standing.  The gauge reads from
+    /// this instead of a cached copy so it can never drift from the body.
+    pub fn boss_enemy(&self) -> Option<&Enemy> {
+        self.enemies
+            .iter()
+            .find(|enemy| enemy.is_boss() && enemy.hp > 0)
+    }
+
+    pub fn boon(&self, kind: BoonKind) -> u32 {        self.boons[kind.index()]
+    }
+
+    pub fn boon_total(&self) -> u32 {
+        self.boons.iter().sum()
+    }
+
+    fn roll_boons(&mut self) {
+        let mut pool: Vec<BoonKind> = BoonKind::ALL
+            .iter()
+            .copied()
+            .filter(|kind| self.boons[kind.index()] < kind.max())
+            .collect();
+        self.boon_choices.clear();
+        while self.boon_choices.len() < 3 && !pool.is_empty() {
+            let index = (self.next_rand() * pool.len() as f32) as usize % pool.len();
+            self.boon_choices.push(pool.remove(index));
+        }
+        if self.boon_choices.is_empty() {
+            self.boon_choices.push(BoonKind::Power);
+        }
+        self.boon_cursor = 0;
+    }
+
+    fn apply_boon(&mut self, kind: BoonKind) {
+        let index = kind.index();
+        if self.boons[index] >= kind.max() {
+            return;
+        }
+        self.boons[index] += 1;
+        if kind == BoonKind::Aegis {
+            self.player.shield_cap += 2;
+            self.player.shield = (self.player.shield + 2).min(self.player.shield_cap);
+        }
+        self.toast = format!("增幅：{} Lv{}", kind.label(), self.boons[index]);
+        self.toast_timer = 2.0;
+    }
+
+    fn random_boon(&mut self) -> Option<BoonKind> {
+        let pool: Vec<BoonKind> = BoonKind::ALL
+            .iter()
+            .copied()
+            .filter(|kind| self.boons[kind.index()] < kind.max())
+            .collect();
+        if pool.is_empty() {
+            return None;
+        }
+        let index = (self.next_rand() * pool.len() as f32) as usize % pool.len();
+        Some(pool[index])
+    }
+
+    fn roll_shop(&mut self) {
+        self.shop = [
+            ShopItem::Heal,
+            ShopItem::Shield,
+            ShopItem::Power,
+            ShopItem::Boon,
+        ]
+        .iter()
+        .map(|item| ShopEntry {
+            item: *item,
+            sold: false,
+        })
+        .collect();
+        self.shop_cursor = 0;
+    }
+
+    fn buy(&mut self, item: ShopItem) {
+        match item {
+            ShopItem::Heal => {
+                self.player.hp = (self.player.hp + 2).min(self.player.max_hp);
+            }
+            ShopItem::Shield => {
+                self.player.shield = self.player.shield_cap;
+            }
+            ShopItem::Power => {
+                self.player.damage += 1;
+            }
+            ShopItem::Boon => {
+                if let Some(kind) = self.random_boon() {
+                    self.apply_boon(kind);
+                }
+            }
+        }
+    }
+
+    /// Fill the room with the next wave.  Sixteen monsters come in, spread over
+    /// eight columns and two rows; the last wave adds two violet elites.
+    pub fn start_wave(&mut self) {
+        self.wave += 1;
+        self.wave_timer = WAVE_GAP;
+        let last = self.wave >= self.wave_total;
+        let cast = room_def(self.room_index.min(ROOM_COUNT - 1)).cast;
+        let kinds = cast.len();
+
+        for i in 0..WAVE_SIZE {
+            let kind = cast[(self.next_rand() * kinds as f32) as usize % kinds];
+            let col = (i % 8) as f32;
+            let row = (i / 8) as f32;
+            let mut x = 18.0 + col * 76.0 + self.next_rand() * 24.0;
+            // Never open a wave right on top of the player.
+            let pc = self.player.rect.x + self.player.rect.w / 2.0;
+            if (x - pc).abs() < 84.0 {
+                x = (x + 132.0).min(566.0);
+            }
+            let floor = if kind.is_flying() {
+                286.0 + row * 78.0 + self.next_rand() * 18.0
+            } else {
+                FLOOR_Y
+            };
+            let mut enemy = Enemy::new(kind, x, floor);
+            enemy.phase = self.next_rand() * 8.0;
+            enemy.fire_timer = 0.9 + self.next_rand() * 1.8;
+            enemy.dir = if self.next_rand() < 0.5 { -1.0 } else { 1.0 };
+            enemy.spawn_fx = SPAWN_TIME;
+            self.enemies.push(enemy);
+        }
+
+        if last {
+            for i in 0..ELITES_IN_LAST_WAVE {
+                let kind = cast[(self.next_rand() * kinds as f32) as usize % kinds];
+                let x = 150.0 + i as f32 * 300.0 + self.next_rand() * 120.0;
+                let floor = if kind.is_flying() { 320.0 } else { FLOOR_Y };
+                let mut enemy = Enemy::new(kind, x, floor);
+                enemy.phase = self.next_rand() * 8.0;
+                enemy.fire_timer = 0.7;
+                enemy.spawn_fx = SPAWN_TIME;
+                enemy.make_elite();
+                self.enemies.push(enemy);
+            }
+            self.toast = format!("最后一波 / {} · 精英降临", self.wave_total);
+        } else {
+            self.toast = format!("第 {} 波 / {}", self.wave, self.wave_total);
+        }
+
+        // Risk nodes fold an elite into every wave, first one included.
+        if self.node_kind == NodeKind::Risk {
+            for i in 0..RISK_ELITE_PER_WAVE {
+                let kind = cast[(self.next_rand() * kinds as f32) as usize % kinds];
+                let x = (90.0 + i as f32 * 380.0 + self.next_rand() * 90.0).clamp(26.0, 556.0);
+                let floor = if kind.is_flying() { 320.0 } else { FLOOR_Y };
+                let mut enemy = Enemy::new(kind, x, floor);
+                enemy.phase = self.next_rand() * 8.0;
+                enemy.fire_timer = 0.7;
+                enemy.spawn_fx = SPAWN_TIME;
+                enemy.make_elite();
+                self.enemies.push(enemy);
+            }
+            self.toast = format!("风险波 {} / {} · 精英混编", self.wave, self.wave_total);
+        }
+        self.toast_timer = 1.8;
+    }
+
+    pub fn preview_room(&mut self, index: usize) {
+        let theme = index.min(ROOM_COUNT - 1);
+        self.load_room(theme, true);
+        self.node_kind = NodeKind::Combat;
+        self.wave_total = MIN_WAVES;
+        self.start_wave();
         self.scene = Scene::Combat;
+        self.rooms_cleared = theme;
+    }
+
+    pub fn start_run(&mut self) {
         self.cleared = false;
         self.player = Player::from_save(&self.save);
         self.weapon = WeaponKind::Pulse;
         self.kills = 0;
         self.echoes_gained = 0;
         self.rooms_cleared = 0;
+        self.combo = 0;
+        self.combo_timer = 0.0;
+        self.best_combo = 0;
+        self.bonus_echoes = 0;
+        self.shake = 0.0;
+        self.no_hit = true;
+        self.coins = 0;
+        self.coins_earned = 0;
+        self.boons = [0; BOON_COUNT];
+        self.kills_since_heal = 0;
         self.toast.clear();
         self.toast_timer = 0.0;
-        self.load_room(0);
+        // Roll the finale here, not at the last node: the run can then show
+        // which boss waits behind the last door from the first fork on.
+        self.boss = BossKind::ALL[(self.next_rand() * BOSS_COUNT as f32) as usize % BOSS_COUNT];
+        self.boss_variant =
+            ((self.next_rand() * BOSS_VARIANT_COUNT as f32) as u32) % BOSS_VARIANT_COUNT;
+        self.load_node(0);
     }
 
     pub fn update(&mut self, dt: f32, input: InputState) {
@@ -466,6 +1932,9 @@ impl Game {
 
         match self.scene {
             Scene::Station => self.update_station(input),
+            Scene::Boon => self.update_boon(input),
+            Scene::Shop => self.update_shop(input),
+            Scene::Route => self.update_route(input),
             Scene::Settlement => {
                 if input.confirm {
                     self.scene = Scene::Station;
@@ -478,8 +1947,103 @@ impl Game {
         self.update_particles(dt);
     }
 
+    /// Three cards, one pick.  Choosing closes the overlay and leaves the exit
+    /// open, so the player still walks out and feels the room change.
+    fn update_boon(&mut self, input: InputState) {
+        let count = self.boon_choices.len().max(1);
+        if input.left_pressed || input.up_pressed {
+            self.boon_cursor = (self.boon_cursor + count - 1) % count;
+        }
+        if input.right_pressed || input.down_pressed {
+            self.boon_cursor = (self.boon_cursor + 1) % count;
+        }
+        if input.confirm {
+            if let Some(kind) = self.boon_choices.get(self.boon_cursor).copied() {
+                self.apply_boon(kind);
+                self.scene = Scene::Combat;
+                self.gate_open = true;
+                self.toast = "增幅已装入 · 前往出口".into();
+                self.toast_timer = 2.2;
+            }
+        }
+    }
+
+    fn update_shop(&mut self, input: InputState) {
+        let rows = self.shop.len() + 1;
+        if input.up_pressed {
+            self.shop_cursor = (self.shop_cursor + rows - 1) % rows;
+        }
+        if input.down_pressed {
+            self.shop_cursor = (self.shop_cursor + 1) % rows;
+        }
+        // B walks out at any time; the exit is always unlocked.
+        if input.fire {
+            self.leave_shop();
+            return;
+        }
+        if !input.confirm {
+            return;
+        }
+        if self.shop_cursor >= self.shop.len() {
+            self.leave_shop();
+            return;
+        }
+        let (item, sold) = (self.shop[self.shop_cursor].item, self.shop[self.shop_cursor].sold);
+        if sold {
+            self.toast = "已售出".into();
+            self.toast_timer = 1.4;
+            return;
+        }
+        if self.coins < item.price() {
+            self.toast = "数据币不足".into();
+            self.toast_timer = 1.4;
+            return;
+        }
+        self.coins -= item.price();
+        self.shop[self.shop_cursor].sold = true;
+        self.buy(item);
+        self.toast = format!("购买：{}", item.label());
+        self.toast_timer = 1.8;
+    }
+
+    /// Fork picker.  Left/right moves the highlight, A commits and loads the
+    /// chosen node; nothing loads until a card is picked.
+    fn update_route(&mut self, input: InputState) {
+        if input.left_pressed || input.up_pressed {
+            self.route_cursor = 0;
+        }
+        if input.right_pressed || input.down_pressed {
+            self.route_cursor = 1;
+        }
+        if !input.confirm {
+            return;
+        }
+        let next = (self.node_index + 1).min(NODE_COUNT - 1);
+        let slot = ROUTE_SLOTS[next];
+        self.route[next] = slot.options[self.route_cursor.min(1)];
+        self.route_chosen[next] = true;
+        self.load_node(next);
+    }
+
+    fn leave_shop(&mut self) {
+        self.scene = Scene::Combat;
+        self.gate_open = true;
+        self.toast = "补给结束 · 前往出口".into();
+        self.toast_timer = 2.0;
+    }
+
     fn update_station(&mut self, input: InputState) {
         let choices = StationChoice::all();
+        if input.left_pressed {
+            self.hero = (self.hero + HERO_COUNT - 1) % HERO_COUNT;
+            self.toast = format!("角色：{}", HERO_NAMES[self.hero]);
+            self.toast_timer = 1.6;
+        }
+        if input.right_pressed {
+            self.hero = (self.hero + 1) % HERO_COUNT;
+            self.toast = format!("角色：{}", HERO_NAMES[self.hero]);
+            self.toast_timer = 1.6;
+        }
         if input.up_pressed {
             let current = self.station_choice.index();
             self.station_choice = choices[(current + choices.len() - 1) % choices.len()];
@@ -504,9 +2068,9 @@ impl Game {
                     StationChoice::EnterRift => {}
                 }
                 self.save_dirty = true;
-                self.toast = "UPGRADE INSTALLED".into();
+                self.toast = "升级已安装".into();
             } else {
-                self.toast = "NOT ENOUGH ECHOES".into();
+                self.toast = "残响不足".into();
             }
             self.toast_timer = 2.0;
         }
@@ -541,6 +2105,9 @@ impl Game {
         let mut p = self.player.clone();
 
         p.invuln = (p.invuln - dt).max(0.0);
+        p.attack_time = (p.attack_time - dt).max(0.0);
+        p.skill_time = (p.skill_time - dt).max(0.0);
+        p.hurt_time = (p.hurt_time - dt).max(0.0);
         p.dash_cd = (p.dash_cd - dt).max(0.0);
         p.dash_time = (p.dash_time - dt).max(0.0);
         p.skill_cd = (p.skill_cd - dt).max(0.0);
@@ -558,22 +2125,30 @@ impl Game {
             p.dash_time = 0.18;
             p.dash_cd = p.dash_cd_max;
             p.invuln = p.invuln.max(0.18);
-            p.vx = p.facing * 380.0;
-            self.burst(p.rect.x + 10.0, p.rect.y + 17.0, 8, 2);
+            p.vx = p.facing * 560.0;
+            self.burst(
+                p.rect.x + p.rect.w * 0.25,
+                p.rect.y + p.rect.h * 0.16,
+                8,
+                2,
+            );
         }
 
         if p.dash_time <= 0.0 {
             let move_x = (input.right as i32 - input.left as i32) as f32;
-            p.vx = move_x * 170.0;
+            // Sprint stacks on top of the base speed, so the build is felt in
+            // the feet and not only in the damage numbers.
+            let sprint = 1.0 + 0.15 * self.boon(BoonKind::Sprint) as f32;
+            p.vx = move_x * 240.0 * sprint;
         }
 
         if input.jump && p.on_ground && p.dash_time <= 0.0 {
-            p.vy = -265.0;
+            p.vy = -560.0;
             p.on_ground = false;
-            self.burst(p.rect.x + 10.0, p.rect.y + p.rect.h, 5, 0);
+            self.burst(p.rect.x + p.rect.w * 0.25, p.rect.y + p.rect.h, 5, 0);
         }
 
-        p.vy = (p.vy + 680.0 * dt).min(520.0);
+        p.vy = (p.vy + 900.0 * dt).min(640.0);
         let old_bottom = p.rect.y + p.rect.h;
         p.rect.x += p.vx * dt;
         p.rect.y += p.vy * dt;
@@ -583,10 +2158,13 @@ impl Game {
         if p.vy >= 0.0 {
             for platform in self.platforms.clone() {
                 let new_bottom = p.rect.y + p.rect.h;
-                let horizontal =
-                    p.rect.x + p.rect.w > platform.x && p.rect.x < platform.x + platform.w;
-                if horizontal && old_bottom <= platform.y + 2.0 && new_bottom >= platform.y {
-                    p.rect.y = platform.y - p.rect.h;
+                let horizontal = p.rect.x + p.rect.w > platform.rect.x
+                    && p.rect.x < platform.rect.x + platform.rect.w;
+                if horizontal
+                    && old_bottom <= platform.rect.y + 2.0
+                    && new_bottom >= platform.rect.y
+                {
+                    p.rect.y = platform.rect.y - p.rect.h;
                     p.vy = 0.0;
                     p.on_ground = true;
                     break;
@@ -596,8 +2174,34 @@ impl Game {
 
         self.player = p;
 
+        // Animation clocks: the walk cycle runs at a stride rate that follows
+        // real motion, so the feet never slide against the floor.
+        let speed = self.player.vx.abs();
+        let stride = if self.player.dash_time > 0.0 {
+            22.0
+        } else if self.player.on_ground && speed > 12.0 {
+            13.0
+        } else if self.player.on_ground {
+            1.2
+        } else {
+            0.0
+        };
+        self.player.anim += dt * stride;
+        self.player.recoil = (self.player.recoil - dt * 4.5).max(0.0);
+
+        // Footfall dust keeps the run readable even when the legs are hidden
+        // behind a platform.
+        self.dust_cd = (self.dust_cd - dt).max(0.0);
+        if self.dust_cd <= 0.0 && self.player.on_ground && self.player.vx.abs() > 40.0 {
+            self.dust_cd = 0.16;
+            let dir = self.player.facing;
+            let x = self.player.rect.x + self.player.rect.w / 2.0 - dir * 9.0 * ACTOR_SCALE;
+            let y = self.player.rect.y + self.player.rect.h - 1.0;
+            self.kick_dust(x, y, dir);
+        }
+
         if self.gate_open && input.confirm && self.player.rect.overlaps(gate_rect()) {
-            self.advance_room();
+            self.advance_node();
             return;
         }
 
@@ -609,31 +2213,99 @@ impl Game {
         self.fire_weapon(input);
         self.use_skill(input);
 
+        self.combo_timer = (self.combo_timer - dt).max(0.0);
+        if self.combo_timer <= 0.0 {
+            self.combo = 0;
+        }
+        self.shake = (self.shake - dt * 30.0).max(0.0);
+
         self.update_enemies(dt);
         self.update_bullets(dt);
         self.update_pickups(dt);
+        self.update_drops(dt);
 
         let player_rect = self.player.rect;
         let invulnerable = self.player.invuln > 0.0;
-        let contact = self
+        let contact_damage = self
             .enemies
             .iter()
-            .any(|enemy| enemy.hp > 0 && player_rect.overlaps(enemy.rect));
-        if contact && !invulnerable {
-            self.damage_player(1);
+            .filter(|enemy| {
+                enemy.hp > 0 && enemy.spawn_fx <= 0.0 && player_rect.overlaps(enemy.rect)
+            })
+            .map(|enemy| enemy.contact_damage())
+            .max()
+            .unwrap_or(0);
+        if contact_damage > 0 && !invulnerable {
+            self.damage_player(contact_damage);
         }
 
-        if self.scene == Scene::Combat
-            && !self.room_cleared
-            && self.enemies.iter().all(|enemy| enemy.hp <= 0)
-        {
-            self.room_cleared = true;
-            self.gate_open = true;
-            self.rooms_cleared += 1;
-            let gate = gate_rect();
-            self.burst(gate.x + gate.w / 2.0, gate.y + gate.h / 2.0, 22, 0);
-            self.toast = "ROOM CLEARED".into();
-            self.toast_timer = 2.0;
+        if self.scene == Scene::Combat && self.node_kind.is_combat() && !self.room_cleared {
+            let alive = self.enemies.iter().any(|enemy| enemy.hp > 0);
+            if alive {
+                self.wave_timer = WAVE_GAP;
+                self.wave_bonus_paid = false;
+            } else if self.wave < self.wave_total {
+                // Breathing room between waves so the kill can register.
+                self.wave_timer = (self.wave_timer - dt).max(0.0);
+                if self.wave_timer <= 0.0 {
+                    self.enemies.clear();
+                    self.start_wave();
+                }
+                // A cleared wave always pays, so a careful player is not forced
+                // to farm drops for echoes.
+                if !self.wave_bonus_paid {
+                    self.wave_bonus_paid = true;
+                    self.bonus_echoes += WAVE_CLEAR_BONUS;
+                }
+            } else {
+                // Keep any body that is still playing its death pose; a boss
+                // that vanishes on the killing frame reads as a bug.
+                self.enemies.retain(|enemy| enemy.hp > 0 || enemy.death_t > 0.0);
+                self.room_cleared = true;
+                self.gate_open = true;
+                self.rooms_cleared += 1;
+                self.bonus_echoes += ROOM_CLEAR_BONUS;
+                let risk = self.node_kind == NodeKind::Risk;
+                let boss = self.node_kind == NodeKind::Boss;
+                let coins = if risk {
+                    ROOM_COINS * 2
+                } else if boss {
+                    BOSS_COINS
+                } else {
+                    ROOM_COINS
+                };
+                self.coins += coins;
+                self.coins_earned += coins;
+                let gate = gate_rect();
+                self.burst(gate.x + gate.w / 2.0, gate.y + gate.h / 2.0, 22, 0);
+                self.shake = self.shake.max(4.0);
+                let label = match self.node_kind {
+                    NodeKind::Elite => "精英已清空",
+                    NodeKind::Risk => "风险已兑现",
+                    NodeKind::Boss => "首领已击破",
+                    _ => "房间已清空",
+                };
+                // The second half of a risk payout is a free implant.
+                if risk {
+                    if let Some(kind) = self.random_boon() {
+                        self.apply_boon(kind);
+                    }
+                }
+                // A boss drops one last implant on the floor of its arena, so
+                // the finale pays something the player can see.
+                if boss {
+                    if let Some(kind) = self.random_boon() {
+                        self.apply_boon(kind);
+                    }
+                    self.shake = self.shake.max(9.0);
+                    self.burst(320.0, 300.0, 40, 1);
+                }
+                self.toast = format!(
+                    "{}  残响 +{}  数据币 +{}",
+                    label, ROOM_CLEAR_BONUS, coins
+                );
+                self.toast_timer = 2.6;
+            }
         }
     }
 
@@ -646,19 +2318,52 @@ impl Game {
         let len = (p.aim_x * p.aim_x + p.aim_y * p.aim_y).sqrt().max(1.0);
         let bx = p.aim_x / len;
         let by = p.aim_y / len;
-        let muzzle_x = p.rect.x + 10.0 + bx * 14.0;
-        let muzzle_y = p.rect.y + 16.0 + by * 14.0;
-        let damage = p.damage + weapon.damage_bonus();
+        // Muzzle sits at hand height rather than on the chest: the character
+        // sheet is unarmed, so shots have to leave from the leading hand.
+        let muzzle_x = p.rect.x + p.rect.w / 2.0 + bx * 16.0 * ACTOR_SCALE;
+        let muzzle_y = p.rect.y + p.rect.h * 0.54 + by * 12.0 * ACTOR_SCALE;
+
+        // The build is resolved here, per shot, so no buff needs a cached stat.
+        let power = self.boon(BoonKind::Power) as i32;
+        let base_damage = p.damage + weapon.damage_bonus() + power;
+        let crit_level = self.boon(BoonKind::Crit);
+        let crit = crit_level > 0 && self.next_rand() < 0.12 * crit_level as f32;
+        let damage = if crit { base_damage * 2 } else { base_damage };
+        let pierce = self.boon(BoonKind::Pierce) as u8;
+        let split = self.boon(BoonKind::Split);
+        let rapid = 0.86_f32.powi(self.boon(BoonKind::Rapid) as i32);
 
         for offset in weapon.offsets() {
-            let cos = offset.cos();
-            let sin = offset.sin();
-            let vx = (bx * cos - by * sin) * weapon.speed();
-            let vy = (bx * sin + by * cos) * weapon.speed();
-            self.spawn_bullet(muzzle_x, muzzle_y, vx, vy, true, damage);
+            for k in 0..=split {
+                // Extra shots fan symmetrically around the base angle, so a
+                // split weapon still points where the player aims.
+                let spread = if split == 0 {
+                    0.0
+                } else {
+                    (k as f32 - split as f32 / 2.0) * 0.10
+                };
+                let angle = offset + spread;
+                let cos = angle.cos();
+                let sin = angle.sin();
+                let vx = (bx * cos - by * sin) * weapon.speed();
+                let vy = (bx * sin + by * cos) * weapon.speed();
+                self.spawn_bullet(
+                    muzzle_x,
+                    muzzle_y,
+                    vx,
+                    vy,
+                    true,
+                    damage,
+                    weapon.style(),
+                    pierce,
+                );
+            }
         }
-        self.player.fire_cd = weapon.cooldown();
-        self.burst(muzzle_x, muzzle_y, 2, 3);
+
+        self.player.fire_cd = (weapon.cooldown() * rapid).max(0.05);
+        self.player.recoil = 1.0;
+        self.player.attack_time = 0.22;
+        self.burst(muzzle_x, muzzle_y, if crit { 8 } else { 2 }, 3);
     }
 
     fn use_skill(&mut self, input: InputState) {
@@ -666,8 +2371,9 @@ impl Game {
             return;
         }
         self.player.skill_cd = 12.0;
-        let cx = self.player.rect.x + 10.0;
-        let cy = self.player.rect.y + 17.0;
+        self.player.skill_time = 0.40;
+        let cx = self.player.rect.x + self.player.rect.w / 2.0;
+        let cy = self.player.rect.y + self.player.rect.h * 0.46;
         for bullet in self.bullets.iter_mut() {
             if bullet.active && !bullet.friendly {
                 let dx = bullet.x - cx;
@@ -677,80 +2383,244 @@ impl Game {
                 }
             }
         }
-        self.burst(cx, cy, 28, 0);
-    }
-
-    fn advance_room(&mut self) {
-        if self.room_index + 1 < ROOM_COUNT {
-            let next = self.room_index + 1;
-            self.load_room(next);
-            self.toast = format!("ROOM {} / {}", next + 1, self.room_name());
-            self.toast_timer = 2.0;
-        } else {
-            self.finish_run(true);
-        }
-    }
-
-    fn update_enemies(&mut self, dt: f32) {
-        let player = self.player.clone();
-        let time = self.time;
-        let mut spawns: Vec<(f32, f32, f32, f32)> = Vec::new();
-
+        // EMP now also interrupts and chips nearby enemies, making it a real
+        // defensive panic button instead of a bullet-only cleaner.
+        let mut defeated: Vec<(f32, f32, bool)> = Vec::new();
         for enemy in &mut self.enemies {
             if enemy.hp <= 0 {
                 continue;
             }
+            let ex = enemy.rect.x + enemy.rect.w / 2.0;
+            let ey = enemy.rect.y + enemy.rect.h / 2.0;
+            let dx = ex - cx;
+            let dy = ey - cy;
+            if dx * dx + dy * dy >= 120.0 * 120.0 {
+                continue;
+            }
+            enemy.hp -= 1;
+            enemy.hit_flash = 0.12;
+            enemy.fire_timer = (enemy.fire_timer + 0.6).max(0.6);
+            if enemy.hp <= 0 {
+                if enemy.is_boss() {
+                    enemy.death_t = BOSS_DEATH_TIME;
+                }
+                defeated.push((ex, ey, enemy.elite));
+            }
+        }
+        for (x, y, elite) in defeated {
+            self.burst(x, y, 14, 1);
+            self.register_kill(x, y, elite);
+        }
+        self.shake = self.shake.max(5.0);
+        self.burst(cx, cy, 28, 0);
+    }
+
+    fn advance_node(&mut self) {
+        if self.node_index + 1 >= NODE_COUNT {
+            self.finish_run(true);
+            return;
+        }
+        if self.open_fork() {
+            return;
+        }
+        self.load_node(self.node_index + 1);
+    }
+
+    /// One kill: chain counter, chain bonus, coins, loot.  Keep this the only
+    /// place that touches `kills`, so the HUD counter can never drift from the
+    /// loot or the coin purse.
+    fn register_kill(&mut self, x: f32, y: f32, elite: bool) {
+        self.kills += 1;
+        self.combo += 1;
+        self.combo_timer = COMBO_WINDOW;
+        if self.combo > self.best_combo {
+            self.best_combo = self.combo;
+        }
+        // Every five chained kills pays one extra echo, capped at +4.
+        if self.combo % 5 == 0 {
+            self.bonus_echoes += (self.combo / 5).min(4);
+        }
+        let coins = if elite { ELITE_COINS } else { KILL_COINS };
+        self.coins += coins;
+        self.coins_earned += coins;
+
+        // Leech: kills trickle health back, more often at higher levels.
+        let leech = self.boon(BoonKind::Leech);
+        if leech > 0 {
+            self.kills_since_heal += 1;
+            let need = 16 - 3 * leech;
+            if self.kills_since_heal >= need {
+                self.kills_since_heal = 0;
+                if self.player.hp < self.player.max_hp {
+                    self.player.hp += 1;
+                    self.burst(x, y, 5, 1);
+                }
+            }
+        }
+        self.roll_drop(x, y, elite);
+    }
+
+    fn update_enemies(&mut self, dt: f32) {
+        let player = self.player.clone();
+        let mut spawns: Vec<(f32, f32, f32, f32)> = Vec::new();
+        let mut summons: Vec<(EnemyKind, f32)> = Vec::new();
+
+        for enemy in &mut self.enemies {
+            if enemy.hp <= 0 {
+                // A dead boss still owns the screen for a beat: the death pose
+                // is the only "you won" the fight gets before the gate opens.
+                enemy.death_t = (enemy.death_t - dt).max(0.0);
+                continue;
+            }
             enemy.hit_flash = (enemy.hit_flash - dt).max(0.0);
+            enemy.spawn_fx = (enemy.spawn_fx - dt).max(0.0);
+            let pcx = player.rect.x + player.rect.w / 2.0;
+            let pcy = player.rect.y + player.rect.h / 2.0;
+
+            if let Some(boss) = enemy.boss {
+                boss_step(enemy, boss, &player, dt, &mut spawns, &mut summons);
+                continue;
+            }
+
+            if enemy.kind.is_flying() {
+                // Bob around the hover line the wave placed it on.
+                let base = enemy.floor_y - enemy.rect.h - enemy.float_lift;
+                enemy.phase += dt * 5.0;
+                enemy.rect.y = base + (enemy.phase * 0.6).sin() * 5.0;
+            }
+
             match enemy.kind {
                 EnemyKind::Drone => {
-                    if enemy.rect.x < 130.0 || enemy.rect.x > 520.0 {
+                    // Patrols sideways, then snaps a single aimed shot.
+                    enemy.phase += dt * 8.0;
+                    if enemy.rect.x < 30.0 || enemy.rect.x > 560.0 {
                         enemy.dir *= -1.0;
                     }
-                    enemy.rect.x = (enemy.rect.x + enemy.dir * 38.0 * dt).clamp(130.0, 520.0);
+                    enemy.rect.x =
+                        (enemy.rect.x + enemy.dir * 52.0 * dt).clamp(18.0, 570.0);
                     enemy.fire_timer -= dt;
                     if enemy.fire_timer <= 0.0 {
-                        let dx = player.rect.x - enemy.rect.x;
-                        let dy = player.rect.y + 12.0 - (enemy.rect.y + 14.0);
+                        let bx = enemy.rect.x + enemy.rect.w / 2.0;
+                        let by = enemy.rect.y + enemy.rect.h * 0.6;
+                        let (dx, dy) = (pcx - bx, pcy - by);
                         let len = (dx * dx + dy * dy).sqrt().max(1.0);
-                        spawns.push((
-                            enemy.rect.x + 14.0,
-                            enemy.rect.y + 14.0,
-                            dx / len * 190.0,
-                            dy / len * 190.0,
-                        ));
-                        enemy.fire_timer = 1.5;
+                        spawns.push((bx, by, dx / len * 250.0, dy / len * 250.0));
+                        enemy.fire_timer = 1.7;
                     }
                 }
-                EnemyKind::Wraith => {
-                    let dx = player.rect.x - enemy.rect.x;
-                    let dy = player.rect.y - enemy.rect.y;
-                    let len = (dx * dx + dy * dy).sqrt().max(1.0);
-                    enemy.rect.x += dx / len * 58.0 * dt;
-                    enemy.rect.y += dy / len * 58.0 * dt;
-                    enemy.phase += dt * 4.0;
+                EnemyKind::Cleaner => {
+                    // Ground brawler: closes in fast inside its own reach.
+                    enemy.phase += dt * 7.0;
+                    let cx = enemy.rect.x + enemy.rect.w / 2.0;
+                    let d = pcx - cx;
+                    enemy.dir = if d < 0.0 { -1.0 } else { 1.0 };
+                    // Hold a ring around the player instead of piling on top.
+                    if d.abs() > 18.0 {
+                        let speed = if d.abs() < 110.0 { 92.0 } else { 58.0 };
+                        enemy.rect.x =
+                            (enemy.rect.x + enemy.dir * speed * dt).clamp(6.0, 610.0);
+                    }
                 }
-                EnemyKind::Elite => {
-                    enemy.phase += dt * 2.0;
+                EnemyKind::Orb => {
+                    // Rolls forward and spits a slow heavy shot.
+                    enemy.phase += dt * 6.0;
+                    let cx = enemy.rect.x + enemy.rect.w / 2.0;
+                    let d = pcx - cx;
+                    enemy.dir = if d < 0.0 { -1.0 } else { 1.0 };
+                    if d.abs() > 22.0 {
+                        enemy.rect.x =
+                            (enemy.rect.x + enemy.dir * 38.0 * dt).clamp(10.0, 600.0);
+                    }
                     enemy.fire_timer -= dt;
                     if enemy.fire_timer <= 0.0 {
-                        for i in 0..8 {
-                            let angle = i as f32 * std::f32::consts::TAU / 8.0 + time * 0.2;
-                            spawns.push((
-                                enemy.rect.x + 32.0,
-                                enemy.rect.y + 32.0,
-                                angle.cos() * 170.0,
-                                angle.sin() * 170.0,
-                            ));
+                        let by = enemy.rect.y + enemy.rect.h * 0.45;
+                        let (dx, dy) = (pcx - cx, pcy - by);
+                        let len = (dx * dx + dy * dy).sqrt().max(1.0);
+                        spawns.push((cx, by, dx / len * 170.0, dy / len * 170.0));
+                        enemy.fire_timer = 2.1;
+                    }
+                }
+                EnemyKind::Mage => {
+                    // Caster: keeps a gap and fires a three-way fan.
+                    enemy.phase += dt * 4.0;
+                    let cx = enemy.rect.x + enemy.rect.w / 2.0;
+                    let d = pcx - cx;
+                    enemy.dir = if d < 0.0 { -1.0 } else { 1.0 };
+                    let step = if d.abs() < 150.0 {
+                        -enemy.dir * 44.0
+                    } else if d.abs() > 250.0 {
+                        enemy.dir * 34.0
+                    } else {
+                        0.0
+                    };
+                    enemy.rect.x = (enemy.rect.x + step * dt).clamp(14.0, 600.0);
+                    enemy.fire_timer -= dt;
+                    if enemy.fire_timer <= 0.0 {
+                        let by = enemy.rect.y + enemy.rect.h * 0.5;
+                        let base = (pcy - by).atan2(pcx - cx);
+                        for k in -1..=1 {
+                            let a = base + k as f32 * 0.26;
+                            spawns.push((cx, by, a.cos() * 190.0, a.sin() * 190.0));
                         }
-                        enemy.fire_timer = 2.2;
+                        enemy.fire_timer = 2.6;
+                    }
+                }
+                EnemyKind::Cloud => {
+                    // Drifts overhead and drops paired lightning bolts.
+                    enemy.phase += dt * 5.0;
+                    let cx = enemy.rect.x + enemy.rect.w / 2.0;
+                    let d = pcx - cx;
+                    enemy.dir = if d < 0.0 { -1.0 } else { 1.0 };
+                    enemy.rect.x = (enemy.rect.x + enemy.dir * 42.0 * dt).clamp(14.0, 590.0);
+                    enemy.fire_timer -= dt;
+                    if enemy.fire_timer <= 0.0 {
+                        let by = enemy.rect.y + enemy.rect.h;
+                        for k in [-1.0f32, 1.0] {
+                            spawns.push((cx, by, k * 46.0, 380.0));
+                        }
+                        enemy.fire_timer = 1.9;
+                    }
+                }
+                EnemyKind::Maw => {
+                    // Crawler: rushes in, then releases a five-shot spray.
+                    enemy.phase += dt * 7.0;
+                    let cx = enemy.rect.x + enemy.rect.w / 2.0;
+                    let d = pcx - cx;
+                    enemy.dir = if d < 0.0 { -1.0 } else { 1.0 };
+                    let speed = if d.abs() < 130.0 { 74.0 } else { 46.0 };
+                    if d.abs() > 24.0 {
+                        enemy.rect.x =
+                            (enemy.rect.x + enemy.dir * speed * dt).clamp(6.0, 606.0);
+                    }
+                    enemy.fire_timer -= dt;
+                    if enemy.fire_timer <= 0.0 {
+                        let by = enemy.rect.y + enemy.rect.h * 0.4;
+                        let base = (pcy - by).atan2(pcx - cx);
+                        for k in -2..=2 {
+                            let a = base + k as f32 * 0.18;
+                            spawns.push((cx, by, a.cos() * 210.0, a.sin() * 210.0));
+                        }
+                        enemy.fire_timer = 2.4;
                     }
                 }
             }
         }
 
         for (x, y, vx, vy) in spawns {
-            self.spawn_bullet(x, y, vx, vy, false, 1);
+            self.spawn_bullet(x, y, vx, vy, false, 1, ENEMY_STYLE, 0);
         }
+        // Boss summons enter through the normal wave entrance, so they fade in
+        // and cannot hit the player on the frame they appear.
+        for (kind, x) in summons {
+            let floor = if kind.is_flying() { 318.0 } else { FLOOR_Y };
+            let mut enemy = Enemy::new(kind, x, floor);
+            enemy.phase = self.next_rand() * 8.0;
+            enemy.fire_timer = 0.9;
+            enemy.spawn_fx = SPAWN_TIME;
+            self.enemies.push(enemy);
+        }
+        // Corpses leave once their death pose finishes.
+        self.enemies.retain(|enemy| enemy.hp > 0 || enemy.death_t > 0.0);
     }
 
     fn update_bullets(&mut self, dt: f32) {
@@ -758,6 +2628,7 @@ impl Game {
         let invulnerable = self.player.invuln > 0.0;
         let mut hits: Vec<(usize, i32)> = Vec::new();
         let mut bursts: Vec<(f32, f32, usize, u8)> = Vec::new();
+        let mut killed: Vec<(f32, f32, bool)> = Vec::new();
         let mut player_hit = false;
 
         for bullet in &mut self.bullets {
@@ -778,14 +2649,43 @@ impl Game {
             }
             let br = Rect::new(bullet.x - 3.0, bullet.y - 3.0, 6.0, 6.0);
             if bullet.friendly {
-                if let Some(index) = self
-                    .enemies
-                    .iter()
-                    .position(|enemy| enemy.hp > 0 && br.overlaps(enemy.rect))
-                {
-                    bullet.active = false;
+                // Pierce: a shot spends one body per hit and keeps flying with
+                // whatever budget is left, so a long rifle can line up a row.
+                let mut left = bullet.pierce as i32 + 1;
+                let mut struck = 0u8;
+                for (index, enemy) in self.enemies.iter().enumerate() {
+                    if left == 0 {
+                        break;
+                    }
+                    if enemy.hp <= 0 || !br.overlaps(enemy.rect) {
+                        continue;
+                    }
                     hits.push((index, bullet.damage));
                     bursts.push((bullet.x, bullet.y, 4, 3));
+                    left -= 1;
+                    struck += 1;
+                    // Slide the shot to the far side of the body it just hit,
+                    // so the same enemy cannot be hit twice on consecutive
+                    // frames while the shot is still crossing it.
+                    if bullet.vx.abs() >= bullet.vy.abs() {
+                        bullet.x = if bullet.vx > 0.0 {
+                            enemy.rect.x + enemy.rect.w + 2.0
+                        } else {
+                            enemy.rect.x - 2.0
+                        };
+                    } else {
+                        bullet.y = if bullet.vy > 0.0 {
+                            enemy.rect.y + enemy.rect.h + 2.0
+                        } else {
+                            enemy.rect.y - 2.0
+                        };
+                    }
+                }
+                if struck > 0 {
+                    bullet.pierce = bullet.pierce.saturating_sub(struck);
+                    if left == 0 {
+                        bullet.active = false;
+                    }
                 }
             } else if br.overlaps(player_rect) && !invulnerable {
                 bullet.active = false;
@@ -801,23 +2701,148 @@ impl Game {
             enemy.hp -= damage;
             enemy.hit_flash = 0.08;
             if enemy.hp <= 0 {
-                self.kills += 1;
-                bursts.push((
+                if enemy.is_boss() {
+                    enemy.death_t = BOSS_DEATH_TIME;
+                }
+                let (ex, ey) = (
                     enemy.rect.x + enemy.rect.w / 2.0,
                     enemy.rect.y + enemy.rect.h / 2.0,
-                    14,
-                    1,
-                ));
+                );
+                let elite = enemy.elite;
+                bursts.push((ex, ey, 14, 1));
+                killed.push((ex, ey, elite));
             }
         }
 
         for (x, y, count, color) in bursts {
             self.burst(x, y, count, color);
         }
+        for (x, y, elite) in killed {
+            self.register_kill(x, y, elite);
+        }
 
         if player_hit {
             self.damage_player(1);
         }
+    }
+
+    /// Loot is deliberately tiny and quiet: a 22 px box, a soft halo and a
+    /// one-line toast.  Nothing here changes the weapon, so the floor never
+    /// competes with the gun pickups.
+    fn update_drops(&mut self, dt: f32) {
+        let mut taken: Vec<(DropKind, f32, f32)> = Vec::new();
+        let (px, py) = (
+            self.player.rect.x + self.player.rect.w / 2.0,
+            self.player.rect.y + self.player.rect.h / 2.0,
+        );
+        for drop in &mut self.drops {
+            if !drop.active {
+                continue;
+            }
+            drop.phase += dt * 2.6;
+            // A short magnet: loot within arm's reach slides over instead of
+            // demanding a pixel-perfect step.
+            let dcx = drop.rect.x + drop.rect.w / 2.0;
+            let dcy = drop.rect.y + drop.rect.h / 2.0;
+            let (dx, dy) = (px - dcx, py - dcy);
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist < MAGNET_RANGE && dist > 1.0 {
+                let pull = MAGNET_SPEED * dt * (1.0 - dist / MAGNET_RANGE).max(0.35);
+                drop.rect.x += dx / dist * pull;
+                drop.rect.y += dy / dist * pull;
+            }
+            if !self.player.rect.overlaps(drop.rect) {
+                continue;
+            }
+            drop.active = false;
+            taken.push((
+                drop.kind,
+                drop.rect.x + drop.rect.w / 2.0,
+                drop.rect.y + drop.rect.h / 2.0,
+            ));
+        }
+        for (kind, x, y) in taken {
+            self.apply_drop(kind, x, y);
+        }
+    }
+
+    fn apply_drop(&mut self, kind: DropKind, x: f32, y: f32) {
+        match kind {
+            DropKind::Pad => {
+                self.player.skill_cd = 0.0;
+                self.player.dash_cd = 0.0;
+            }
+            DropKind::Shard => self.echoes_gained += 3,
+            DropKind::Card => self.player.damage += 1,
+            DropKind::Medkit => {
+                self.player.hp = (self.player.hp + 2).min(self.player.max_hp);
+            }
+            DropKind::Cell => self.player.shield += 2,
+            DropKind::Meltdown => {
+                // Room-wide shock: every live monster takes two, so a lucky
+                // disc can carve a hole in a 16-strong wave.
+                for enemy in &mut self.enemies {
+                    if enemy.hp > 0 {
+                        enemy.hp -= 2;
+                        enemy.hit_flash = 0.12;
+                    }
+                }
+                self.burst(x, y, 30, 2);
+                self.shake = self.shake.max(7.0);
+            }
+        }
+        self.toast = format!("拾取：{}", kind.label());
+        self.toast_timer = 1.6;
+        self.burst(x, y, 10, 0);
+    }
+
+    /// Scatter loot on a kill.  Cap the live count so a 16-monster wave cannot
+    /// carpet the floor; elites always leave something worth crossing the room
+    /// for.
+    fn roll_drop(&mut self, x: f32, y: f32, elite: bool) {
+        let live = self.drops.iter().filter(|d| d.active).count();
+        if live >= MAX_DROPS {
+            return;
+        }
+        let chance = if elite { 1.0 } else { DROP_CHANCE };
+        if self.next_rand() > chance {
+            return;
+        }
+        let pick = if elite {
+            // Elites hand out the two run-defining drops.
+            if self.next_rand() < 0.6 {
+                DropKind::Card
+            } else {
+                DropKind::Meltdown
+            }
+        } else {
+            let table = [
+                DropKind::Shard,
+                DropKind::Shard,
+                DropKind::Medkit,
+                DropKind::Cell,
+                DropKind::Pad,
+            ];
+            table[(self.next_rand() * table.len() as f32) as usize % table.len()]
+        };
+        let dx = (x - 13.0).clamp(8.0, SCREEN_W as f32 - 32.0);
+        // Loot falls to the first surface under the corpse instead of hanging
+        // in mid-air where a flyer died.
+        let dy = self.landing_y(dx, y);
+        self.drops.push(Drop::new(pick, dx, dy));
+    }
+
+    /// Top-most surface below `y` at column `x`, minus the drop's height.
+    fn landing_y(&self, x: f32, y: f32) -> f32 {
+        let mut floor = FLOOR_Y;
+        for platform in &self.platforms {
+            let under = platform.rect.y > y - 4.0;
+            let overlaps = x + 14.0 >= platform.rect.x && x + 12.0 <= platform.rect.x + platform.rect.w;
+            if under && overlaps && platform.rect.y < floor {
+                floor = platform.rect.y;
+            }
+        }
+        (floor - 26.0).clamp(48.0, FLOOR_Y - 26.0)
     }
 
     fn update_pickups(&mut self, dt: f32) {
@@ -839,7 +2864,7 @@ impl Game {
         }
         for (kind, x, y) in collected {
             self.weapon = kind;
-            self.toast = format!("WEAPON: {}", kind.label());
+            self.toast = format!("武器：{}", kind.label());
             self.toast_timer = 2.5;
             self.burst(x, y, 18, 0);
         }
@@ -851,13 +2876,17 @@ impl Game {
         }
         if self.player.shield > 0 {
             self.player.shield = (self.player.shield - amount).max(0);
+            self.shake = self.shake.max(6.0);
         } else {
             self.player.hp -= amount;
+            self.no_hit = false;
+            self.shake = self.shake.max(9.0);
         }
         self.player.invuln = 0.75;
+        self.player.hurt_time = 0.30;
         self.player.vx = -self.player.facing * 120.0;
         self.player.vy = -140.0;
-        self.burst(self.player.rect.x + 10.0, self.player.rect.y + 16.0, 10, 4);
+        self.burst(self.player.rect.x + self.player.rect.w / 2.0, self.player.rect.y + self.player.rect.h * 0.5, 10, 4);
         if self.player.hp <= 0 {
             self.finish_run(false);
         }
@@ -868,8 +2897,7 @@ impl Game {
             return;
         }
         self.cleared = cleared;
-        self.echoes_gained =
-            self.kills * 3 + self.rooms_cleared as u32 * 5 + if cleared { 20 } else { 0 };
+        self.echoes_gained = self.pending_echoes() + if cleared { 20 } else { 0 };
         self.save.echoes += self.echoes_gained;
         self.save.runs += 1;
         self.save.best_room = self.save.best_room.max(self.rooms_cleared as u32);
@@ -877,7 +2905,44 @@ impl Game {
         self.save_dirty = true;
     }
 
-    fn spawn_bullet(&mut self, x: f32, y: f32, vx: f32, vy: f32, friendly: bool, damage: i32) {
+    /// Echoes earned so far, following the same formula the settlement screen
+    /// pays out, so the HUD number never contradicts the final total.
+    pub fn pending_echoes(&self) -> u32 {
+        self.kills * 3
+            + self.rooms_cleared as u32 * 5
+            + self.bonus_echoes
+            + if self.no_hit { 8 } else { 0 }
+    }
+
+    /// End-of-run grade.  Kills and rooms set the baseline; a clean run and a
+    /// long kill chain push it up a letter.
+    pub fn rank(&self) -> &'static str {
+        let score = self.kills * 2
+            + self.rooms_cleared as u32 * 30
+            + self.best_combo * 3
+            + if self.no_hit { 40 } else { 0 };
+        // Bands are scaled for a full six-room clear: a run that reaches
+        // every room and never takes a hit is an A, and only a high kill
+        // count on top of that pushes it to an S.
+        match score {
+            421.. => "S",
+            257..=420 => "A",
+            140..=256 => "B",
+            _ => "C",
+        }
+    }
+
+    fn spawn_bullet(
+        &mut self,
+        x: f32,
+        y: f32,
+        vx: f32,
+        vy: f32,
+        friendly: bool,
+        damage: i32,
+        style: u8,
+        pierce: u8,
+    ) {
         if let Some(slot) = self.bullets.iter_mut().find(|bullet| !bullet.active) {
             *slot = Bullet {
                 active: true,
@@ -888,6 +2953,8 @@ impl Game {
                 life: 2.5,
                 friendly,
                 damage,
+                style,
+                pierce,
             };
             return;
         }
@@ -901,8 +2968,26 @@ impl Game {
                 life: 2.5,
                 friendly,
                 damage,
+                style,
+                pierce,
             });
         }
+    }
+
+    /// A single low, backward puff kicked up by a footstep.
+    fn kick_dust(&mut self, x: f32, y: f32, dir: f32) {
+        if self.particles.len() >= MAX_PARTICLES {
+            return;
+        }
+        let jitter = self.next_rand();
+        self.particles.push(Particle {
+            x,
+            y,
+            vx: -dir * (18.0 + jitter * 32.0),
+            vy: -10.0 - jitter * 26.0,
+            life: 0.16 + jitter * 0.1,
+            color: 4,
+        });
     }
 
     fn burst(&mut self, x: f32, y: f32, count: usize, color: u8) {
@@ -939,15 +3024,82 @@ impl Game {
 mod tests {
     use super::*;
 
-    fn clear_room_and_use_gate(game: &mut Game) {
-        for enemy in &mut game.enemies {
-            enemy.hp = 0;
+    /// Kill everything until the exit opens.  Up to eight waves, each behind a
+    /// short beat, so the loop needs a wide guard.
+    fn clear_to_the_exit(game: &mut Game) {
+        let mut guard = 0;
+        while !game.gate_open && guard < 900 {
+            for enemy in &mut game.enemies {
+                enemy.hp = 0;
+            }
+            game.update(1.0 / 30.0, InputState::default());
+            guard += 1;
         }
-        game.update(1.0 / 60.0, InputState::default());
-        assert!(game.gate_open);
+        assert!(game.gate_open, "gate never opened after the last wave");
+    }
+
+    fn use_the_gate(game: &mut Game) {
         game.player.rect.x = 590.0;
-        game.player.rect.y = 352.0;
-        game.update(1.0 / 60.0, InputState { confirm: true, ..InputState::default() });
+        game.player.rect.y = FLOOR_Y - game.player.rect.h;
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+    }
+
+    /// Walk the whole route, resolving rest stops the way a player would.
+    /// `pick` is the card taken at every fork: 0 is the left card.
+    fn walk_route(game: &mut Game, pick: usize) {
+        let mut guard = 0;
+        while game.scene != Scene::Settlement && guard < 40 {
+            match game.scene {
+                Scene::Combat => {
+                    clear_to_the_exit(game);
+                    use_the_gate(game);
+                }
+                Scene::Boon => {
+                    game.update(
+                        1.0 / 60.0,
+                        InputState {
+                            confirm: true,
+                            ..InputState::default()
+                        },
+                    );
+                }
+                Scene::Shop => {
+                    game.update(
+                        1.0 / 60.0,
+                        InputState {
+                            fire: true,
+                            ..InputState::default()
+                        },
+                    );
+                }
+                Scene::Route => {
+                    if pick > 0 {
+                        game.update(
+                            1.0 / 60.0,
+                            InputState {
+                                right_pressed: true,
+                                ..InputState::default()
+                            },
+                        );
+                    }
+                    game.update(
+                        1.0 / 60.0,
+                        InputState {
+                            confirm: true,
+                            ..InputState::default()
+                        },
+                    );
+                }
+                _ => break,
+            }
+            guard += 1;
+        }
     }
 
     #[test]
@@ -955,8 +3107,24 @@ mod tests {
         let mut game = Game::new(SaveData::default());
         game.update(0.016, InputState { confirm: true, ..InputState::default() });
         assert_eq!(game.scene, Scene::Combat);
-        assert_eq!(game.enemies.len(), 3);
+        assert_eq!(game.enemies.len(), WAVE_SIZE);
+        assert_eq!(game.wave, 1);
+        assert!((MIN_WAVES..=MAX_WAVES).contains(&game.wave_total));
         assert_eq!(game.weapon, WeaponKind::Pulse);
+    }
+
+    #[test]
+    fn actors_are_scaled_to_sixty_percent() {
+        let player = Player::default();
+        assert!((player.rect.h - 104.0 * ACTOR_SCALE).abs() < 0.01);
+        // Ground monsters stand on the floor line...
+        let ground = Enemy::new(EnemyKind::Cleaner, 100.0, FLOOR_Y);
+        assert!((ground.rect.y + ground.rect.h - FLOOR_Y).abs() < 0.01);
+        assert!(ground.float_lift == 0.0);
+        // ...flyers hang a lift above it instead.
+        let flyer = Enemy::new(EnemyKind::Drone, 100.0, FLOOR_Y);
+        assert!(flyer.float_lift > 0.0);
+        assert!((flyer.rect.y + flyer.rect.h + flyer.float_lift - FLOOR_Y).abs() < 0.01);
     }
 
     #[test]
@@ -974,7 +3142,7 @@ mod tests {
         let mut game = Game::new(SaveData::default());
         game.start_run();
         for _ in 0..400 {
-            game.spawn_bullet(100.0, 100.0, 1.0, 0.0, true, 1);
+            game.spawn_bullet(100.0, 100.0, 1.0, 0.0, true, 1, 0, 0);
         }
         assert!(game.bullets.len() <= MAX_BULLETS);
     }
@@ -983,13 +3151,387 @@ mod tests {
     fn clearing_all_rooms_settles_run() {
         let mut game = Game::new(SaveData::default());
         game.start_run();
-        for _ in 0..ROOM_COUNT {
-            clear_room_and_use_gate(&mut game);
-        }
+        walk_route(&mut game, 0);
         assert_eq!(game.scene, Scene::Settlement);
         assert!(game.cleared);
-        assert_eq!(game.rooms_cleared, ROOM_COUNT);
+        assert_eq!(game.rooms_cleared, game.combat_number(NODE_COUNT - 1));
         assert!(game.echoes_gained >= 35);
+        assert!(game.coins_earned > 0, "a cleared run must have paid coins");
+    }
+
+    #[test]
+    fn route_has_three_forks_and_ends_on_a_fight() {
+        assert_eq!(ROUTE_SLOTS.len(), NODE_COUNT);
+        let forks = ROUTE_SLOTS.iter().filter(|slot| slot.is_fork()).count();
+        assert_eq!(forks, 3);
+        // Fixed slots still expose two identical options, so the fork screen
+        // never needs a special case.
+        assert!(!ROUTE_SLOTS[0].is_fork());
+        assert!(ROUTE_SLOTS[NODE_COUNT - 1].options[0].is_combat());
+        // The last slot is the boss and only the boss: a finale is never a
+        // fork, so nobody can walk into the run's ending by accident.
+        assert_eq!(ROUTE_SLOTS[NODE_COUNT - 1].options[0], NodeKind::Boss);
+        assert!(!ROUTE_SLOTS[NODE_COUNT - 1].is_fork());
+        for (index, slot) in ROUTE_SLOTS.iter().enumerate() {
+            assert!(slot.room < ROOM_COUNT, "slot points at a missing theme");
+            // A fork may trade a rest for a fight (that is the gamble), but the
+            // boss itself is never optional.
+            if index + 1 < NODE_COUNT {
+                assert_ne!(slot.options[0], NodeKind::Boss);
+                assert_ne!(slot.options[1], NodeKind::Boss);
+            }
+        }
+    }
+
+    #[test]
+    fn the_route_visits_every_painted_room() {
+        let mut seen = [false; ROOM_COUNT];
+        for slot in ROUTE_SLOTS {
+            seen[slot.room] = true;
+        }
+        for (room, hit) in seen.iter().enumerate() {
+            assert!(hit, "room {} never appears on the route", room);
+        }
+        // Every room needs a name, a floor and a bestiary.
+        for room in 0..ROOM_COUNT {
+            let def = room_def(room);
+            assert!(!def.name.is_empty());
+            assert!(!def.platforms.is_empty());
+            assert!(!def.cast.is_empty());
+        }
+    }
+
+    #[test]
+    fn every_room_gets_its_own_material_and_a_mixed_set_of_shapes() {
+        // Each room owns one material, and that material offers at least
+        // three shapes, so no two visits to a room look the same.
+        for room in 0..ROOM_COUNT {
+            let material = Material::of_room(room);
+            let shapes = material.shapes();
+            assert!(shapes.len() >= 3, "room {room} has too few platform shapes");
+            // The material must belong to this room alone.
+            for other in 0..ROOM_COUNT {
+                if other != room {
+                    assert_ne!(
+                        Material::of_room(other),
+                        material,
+                        "rooms {room} and {other} share a material"
+                    );
+                }
+            }
+        }
+        // Loading a room dresses every platform in that room's material and
+        // in one of its shapes.
+        let mut game = Game::new(SaveData::default());
+        for room in 0..ROOM_COUNT {
+            game.preview_room(room);
+            let material = Material::of_room(room);
+            let shapes = material.shapes();
+            assert!(!game.platforms.is_empty());
+            for platform in &game.platforms {
+                assert_eq!(platform.skin.material, material);
+                assert!(shapes.contains(&platform.skin.shape));
+            }
+        }
+    }
+
+    #[test]
+    fn platform_shapes_vary_between_loads_of_the_same_room() {
+        // The shape is rolled per platform, so re-entering a room must be
+        // able to produce a different silhouette.
+        let mut game = Game::new(SaveData::default());
+        let mut seen: Vec<crate::platforms::Shape> = Vec::new();
+        for _ in 0..24 {
+            game.preview_room(0);
+            for platform in &game.platforms {
+                if !seen.contains(&platform.skin.shape) {
+                    seen.push(platform.skin.shape);
+                }
+            }
+        }
+        assert!(
+            seen.len() >= 2,
+            "the street kept the same platform shape across every load"
+        );
+    }
+
+    #[test]
+    fn the_exit_stays_inside_the_right_wall() {
+        let gate = gate_rect();
+        assert!(gate.x + gate.w <= SCREEN_W as f32);
+        assert!(gate.y + gate.h <= SCREEN_H as f32);
+        // The player must be able to reach it, so it has to sit low enough
+        // to be walked into from the floor.
+        assert!(gate.y + gate.h >= FLOOR_Y - 8.0);
+    }
+
+    #[test]
+    fn taking_every_risk_still_settles_the_run() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        walk_route(&mut game, 1);
+        assert_eq!(game.scene, Scene::Settlement);
+        assert!(game.cleared);
+        // Three fixed fights, two risk detours and the elite: every fork
+        // resolved to its right-hand card.
+        assert_eq!(game.rooms_cleared, 6);
+        assert!(game.boon_total() >= 3, "两层风险房各白送一层增幅");
+    }
+
+    #[test]
+    fn gate_opens_a_fork_instead_of_the_next_room() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        clear_to_the_exit(&mut game);
+        let node = game.node_index;
+        use_the_gate(&mut game);
+        // The run parks on the fork: nothing loads until a card is picked.
+        assert_eq!(game.scene, Scene::Route);
+        assert_eq!(game.node_index, node);
+        assert!(!game.route_chosen[node + 1]);
+
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                right_pressed: true,
+                ..InputState::default()
+            },
+        );
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.node_index, node + 1);
+        assert_eq!(game.route[node + 1], ROUTE_SLOTS[node + 1].options[1]);
+        assert!(game.route_chosen[node + 1]);
+        assert_eq!(game.scene, Scene::Combat);
+    }
+
+    #[test]
+    fn risk_node_strips_shield_and_pays_double() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.route[1] = NodeKind::Risk;
+        game.route_chosen[1] = true;
+        game.player.shield = 3;
+        game.load_node(1);
+        assert_eq!(game.node_kind, NodeKind::Risk);
+        assert_eq!(game.player.shield, 0, "风险房先把护盾卸掉");
+        assert_eq!(game.wave_total, RISK_WAVES);
+        assert_eq!(
+            game.enemies.iter().filter(|enemy| enemy.elite).count(),
+            RISK_ELITE_PER_WAVE
+        );
+
+        let coins = game.coins;
+        clear_to_the_exit(&mut game);
+        assert!(game.gate_open);
+        // Kills pay per body, so compare against the flat room bonus: the
+        // risk payout has to read as double the normal clear.
+        assert!(game.coins - coins > ROOM_COINS, "风险房必须双倍结算");
+        assert_eq!(game.boon_total(), 1, "清空风险房白送一层增幅");
+    }
+
+    #[test]
+    fn boon_choice_applies_and_opens_the_exit() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.load_node(1);
+        assert_eq!(game.scene, Scene::Boon);
+        assert_eq!(game.boon_choices.len(), 3);
+        assert!(!game.boon_choices.contains(&BoonKind::Power) || game.boons[0] == 0);
+
+        let picked = game.boon_choices[0];
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.scene, Scene::Combat);
+        assert!(game.gate_open);
+        assert_eq!(game.boon(picked), 1);
+        assert_eq!(game.boon_total(), 1);
+    }
+
+    #[test]
+    fn shop_spends_coins_and_sells_once() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.load_node(3);
+        assert_eq!(game.scene, Scene::Shop);
+        assert_eq!(game.shop.len(), 4);
+
+        game.coins = 40;
+        game.shop_cursor = 2; // 弹道校准: +1 damage
+        let damage = game.player.damage;
+        let price = game.shop[2].item.price();
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.player.damage, damage + 1);
+        assert_eq!(game.coins, 40 - price);
+        assert!(game.shop[2].sold);
+
+        // A second press must not charge again.
+        let coins = game.coins;
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.coins, coins);
+        assert_eq!(game.player.damage, damage + 1);
+    }
+
+    #[test]
+    fn shop_refuses_purchases_without_coins() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.load_node(3);
+        game.coins = 0;
+        game.shop_cursor = 3; // 增幅芯片
+        let damage = game.player.damage;
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.coins, 0);
+        assert!(!game.shop[3].sold);
+        assert_eq!(game.boon_total(), 0);
+        assert_eq!(game.player.damage, damage);
+    }
+
+    #[test]
+    fn split_boon_fires_extra_projectiles() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+        game.bullets.clear();
+        game.weapon = WeaponKind::Pulse;
+        game.player.fire_cd = 0.0;
+        game.boons[BoonKind::Split.index()] = 2;
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                fire: true,
+                ..InputState::default()
+            },
+        );
+        let live = game.bullets.iter().filter(|b| b.active && b.friendly).count();
+        assert_eq!(live, 3, "split 2 must turn one shot into three");
+    }
+
+    #[test]
+    fn pierce_shots_pass_through_bodies() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+        game.bullets.clear();
+        game.enemies.push(Enemy::new(EnemyKind::Cleaner, 212.0, FLOOR_Y));
+        game.enemies.push(Enemy::new(EnemyKind::Cleaner, 240.0, FLOOR_Y));
+        let hp: Vec<i32> = game.enemies.iter().map(|e| e.hp).collect();
+
+        game.spawn_bullet(212.0, 404.0, 400.0, 0.0, true, 1, 0, 1);
+        for _ in 0..8 {
+            game.update(1.0 / 60.0, InputState::default());
+        }
+        assert_eq!(game.enemies[0].hp, hp[0] - 1);
+        assert_eq!(
+            game.enemies[1].hp,
+            hp[1] - 1,
+            "a piercing shot must reach the second body"
+        );
+    }
+
+    #[test]
+    fn plain_shots_stop_at_one_body() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+        game.bullets.clear();
+        game.enemies.push(Enemy::new(EnemyKind::Cleaner, 212.0, FLOOR_Y));
+        game.enemies.push(Enemy::new(EnemyKind::Cleaner, 240.0, FLOOR_Y));
+        let hp: Vec<i32> = game.enemies.iter().map(|e| e.hp).collect();
+
+        game.spawn_bullet(212.0, 404.0, 400.0, 0.0, true, 1, 0, 0);
+        for _ in 0..8 {
+            game.update(1.0 / 60.0, InputState::default());
+        }
+        assert_eq!(game.enemies[0].hp, hp[0] - 1);
+        assert_eq!(game.enemies[1].hp, hp[1], "no pierce, no second hit");
+    }
+
+    #[test]
+    fn elite_node_is_three_elites_and_a_short_wave() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.route[NODE_COUNT - 2] = NodeKind::Elite;
+        game.route_chosen[NODE_COUNT - 2] = true;
+        game.load_node(NODE_COUNT - 2);
+        assert_eq!(game.node_kind, NodeKind::Elite);
+        assert_eq!(game.wave_total, 1);
+        let elites = game.enemies.iter().filter(|e| e.elite).count();
+        assert_eq!(elites, ELITE_PACK);
+        assert_eq!(game.enemies.len(), ELITE_PACK + ELITE_ESCORT);
+        for enemy in game.enemies.iter().filter(|e| e.elite) {
+            assert_eq!(enemy.hp, enemy.kind.stats().2 * 4);
+        }
+    }
+
+    #[test]
+    fn kills_pay_data_coins() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.coins = 0;
+        game.coins_earned = 0;
+        game.register_kill(120.0, 400.0, false);
+        assert_eq!(game.coins, KILL_COINS);
+        game.register_kill(120.0, 400.0, true);
+        assert_eq!(game.coins, KILL_COINS + ELITE_COINS);
+        assert_eq!(game.coins_earned, KILL_COINS + ELITE_COINS);
+    }
+
+    #[test]
+    fn leech_boon_turns_kills_into_health() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.player.hp = 2;
+        game.player.max_hp = 5;
+        game.boons[BoonKind::Leech.index()] = 4;
+        for _ in 0..4 {
+            game.register_kill(120.0, 400.0, false);
+        }
+        assert_eq!(game.player.hp, 3, "four kills at leech 4 must heal one");
+    }
+
+    #[test]
+    fn aegis_boon_raises_the_shield_cap() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        let cap = game.player.shield_cap;
+        game.player.shield = 1;
+        game.apply_boon(BoonKind::Aegis);
+        assert_eq!(game.player.shield_cap, cap + 2);
+        assert_eq!(game.player.shield, 3);
+        // Stacked past its cap, further picks are ignored.
+        game.boons[BoonKind::Aegis.index()] = BoonKind::Aegis.max();
+        let cap = game.player.shield_cap;
+        game.apply_boon(BoonKind::Aegis);
+        assert_eq!(game.player.shield_cap, cap);
     }
 
     #[test]
@@ -1008,6 +3550,21 @@ mod tests {
     }
 
     #[test]
+    fn emp_damages_nearby_enemies() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        // Rooms spawn empty while the new cast is being designed, so the test
+        // places its own target right next to the player.
+        game.enemies.push(Enemy::new(EnemyKind::Drone, 96.0, 360.0));
+        game.enemies[0].rect.x = 96.0;
+        game.enemies[0].rect.y = 360.0;
+        let hp_before = game.enemies[0].hp;
+        game.update(1.0 / 60.0, InputState { skill: true, ..InputState::default() });
+        assert_eq!(game.enemies[0].hp, hp_before - 1);
+        assert!(game.player.skill_cd > 0.0);
+    }
+
+    #[test]
     fn pickup_changes_weapon() {
         let mut game = Game::new(SaveData::default());
         game.start_run();
@@ -1016,6 +3573,229 @@ mod tests {
         game.update(1.0 / 60.0, InputState::default());
         assert_eq!(game.weapon, pickup.kind);
         assert!(!game.pickups[0].active);
+    }
+
+    #[test]
+    fn weapon_table_matches_enum_order() {
+        for (i, kind) in WeaponKind::ALL.iter().enumerate() {
+            assert_eq!(kind.index(), i, "index table drifted from WeaponKind");
+            assert_eq!(kind.spec().style as usize, i, "style tag must be unique");
+            assert!(!kind.label().is_empty());
+            assert!(!kind.offsets().is_empty());
+        }
+    }
+
+    #[test]
+    fn every_weapon_has_a_pickup_somewhere() {
+        let mut found: Vec<WeaponKind> = vec![WeaponKind::Pulse];
+        for room in 0..ROOM_COUNT {
+            for (kind, _, _) in room_def(room).pickups {
+                if !found.contains(&kind) {
+                    found.push(kind);
+                }
+            }
+        }
+        for kind in WeaponKind::ALL {
+            assert!(found.contains(&kind), "{} never drops", kind.label());
+        }
+    }
+
+    #[test]
+    fn bullets_carry_their_style() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.weapon = WeaponKind::Ring;
+        game.player.fire_cd = 0.0;
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                fire: true,
+                ..InputState::default()
+            },
+        );
+        let shot = game
+            .bullets
+            .iter()
+            .find(|b| b.active && b.friendly)
+            .expect("expected a bullet");
+        assert_eq!(shot.style, WeaponKind::Ring.style());
+    }
+
+    #[test]
+    fn every_monster_has_a_home() {
+        for kind in EnemyKind::ALL {
+            assert!(!kind.label().is_empty());
+            assert!(kind.stats().0 > 0.0 && kind.stats().1 > 0.0);
+            let listed = (0..ROOM_COUNT).any(|room| room_def(room).cast.contains(&kind));
+            assert!(listed, "{} never appears in any room", kind.label());
+        }
+        assert_eq!(crate::actor_frames::ENEMY_NAMES.len(), crate::actor_frames::ENEMY_COUNT);
+    }
+
+    #[test]
+    fn wave_rolls_between_two_and_eight() {
+        let mut save = SaveData::default();
+        save.runs = 0;
+        for _ in 0..40 {
+            let game = Game::new(save.clone());
+            assert!((MIN_WAVES..=MAX_WAVES).contains(&game.wave_total));
+            assert_eq!(game.wave, 1);
+            assert_eq!(game.enemies.len(), WAVE_SIZE);
+        }
+    }
+
+    #[test]
+    fn last_wave_adds_two_elites() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+        game.wave = game.wave_total - 1;
+        game.start_wave();
+        assert_eq!(game.wave, game.wave_total);
+        assert_eq!(game.enemies.len(), WAVE_SIZE + ELITES_IN_LAST_WAVE);
+        assert_eq!(game.enemies.iter().filter(|e| e.elite).count(), ELITES_IN_LAST_WAVE);
+        for enemy in &game.enemies {
+            assert!(enemy.rect.w > 0.0 && enemy.rect.h > 0.0);
+            // Nothing may spawn off the screen.
+            assert!(enemy.rect.x >= 0.0 && enemy.rect.x + enemy.rect.w <= SCREEN_W as f32);
+            assert!(enemy.rect.y >= 0.0);
+        }
+    }
+
+    #[test]
+    fn kill_chain_builds_and_expires() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+        for _ in 0..3 {
+            game.register_kill(120.0, 400.0, false);
+        }
+        assert_eq!(game.combo, 3);
+        assert_eq!(game.best_combo, 3);
+        assert!(game.combo_timer > 0.0);
+        // A chain dies if nothing is killed inside the 1.8 s window.
+        for _ in 0..130 {
+            game.update(1.0 / 60.0, InputState::default());
+        }
+        assert_eq!(game.combo, 0, "chain never expired");
+        assert_eq!(game.best_combo, 3, "best chain must survive the reset");
+    }
+
+    #[test]
+    fn clearing_waves_and_rooms_pays_echoes() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        let start = game.bonus_echoes;
+        let mut guard = 0;
+        while !game.room_cleared && guard < 400 {
+            for enemy in &mut game.enemies {
+                enemy.hp = 0;
+            }
+            game.update(1.0 / 30.0, InputState::default());
+            guard += 1;
+        }
+        assert!(game.room_cleared);
+        // One payout per wave plus the room bonus.
+        assert!(game.bonus_echoes >= start + WAVE_CLEAR_BONUS + ROOM_CLEAR_BONUS);
+    }
+
+    #[test]
+    fn rank_rewards_clean_runs() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.kills = 20;
+        game.rooms_cleared = MAX_ROOMS_PER_RUN as usize;
+        game.best_combo = 12;
+        game.no_hit = true;
+        assert_eq!(game.rank(), "A");
+        game.no_hit = false;
+        assert_eq!(game.rank(), "B");
+        game.kills = 60;
+        game.best_combo = 40;
+        game.no_hit = true;
+        assert_eq!(game.rank(), "S");
+    }
+
+    #[test]
+    fn nearby_loot_is_pulled_in() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+        game.drops.clear();
+        let px = game.player.rect.x + game.player.rect.w / 2.0;
+        game.drops.push(Drop::new(DropKind::Shard, px + 34.0, 380.0));
+        let before = game.drops[0].rect.x;
+        game.update(1.0 / 60.0, InputState::default());
+        assert!(
+            game.drops[0].rect.x < before,
+            "loot inside the magnet radius must slide toward the player"
+        );
+    }
+
+    #[test]
+    fn every_drop_has_a_home() {
+        for kind in DropKind::ALL {
+            assert!(!kind.label().is_empty());
+            let listed = (0..ROOM_COUNT).any(|room| {
+                room_def(room).drops.iter().any(|(k, _, _)| *k == kind)
+            });
+            assert!(listed, "{} never appears in any room", kind.label());
+        }
+        assert_eq!(crate::actor_frames::ENEMY_NAMES.len(), crate::actor_frames::ENEMY_COUNT);
+    }
+
+    #[test]
+    fn drops_apply_their_effect_once() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+
+        // Medkit heals, but never past the cap.
+        game.player.hp = 1;
+        game.apply_drop(DropKind::Medkit, 100.0, 400.0);
+        assert_eq!(game.player.hp, 3);
+        game.apply_drop(DropKind::Medkit, 100.0, 400.0);
+        assert_eq!(game.player.hp, game.player.max_hp);
+
+        // Shard pays echoes, card pays damage, cell pays shield.
+        let echoes = game.echoes_gained;
+        game.apply_drop(DropKind::Shard, 100.0, 400.0);
+        assert_eq!(game.echoes_gained, echoes + 3);
+        let damage = game.player.damage;
+        game.apply_drop(DropKind::Card, 100.0, 400.0);
+        assert_eq!(game.player.damage, damage + 1);
+        let shield = game.player.shield;
+        game.apply_drop(DropKind::Cell, 100.0, 400.0);
+        assert_eq!(game.player.shield, shield + 2);
+
+        // Pad clears both cooldowns.
+        game.player.skill_cd = 5.0;
+        game.player.dash_cd = 3.0;
+        game.apply_drop(DropKind::Pad, 100.0, 400.0);
+        assert_eq!(game.player.skill_cd, 0.0);
+        assert_eq!(game.player.dash_cd, 0.0);
+
+        // Meltdown hurts the room.
+        game.start_wave();
+        let before: Vec<i32> = game.enemies.iter().map(|e| e.hp).collect();
+        game.apply_drop(DropKind::Meltdown, 100.0, 400.0);
+        for (enemy, hp) in game.enemies.iter().zip(before) {
+            assert_eq!(enemy.hp, hp - 2);
+        }
+    }
+
+    #[test]
+    fn drops_are_capped_on_the_floor() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.drops.clear();
+        // Force the roll to always succeed by asking for elites repeatedly.
+        for i in 0..40 {
+            game.roll_drop(200.0 + i as f32, 300.0, true);
+        }
+        let live = game.drops.iter().filter(|d| d.active).count();
+        assert!(live <= MAX_DROPS, "floor littered with {} drops", live);
+        assert!(live > 0, "elites must always pay out");
     }
 
     #[test]

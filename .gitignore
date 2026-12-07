@@ -7,3 +7,10 @@ Thumbs.db
 .vscode/
 *.swp
 *.tmp
+/.preview/
+/shots/
+# The concept sheets stay on this machine: they are reference material with an
+# AI watermark on them, not something the repository redistributes.  The game
+# only ships the sprites and backdrops cut from them under assets/sprites
+# and assets/backgrounds.
+/assets/ref/

@@ -6,13 +6,42 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
 
 ## Scope
 
-- One character: R-07, a cyan-visored rift agent.
-- Three rooms: Neon Street, Lattice and Core Chamber, connected by exit gates.
-- Three weapons: pulse pistol, scatter array and rail lance, found as pickups.
-- Three enemy archetypes: patrol drone, echo wraith and ring-core elite.
-- Permanent upgrades at the Echo Station: vitality, damage and dash cooldown.
+- Seven character sheets, all usable from 残响站, each animated from its own pose track.
+- Seven painted rooms, each a hand-made backdrop pixelised onto the same 3x3 grid as the actors
+  and paired with its own weather layer: 霓虹街道 (rain), 崩塌晶格 (falling rubble), 熔核圣坛
+  (embers), 静谧墓园 (fog), 雷暴港区 (lightning), 漩涡回廊 (data motes), 废弃站台 (dust).
+- Every room is a single-screen flat floor — one ground line, no camera scroll, no second tier —
+  with two or three floating platforms above it.
+- Each room owns a material, and each platform picks a shape from it: 霓虹街道 gets neon steel
+  slabs, crates and grates, 崩塌晶格 gets crystal rings, pillars and slabs, 熔核圣坛 gets slag
+  slabs, grates and pillars, and so on for bone, rusted steel, data and concrete. The shapes are
+  shuffled on every room load, so the same room never repeats the same silhouette, and a seed
+  moves the rivets, cracks and moss around on each slab. A fresh launch reshuffles them again.
+- Each room also has its own way out: a rolling shutter under a neon sign, a crystal fissure, a
+  blast iris, a tomb arch, a container door, a data vortex and a platform turnstile. The gate stays
+  in the same spot on the right wall, so the route reads the same but the place tells you where
+  you are.
+- The whole UI is Chinese, drawn from an embedded 16px glyph atlas so it renders without system fonts.
+- A run is a seven-slot route with three forks: 战斗 → (增幅 | 风险) → 战斗 → (补给 | 增幅) →
+  战斗 → (补给 | 风险) → 精英. The fork is picked at the gate, and the route bar shows both
+  destinations as a split cell until the pick is made.
+- Combat nodes roll 2–8 waves of 16 monsters and close with two violet elites; the elite node is
+  three elites plus a short escort. 风险节点 strips the shield on entry, folds one elite into each
+  of its two waves, and pays double coins plus a free 增幅 on clear.
+- Ten weapons found as pickups, each with its own projectile silhouette: 脉冲手枪, 霓虹霰弹,
+  穿甲长枪, 三联重炮, 紫电风暴, 裂地重炮, 幻光刃, 回旋环刃, 磁轨球, 相位光塔.
+- Six monsters: 巡弋机, 清道夫, 吞噬球, 虚空术士, 雷暴云, 裂口者.
+- In-run build: eight stackable 增幅 (damage, fire rate, split shot, pierce, crit, leech, shield,
+  move speed), picked three-at-a-time at 增幅节点.
+- Two currencies: 数据币 (per-run, spent at 补给站) and 残响 (permanent, spent at 残响站).
+- Floor loot: 能量垫, 晶核, 数据卡, 急救包, 护盾电池 and 熔核, with a short magnet radius.
+- Kill chains with a 1.8 s window, screen shake, room clear payouts and an S/A/B/C end rating.
+- Permanent upgrades at 残响站 (Echo Station): vitality, damage and dash cooldown.
 - Versioned save under `GIZLET_SAVE_DIR`; echoes survive death and v1 saves migrate automatically.
-- Four-corner HUD, hit feedback, health bars, exit prompts and A/B-first controls for R36S.
+- Frame-by-frame sprite animation: every character and enemy runs a hand-authored pose track
+  (idle breath, four-frame run, jump, dash with afterimages, muzzle kick, hover, shamble, float),
+  rebuilt at runtime from slices of the cut sprites so no extra art is needed.
+- HUD, hit feedback, health bars, exit prompts and A/B-first controls for R36S.
 
 ## Setup
 
@@ -37,6 +66,7 @@ export BINDGEN_EXTRA_CLANG_ARGS="-isystem $MINGW/lib/gcc/x86_64-w64-mingw32/16.2
 | `./scripts/dev.sh build` | Build the local executable with the committed lockfile. |
 | `./scripts/dev.sh test` | Run automated tests without a handheld. |
 | `./scripts/dev.sh package [TARGET...]` | Build `.gzl` packages into `dist/`; with no target, build the Gizlet OS package. |
+| `./scripts/dev.sh run -- --bench [frames]` | Unlock the fps cap and print a two-pass frame budget. |
 
 ## Controls
 
@@ -44,12 +74,38 @@ Gizlet buttons are read through `gizlet-device-input`, which applies the player'
 
 | Gizlet button | Action | Default desktop key |
 | --- | --- | --- |
-| D-pad | Move and aim; Up/Down selects station options | Arrow keys / WASD |
+| D-pad | Move and aim; Up/Down selects station and shop rows | Arrow keys / WASD |
+| Left/Right | Swap character at the station; pick a 增幅 card or a route at a fork | Q / E |
 | A | Jump, confirm, buy upgrade, or enter an open gate | Space, Enter, K |
-| B | Fire the equipped weapon | Backspace, J |
+| B | Fire the equipped weapon; leave the shop | Backspace, J |
 | Down + B | Slide dash | Down + Backspace |
-| X | EMP burst | I |
+| X | EMP burst: clears nearby bullets and chips nearby enemies | I |
 | Start | Pause | P |
+
+## Performance
+
+`--bench [frames]` runs the same maxed-out fight twice (Storm at max 增幅, 16 monsters per
+wave, trigger held, up to ~37 alive) and prints the frame budget:
+
+1. **locked rates** — 60 / 120 / 144 / 240 Hz for 1.5 s each, with avg / p99 / worst frame,
+   so you can see whether the display gets fed.
+2. **unlocked pass** — times `update()` alone, then the whole drawn frame; the difference is
+   the render cost.
+
+Reference run — Ryzen 5 5600, Radeon RX 6750 GRE 10 GB, Windows 10, 640x480 window:
+
+| pass | result |
+| --- | --- |
+| 60 Hz locked | 59.3 fps, p99 17.4 ms, worst 17.4 ms, no missed frames |
+| 120 Hz locked | 122.5 fps, p99 9.1 ms, worst 9.1 ms |
+| 144 Hz locked | 143.0 fps, p99 7.3 ms, worst 7.7 ms |
+| 240 Hz locked | 250.3 fps, p99 4.2 ms, worst 4.5 ms |
+| unlocked, combat | 1.39 ms average frame (1.12 ms median) → ~720 fps |
+| unlocked, station | 0.20 ms → ~5 000 fps |
+| logic only | 3.1 us per update, 0.2% of a 60 Hz frame |
+
+Rendering is the entire cost; the rules are nearly free.  The cap lives in `main.rs`
+(`SetTargetFPS(60)`) — raise it to 120 or 144 if the target display supports it.
 
 ## Key files
 
@@ -57,6 +113,17 @@ Gizlet buttons are read through `gizlet-device-input`, which applies the player'
 - `src/main.rs` — Application entry, render loop and input.
 - `src/game.rs` — Pure game state and rules, with unit tests.
 - `src/save.rs` — Versioned save load/store.
+- `src/sprites.rs` — Embedded sprite textures and the sliced-frame draw helpers.
+- `src/backgrounds.rs` — Painted room backdrops and their procedural weather layers.
+- `src/platforms.rs` — Room materials, platform shapes and the ground drawn under each room.
+- `src/portals.rs` — The seven exit formats, one per room.
+- `src/boss_frames.rs` — Generated boss sheet geometry.
+- `src/anim.rs` — Pose tracks: per-frame whole-pixel offsets for the torso, head and legs.
+- `src/ui.rs` + `src/ui_atlas.rs` — Glyph atlas renderer and generated character table.
+- `assets/sprites/`, `assets/fonts/` — Embedded sprites and the Unifont-derived atlas.
+- `scripts/build_sprites.py` — Regenerates `assets/sprites/*.png` from the concept sheets.
+- `scripts/build_backgrounds.py` — Regenerates `assets/backgrounds/*.png` from the painted sheets.
+- `scripts/gen_font_atlas.py` — Regenerates the glyph atlas from `scripts/` sources and Unifont.
 - `scripts/dev.sh` — Common command entry point.
 - `scripts/package.sh` — Gizlet OS package assembly.
 - `scripts/pack.py` — `.gzl` writer with manifest and checksums.
@@ -69,4 +136,5 @@ Gizlet OS is the primary target. Windows is the only desktop package declared fo
 
 ## License and assets
 
-Code is MIT licensed. All shipped art is generated by this project's own scripts from geometric primitives; no third-party game assets are included. See `ASSETS.md`.
+Code is MIT licensed. The sprites and the room backdrops come from the project owner's own concept
+sheets, and the glyph atlas from GNU Unifont (OFL 1.1). See `ASSETS.md`.

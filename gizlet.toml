@@ -4,7 +4,7 @@ version = "0.2.0"
 kind = "app"
 category = "game"
 subcategories = ["action", "platformer", "shooter", "rpg"]
-description = "Clear three neon rooms, swap between three weapons and spend echoes on permanent upgrades in this 640x480 cyber roguelite."
+description = "Walk a seven-slot route with three forks through seven hand-painted neon rooms, swap between ten weapons and spend echoes on permanent upgrades in this 640x480 cyber roguelite. Full Chinese UI with hand-cut pixel sprites."
 color = "#28E0D0"
 license = "MIT"
 runtime = 1
@@ -12,6 +12,7 @@ icon = "store/icon.png"
 cover = "store/cover.png"
 screenshots = [
   "store/screenshots/combat.png",
+  "store/screenshots/room2.png",
   "store/screenshots/gate.png",
   "store/screenshots/station.png",
   "store/screenshots/settlement.png",
@@ -21,7 +22,7 @@ screenshots = [
 zh-CN = "霓虹裂隙 V2"
 
 [descriptions]
-zh-CN = "在 640×480 的赛博裂隙中连闯三间房间，切换三把武器，死亡后带回残响并永久强化自己。"
+zh-CN = "在 640×480 的赛博裂隙中走过七格路线、三次分叉，穿越七间手绘霓虹房间，切换十把武器，死亡后带回残响并永久强化自己。"
 
 [about]
 en = "store/about.en.md"
@@ -44,8 +45,8 @@ actions = { zh-CN = "发射当前武器" }
 
 [[controls]]
 button = "x"
-action = "EMP burst skill"
-actions = { zh-CN = "电磁脉冲技能" }
+action = "EMP burst: clear bullets and damage nearby enemies"
+actions = { zh-CN = "电磁脉冲：清弹并伤害附近敌人" }
 
 [[controls]]
 button = "start"

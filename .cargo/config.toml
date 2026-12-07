@@ -1,0 +1,12 @@
+# Cargo settings for the whole checkout.
+#
+# raylib-sys is used with the `nobindgen` feature, so the FFI binding is not
+# generated at build time - it is read from the file kept in vendor/.  That
+# keeps the build reproducible and removes the libclang requirement, on this
+# machine as well as on CI.
+#
+# `relative = true` resolves the path against this file's directory, so the
+# checkout can be moved or renamed without editing anything.
+
+[env]
+RAYLIB_BINDGEN_LOCATION = { value = "vendor/raylib_bindings.rs", relative = true }

@@ -1,23 +1,29 @@
 # Neon Rift V2
 
-Fight through three connected neon rooms, switch weapons mid-run, and spend banked echoes on permanent upgrades at the Echo Station.
+Walk a seven-slot route with three forks through seven hand-painted neon rooms, switch weapons mid-run, and spend banked echoes on permanent upgrades at the Echo Station.
 
 ## What to do
 
 - At the station, use Up/Down to select an option and A to confirm. Enter the rift or buy vitality, damage, or dash upgrades.
 - In combat, use the D-pad to move and aim, A to jump, B to fire, and Down+B to slide.
-- Press X for an EMP burst that clears nearby enemy bullets.
+- Press X for an EMP burst that clears nearby bullets and deals 1 damage to nearby enemies, briefly interrupting their fire.
 - Clear every enemy to unlock the exit gate, then walk to the gate and press A to advance.
-- Pick up weapon icons in the first two rooms to switch to the scatter array or rail lance.
-- Die or clear the final room to bank echoes and return to the station.
+- Pick up weapon icons along the way to switch between any of the ten guns.
+- Route forks are chosen at the gate: take a safe 增幅, or trade your shield for a risk payout.
+- Die or beat the boss to bank echoes and return to the station.
 
 ## Features
 
-- A compact 640x480 cyberpunk platform shooter with three-room progression.
-- Three weapons: pulse pistol, scatter array, and high-damage rail lance.
-- Three enemy archetypes, a ring-core elite, hit feedback, and health bars.
+- A compact 640x480 cyberpunk platform shooter: seven route slots, three forks.
+- Seven painted rooms - 霓虹街道, 崩塌晶格, 熔核圣坛, 静谧墓园, 雷暴港区, 漩涡回廊, 废弃站台 - each with its own animated weather layer.
+- Every room has its own material and its own way out: platforms rotate through neon steel, crystal, slag, bone, rusted steel, data and concrete, reshuffling their shape on every entry, and each exit is built differently - rolling shutter, crystal fissure, blast iris, tomb arch, container door, data vortex, turnstile.
+- Ten weapons, each with a distinct projectile silhouette: pulse pistol, neon scatter, rail lance, triple cannon, storm coil, siege mortar, light blade, ring blade, magnetic orb, phase beacon.
+- Six monster types plus violet elites, ending in a boss that cycles through 233 palettes and poses.
+- Eight stackable 增幅: damage, fire rate, split shot, pierce, crit, leech, shield, move speed.
+- A fully Chinese interface drawn from an embedded 16px glyph atlas, with hand-cut pixel sprites from the concept sheets.
+- Hit feedback, health bars, and a corner HUD.
 - Permanent upgrades saved under `GIZLET_SAVE_DIR`, with automatic v1 save migration.
-- Pooled bullets, lightweight particles, and a four-corner HUD.
+- Pooled bullets and lightweight particles.
 - Gizlet button mapping through `gizlet-device-input`.
 
 ## Tips
@@ -26,4 +32,4 @@ The slide gives brief invulnerability. The rail lance fires slowly but deals two
 
 ## Credits
 
-Code and procedural art by the Neon Rift V2 project. Built with raylib and gizlet-device-input. Style exploration referenced user-supplied concept art only; no third-party game assets are shipped.
+Code by the Neon Rift V2 project. Character, enemy and room art are cut and pixelised from the project owner's concept sheets; the UI font atlas is derived from GNU Unifont (OFL 1.1). Built with raylib and gizlet-device-input.

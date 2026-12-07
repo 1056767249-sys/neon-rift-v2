@@ -1,0 +1,840 @@
+//! Sprite sheets and frame playback.
+//!
+//! Every actor is one horizontal sheet produced by `scripts/gen_actors.py`, plus
+//! a generated table describing where each animation track starts. Drawing picks
+//! the frame from the track's fps and the actor's own animation clock, so the
+//! cast animates from real per-frame art instead of slid slices.
+
+use crate::actor_frames::{
+    Sheet, Track, ACTOR_SCALE, CLEANER, CLOUD, DRONE, ENEMY_COUNT, HERO, HERO_COUNT, MAW, MAGE,
+    ORB,
+};
+use crate::boss_frames::BOSS_COUNT;
+use crate::game::{
+    BossKind, Drop, DropKind, Enemy, EnemyKind, Pickup, Player, WeaponKind, BOSS_DEATH_TIME,
+    BOSS_POSE_TIME,
+};
+use raylib_sys::{
+    Color, DrawCircle, DrawEllipse, DrawRectangle, DrawRectangleLines, DrawTexturePro, ImageFormat,
+    LoadImageFromMemory, LoadTextureFromImage, PixelFormat, Rectangle, SetTextureFilter, Texture2D,
+    TextureFilter, UnloadImage, UnloadTexture, Vector2,
+};
+use raylib_sys::{rlDrawRenderBatchActive, rlSetTexture};
+use std::cell::Cell;
+use std::ffi::{c_float, c_int, CString};
+
+static HERO_PNGS: [&[u8]; HERO_COUNT] = [
+    include_bytes!("../assets/sprites/hero_ch1.png"),
+    include_bytes!("../assets/sprites/hero_ch2.png"),
+    include_bytes!("../assets/sprites/hero_ch3.png"),
+    include_bytes!("../assets/sprites/hero_ch4.png"),
+    include_bytes!("../assets/sprites/hero_ch5.png"),
+    include_bytes!("../assets/sprites/hero_ch6.png"),
+    include_bytes!("../assets/sprites/hero_ch7.png"),
+];
+/// One sheet per monster, in `EnemyKind` order.
+static ENEMY_PNGS: [&[u8]; ENEMY_COUNT] = [
+    include_bytes!("../assets/sprites/enemy_drone.png"),
+    include_bytes!("../assets/sprites/enemy_cleaner.png"),
+    include_bytes!("../assets/sprites/enemy_orb.png"),
+    include_bytes!("../assets/sprites/enemy_mage.png"),
+    include_bytes!("../assets/sprites/enemy_cloud.png"),
+    include_bytes!("../assets/sprites/enemy_maw.png"),
+];
+/// Pickup icons, one per weapon, in `WeaponKind::ALL` order.
+static ITEM_PNGS: [&[u8]; 10] = [
+    include_bytes!("../assets/sprites/item_wp01.png"),
+    include_bytes!("../assets/sprites/item_wp02.png"),
+    include_bytes!("../assets/sprites/item_wp03.png"),
+    include_bytes!("../assets/sprites/item_wp04.png"),
+    include_bytes!("../assets/sprites/item_wp05.png"),
+    include_bytes!("../assets/sprites/item_wp06.png"),
+    include_bytes!("../assets/sprites/item_wp07.png"),
+    include_bytes!("../assets/sprites/item_wp08.png"),
+    include_bytes!("../assets/sprites/item_wp09.png"),
+    include_bytes!("../assets/sprites/item_wp10.png"),
+];
+
+/// Loot icons, in `DropKind::ALL` order.  Deliberately 80% of the weapon
+/// icons so the floor reads as guns first, clutter second.
+static DROP_PNGS: [&[u8]; 6] = [
+    include_bytes!("../assets/sprites/item_drop01.png"),
+    include_bytes!("../assets/sprites/item_drop02.png"),
+    include_bytes!("../assets/sprites/item_drop03.png"),
+    include_bytes!("../assets/sprites/item_drop04.png"),
+    include_bytes!("../assets/sprites/item_drop05.png"),
+    include_bytes!("../assets/sprites/item_drop06.png"),
+];
+
+/// One sheet per boss, in `BossKind::ALL` order.  These are never uploaded as
+/// they are: each is decoded and repainted into the run's palette on demand.
+static BOSS_PNGS: [&[u8]; BOSS_COUNT] = [
+    include_bytes!("../assets/sprites/boss_bell.png"),
+    include_bytes!("../assets/sprites/boss_monitor.png"),
+    include_bytes!("../assets/sprites/boss_wraith.png"),
+    include_bytes!("../assets/sprites/boss_crown.png"),
+    include_bytes!("../assets/sprites/boss_veil.png"),
+];
+
+const WHITE: Color = Color {
+    r: 255,
+    g: 255,
+    b: 255,
+    a: 255,
+};
+
+/// One palette per boss variant: `(hue degrees, saturation, gain)`.
+///
+/// 233 variants come from a golden-angle hue step (every extra variant lands in
+/// the widest remaining gap), with saturation and gain stepped on co-prime
+/// cycles so neighbouring indices never clash.  Variant 0 is the untouched
+/// sheet, kept as a reference for the art.
+pub fn boss_palette(variant: u32) -> (f32, f32, f32) {
+    if variant == 0 {
+        return (0.0, 1.0, 1.0);
+    }
+    let hue = (variant as f32 * 137.508) % 360.0;
+    let sat = 0.82 + (variant % 7) as f32 * 0.06;
+    let gain = 0.90 + (variant % 5) as f32 * 0.05;
+    (hue, sat, gain)
+}
+
+/// Fully saturated RGB for a hue, used to wash colour into grey pixels.
+fn hue_rgb(hue: f32) -> (f32, f32, f32) {
+    let h = (hue.rem_euclid(360.0)) / 60.0;
+    let x = 1.0 - (h % 2.0 - 1.0).abs();
+    match h as i32 {
+        0 => (1.0, x, 0.0),
+        1 => (x, 1.0, 0.0),
+        2 => (0.0, 1.0, x),
+        3 => (0.0, x, 1.0),
+        4 => (x, 0.0, 1.0),
+        _ => (1.0, 0.0, x),
+    }
+}
+
+/// Decode a boss sheet, repaint it in `variant`'s palette, upload it.
+///
+/// The tint is a real repaint, not a `colDiffuse` multiply: a multiply can only
+/// darken, which turns every boss into mud.  Two passes do the work:
+///
+/// * a luminance-preserving hue rotation, which moves the *coloured* part of
+///   the sheet without touching its shading;
+/// * a hue wash weighted by how grey a pixel is, because two of the five sheets
+///   (the wraith and the veil) are nearly monochrome and cannot be rotated into
+///   a new colour at all.
+unsafe fn recolour_boss(bytes: &[u8], variant: u32) -> Texture2D {
+    let ext = CString::new(".png").unwrap();
+    let mut image = LoadImageFromMemory(ext.as_ptr(), bytes.as_ptr(), bytes.len() as c_int);
+    ImageFormat(
+        &mut image,
+        PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as c_int,
+    );
+    let (hue, sat, gain) = boss_palette(variant);
+    if variant != 0 && !image.data.is_null() {
+        let count = (image.width * image.height) as usize;
+        let pixels = std::slice::from_raw_parts_mut(image.data as *mut u8, count * 4);
+        let angle = hue.to_radians();
+        let (sin, cos) = angle.sin_cos();
+        // Standard luminance-preserving hue rotation matrix.
+        let m = [
+            0.299 + 0.701 * cos + 0.168 * sin,
+            0.587 - 0.587 * cos + 0.330 * sin,
+            0.114 - 0.114 * cos - 0.497 * sin,
+            0.299 - 0.299 * cos - 0.328 * sin,
+            0.587 + 0.413 * cos + 0.035 * sin,
+            0.114 - 0.114 * cos + 0.292 * sin,
+            0.299 - 0.300 * cos + 1.250 * sin,
+            0.587 - 0.588 * cos - 1.050 * sin,
+            0.114 + 0.886 * cos - 0.203 * sin,
+        ];
+        let (hr, hg, hb) = hue_rgb(hue);
+        for px in pixels.chunks_exact_mut(4) {
+            if px[3] == 0 {
+                continue;
+            }
+            let (r, g, b) = (px[0] as f32, px[1] as f32, px[2] as f32);
+            let nr = m[0] * r + m[1] * g + m[2] * b;
+            let ng = m[3] * r + m[4] * g + m[5] * b;
+            let nb = m[6] * r + m[7] * g + m[8] * b;
+            // Saturation is applied around the rotated pixel's own luminance,
+            // so a desaturated palette greys out without flattening contrast.
+            let l = 0.299 * nr + 0.587 * ng + 0.114 * nb;
+            let lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+            // Grey pixels carry no hue to rotate: wash the variant colour in
+            // at their own brightness, so the sheet keeps its modelling.
+            let spread = (r.max(g).max(b) - r.min(g).min(b)) / r.max(g).max(b).max(1.0);
+            let wash = 0.72 * (1.0 - spread).clamp(0.0, 1.0);
+            let paint = |rotated: f32, target: f32| {
+                let mixed = rotated * (1.0 - wash) + target * 255.0 * lum * wash;
+                ((l + (mixed - l) * sat) * gain).clamp(0.0, 255.0) as u8
+            };
+            px[0] = paint(nr, hr);
+            px[1] = paint(ng, hg);
+            px[2] = paint(nb, hb);
+        }
+    }
+    let texture = LoadTextureFromImage(image);
+    UnloadImage(image);
+    SetTextureFilter(texture, TextureFilter::TEXTURE_FILTER_POINT as i32);
+    texture
+}
+
+/// Holds at most one repainted boss at a time.  A run only ever shows one boss,
+/// so keeping five six-megabyte sheets resident would be waste; switching boss
+/// costs one decode at the node transition.
+struct BossArt {
+    cache: Cell<Option<(u8, u32, Texture2D)>>,
+}
+
+impl BossArt {
+    fn new() -> Self {
+        Self {
+            cache: Cell::new(None),
+        }
+    }
+
+    unsafe fn texture(&self, kind: BossKind, variant: u32) -> Texture2D {
+        let index = kind.index() as u8;
+        if let Some((cached, cached_variant, texture)) = self.cache.get() {
+            if cached == index && cached_variant == variant {
+                return texture;
+            }
+            // Flush queued geometry before releasing the sheet.  rlgl batches
+            // by GL texture id, and the driver is free to hand the same id to
+            // the next texture — without a flush, already-queued vertices would
+            // sample the *new* sheet and every boss in a frame would come out
+            // in the last palette drawn.
+            rlDrawRenderBatchActive();
+            rlSetTexture(0);
+            UnloadTexture(texture);
+            self.cache.set(None);
+        }
+        let texture = recolour_boss(BOSS_PNGS[index as usize], variant);
+        self.cache.set(Some((index, variant, texture)));
+        texture
+    }
+
+    unsafe fn unload(&self) {
+        if let Some((_, _, texture)) = self.cache.take() {
+            UnloadTexture(texture);
+        }
+    }
+}
+
+pub struct SpriteBank {
+    pub player: [Texture2D; HERO_COUNT],
+    enemies: [Texture2D; ENEMY_COUNT],
+    items: [Texture2D; 10],
+    drops: [Texture2D; 6],
+    boss: BossArt,
+}
+
+impl SpriteBank {
+    pub unsafe fn load() -> Self {
+        Self {
+            player: [
+                load_png(HERO_PNGS[0]),
+                load_png(HERO_PNGS[1]),
+                load_png(HERO_PNGS[2]),
+                load_png(HERO_PNGS[3]),
+                load_png(HERO_PNGS[4]),
+                load_png(HERO_PNGS[5]),
+                load_png(HERO_PNGS[6]),
+            ],
+            enemies: [
+                load_png(ENEMY_PNGS[0]),
+                load_png(ENEMY_PNGS[1]),
+                load_png(ENEMY_PNGS[2]),
+                load_png(ENEMY_PNGS[3]),
+                load_png(ENEMY_PNGS[4]),
+                load_png(ENEMY_PNGS[5]),
+            ],
+            items: [
+                load_png(ITEM_PNGS[0]),
+                load_png(ITEM_PNGS[1]),
+                load_png(ITEM_PNGS[2]),
+                load_png(ITEM_PNGS[3]),
+                load_png(ITEM_PNGS[4]),
+                load_png(ITEM_PNGS[5]),
+                load_png(ITEM_PNGS[6]),
+                load_png(ITEM_PNGS[7]),
+                load_png(ITEM_PNGS[8]),
+                load_png(ITEM_PNGS[9]),
+            ],
+            drops: [
+                load_png(DROP_PNGS[0]),
+                load_png(DROP_PNGS[1]),
+                load_png(DROP_PNGS[2]),
+                load_png(DROP_PNGS[3]),
+                load_png(DROP_PNGS[4]),
+                load_png(DROP_PNGS[5]),
+            ],
+            boss: BossArt::new(),
+        }
+    }
+
+    pub unsafe fn unload(&self) {
+        for texture in self
+            .player
+            .iter()
+            .copied()
+            .chain(self.enemies.iter().copied())
+            .chain(self.items.iter().copied())
+            .chain(self.drops.iter().copied())
+        {
+            UnloadTexture(texture);
+        }
+        self.boss.unload();
+    }
+
+    fn enemy_art(&self, kind: EnemyKind) -> (Texture2D, &'static Sheet) {
+        const SHEETS: [&Sheet; ENEMY_COUNT] = [&DRONE, &CLEANER, &ORB, &MAGE, &CLOUD, &MAW];
+        let index = kind.index().min(ENEMY_COUNT - 1);
+        (self.enemies[index], SHEETS[index])
+    }
+
+    /// Repainted boss sheet for this run's palette.
+    pub unsafe fn boss_texture(&self, kind: BossKind, variant: u32) -> Texture2D {
+        self.boss.texture(kind, variant)
+    }
+
+    /// Texture of the weapon's floor pickup icon.
+    pub fn weapon_texture(&self, weapon: WeaponKind) -> Texture2D {
+        self.items[weapon.index().min(9)]
+    }
+
+    /// Texture of a loot icon.
+    pub fn drop_texture(&self, kind: DropKind) -> Texture2D {
+        self.drops[kind.index().min(5)]
+    }
+}
+
+/// Draw one frame of a track, anchored so the sheet's `anchor_y * scale` lands
+/// on `bottom`.  The whole sheet is scaled around the feet, so shrinking an
+/// actor never moves its contact point with the floor.
+///
+/// Geometry is passed as `(frame_w, frame_h, anchor_y)` rather than a `Sheet`:
+/// bosses use their own 384x256 sheets and would otherwise need a second copy
+/// of this function.
+#[allow(clippy::too_many_arguments)]
+unsafe fn draw_frame(
+    texture: Texture2D,
+    geom: (f32, f32, f32),
+    track: &Track,
+    time: f32,
+    center_x: f32,
+    bottom: f32,
+    flip: bool,
+    tint: Color,
+    scale: f32,
+) {
+    let (frame_w, frame_h, anchor_y) = geom;
+    let count = track.count as f32;
+    let raw = (time * track.fps) as i32;
+    let index = track.start as i32 + raw.rem_euclid(count as i32);
+    let width = frame_w;
+    let mut source = Rectangle {
+        x: index as f32 * width,
+        y: 0.0,
+        width,
+        height: frame_h,
+    };
+    if flip {
+        source.x += width;
+        source.width = -width;
+    }
+    let dest_w = width * scale;
+    let dest_h = frame_h * scale;
+    let dest = Rectangle {
+        x: center_x - dest_w / 2.0,
+        y: bottom - anchor_y * scale,
+        width: dest_w,
+        height: dest_h,
+    };
+    DrawTexturePro(texture, source, dest, Vector2 { x: 0.0, y: 0.0 }, 0.0, tint);
+}
+
+fn player_track(player: &Player) -> (&'static str, f32) {
+    if player.hurt_time > 0.0 {
+        ("hit", player.anim)
+    } else if player.attack_time > 0.0 {
+        ("attack", (1.0 - player.attack_time / ATTACK_ANIM).max(0.0) * 4.0)
+    } else if player.skill_time > 0.0 {
+        ("skill", (1.0 - player.skill_time / SKILL_ANIM).max(0.0) * 4.0)
+    } else if !player.on_ground || player.dash_time > 0.0 {
+        // The supplied sheets have no airborne pose; the second run frame reads
+        // as a stride mid-air, which is what a platformer jump needs here.
+        ("run", 0.25)
+    } else if player.vx.abs() > 12.0 {
+        ("run", player.anim)
+    } else {
+        ("idle", player.anim)
+    }
+}
+
+const ATTACK_ANIM: f32 = 0.22;
+const SKILL_ANIM: f32 = 0.40;
+/// Actor sheets share one 224x128 frame with the feet on y=120.
+const GEOM_HERO: (f32, f32, f32) = (224.0, 128.0, 120.0);
+
+pub unsafe fn draw_player(bank: &SpriteBank, player: &Player, hero: usize) {
+    if player.invuln > 0.0 && (player.invuln * 20.0) as i32 % 2 == 0 {
+        return;
+    }
+    let sheet = &HERO;
+    let texture = bank.player[hero.min(HERO_COUNT - 1)];
+    let center = player.rect.x + player.rect.w / 2.0;
+    let bottom = player.rect.y + player.rect.h;
+    let (name, time) = player_track(player);
+    let track = sheet.track(name);
+
+    DrawEllipse(
+        center as c_int,
+        (bottom + 1.0) as c_int,
+        15.0 * ACTOR_SCALE,
+        4.0 * ACTOR_SCALE,
+        Color {
+            r: 8,
+            g: 4,
+            b: 16,
+            a: 120,
+        },
+    );
+
+    draw_frame(
+        texture,
+        GEOM_HERO,
+        &track,
+        time,
+        center,
+        bottom,
+        player.facing < 0.0,
+        WHITE,
+        ACTOR_SCALE,
+    );
+
+    // Dash afterimages read as motion without extra art.
+    if player.dash_time > 0.0 {
+        for (i, alpha) in [70u8, 42].iter().enumerate() {
+            let offset = (i as f32 + 1.0) * 10.0 * ACTOR_SCALE * -player.facing;
+            draw_frame(
+                texture,
+                GEOM_HERO,
+                &track,
+                time - 0.05 * (i as f32 + 1.0),
+                center + offset,
+                bottom,
+                player.facing < 0.0,
+                Color {
+                    r: 110,
+                    g: 236,
+                    b: 248,
+                    a: *alpha,
+                },
+                ACTOR_SCALE,
+            );
+        }
+    }
+}
+
+pub unsafe fn draw_enemy(bank: &SpriteBank, enemy: &Enemy) {
+    if let Some(boss) = enemy.boss {
+        draw_boss(bank, enemy, boss);
+        return;
+    }
+    let (texture, sheet) = bank.enemy_art(enemy.kind);
+    let center = enemy.rect.x + enemy.rect.w / 2.0;
+    // `rect` hugs the body, so the frame's floor line sits one float-lift lower.
+    let bottom = enemy.rect.y + enemy.rect.h + enemy.float_lift;
+    let float = enemy.float_lift > 0.0;
+
+    if enemy.elite {
+        // Elites read as purple even against the violet casters: a bright halo
+        // sits behind the body before the tinted sprite goes over it.
+        DrawEllipse(
+            center as c_int,
+            (bottom - enemy.rect.h * 0.5) as c_int,
+            enemy.rect.w * 0.92,
+            enemy.rect.h * 0.86,
+            Color {
+                r: 168,
+                g: 74,
+                b: 255,
+                a: 74,
+            },
+        );
+        DrawEllipse(
+            center as c_int,
+            (bottom - enemy.rect.h * 0.5) as c_int,
+            enemy.rect.w * 0.55,
+            enemy.rect.h * 0.5,
+            Color {
+                r: 226,
+                g: 150,
+                b: 255,
+                a: 104,
+            },
+        );
+    }
+
+    DrawEllipse(
+        center as c_int,
+        (bottom + if float { 3.0 } else { 1.0 }) as c_int,
+        (if float { 10.0 } else { 13.0 }) * enemy.rect.w / 50.0,
+        3.0,
+        Color {
+            r: 8,
+            g: 4,
+            b: 16,
+            a: if float { 80 } else { 118 },
+        },
+    );
+
+    let track_name = if enemy.fire_timer < 0.16 { "attack" } else { "idle" };
+    let track = sheet.track(track_name);
+    let flip = matches!(
+        enemy.kind,
+        EnemyKind::Cleaner | EnemyKind::Orb | EnemyKind::Maw
+    ) && enemy.dir > 0.0;
+    let scale = if enemy.elite {
+        ACTOR_SCALE * 1.22
+    } else {
+        ACTOR_SCALE
+    };
+    draw_frame(
+        texture,
+        (sheet.frame_w, sheet.frame_h, sheet.anchor_y),
+        &track,
+        enemy.phase,
+        center,
+        bottom,
+        flip,
+        WHITE,
+        scale,
+    );
+    if enemy.elite {
+        // A translucent violet pass over the untouched art: multiplying the
+        // tint would only darken the body, this keeps its own shading while
+        // pushing the whole silhouette clearly purple.
+        draw_frame(
+            texture,
+            (sheet.frame_w, sheet.frame_h, sheet.anchor_y),
+            &track,
+            enemy.phase,
+            center,
+            bottom,
+            flip,
+            Color {
+                r: 196,
+                g: 96,
+                b: 255,
+                a: 118,
+            },
+            scale,
+        );
+    }
+
+    if enemy.elite {
+        // A violet crown pip so elites stay readable at a glance.
+        DrawCircle(
+            center as c_int,
+            (enemy.rect.y - 9.0) as c_int,
+            3.0,
+            Color {
+                r: 226,
+                g: 168,
+                b: 255,
+                a: 235,
+            },
+        );
+    }
+
+    if enemy.hp < enemy.max_hp {
+        let bar_w = (enemy.rect.w * 1.1).max(20.0);
+        draw_bar(
+            center - bar_w / 2.0,
+            enemy.rect.y - 5.0,
+            bar_w,
+            enemy.hp as f32 / enemy.max_hp as f32,
+        );
+    }
+    if enemy.hit_flash > 0.0 {
+        DrawRectangleLines(
+            (center - enemy.rect.w / 2.0) as c_int,
+            (bottom - sheet.anchor_y * ACTOR_SCALE) as c_int,
+            enemy.rect.w as c_int,
+            (sheet.anchor_y * ACTOR_SCALE + 2.0) as c_int,
+            Color {
+                r: 255,
+                g: 255,
+                b: 255,
+                a: 170,
+            },
+        );
+    }
+}
+
+/// Boss rendering.  Three things separate it from a monster pass: its own
+/// 384x256 sheet, a halo during the wind-up, and a death pose held instead of
+/// looping.
+unsafe fn draw_boss(bank: &SpriteBank, enemy: &Enemy, boss: BossKind) {
+    let sheet = boss.sheet();
+    let texture = bank.boss_texture(boss, enemy.boss_variant);
+    let geom = (sheet.frame_w, sheet.frame_h, sheet.anchor_y);
+    let center = enemy.rect.x + enemy.rect.w / 2.0;
+    let bottom = enemy.rect.y + enemy.rect.h;
+    let dead = enemy.hp <= 0;
+
+    // A boss shadow is wide and soft: it plants a 130 px body on the floor.
+    DrawEllipse(
+        center as c_int,
+        (bottom + 2.0) as c_int,
+        enemy.rect.w * 0.62,
+        5.0,
+        Color {
+            r: 8,
+            g: 4,
+            b: 16,
+            a: 150,
+        },
+    );
+
+    if !dead && enemy.boss_timer > 0.0 {
+        // Wind-up halo: the pattern is already decided, this is the tell.  The
+        // ellipse hugs the body — a wider one reads as a room tint, not a tell.
+        let beat = 0.55 + 0.45 * (enemy.phase * 14.0).sin().abs();
+        DrawEllipse(
+            center as c_int,
+            (bottom - enemy.rect.h * 0.45) as c_int,
+            enemy.rect.w * 0.62,
+            enemy.rect.h * 0.58,
+            Color {
+                r: 255,
+                g: 86,
+                b: 120,
+                a: (58.0 * beat) as u8,
+            },
+        );
+    }
+
+    let track_name = if dead {
+        "death"
+    } else if enemy.boss_timer > 0.0 {
+        // The crown sheet has no cast row; its attack pose carries the tell.
+        if sheet.tracks.iter().any(|track| track.name == "cast") {
+            "cast"
+        } else {
+            "attack"
+        }
+    } else if enemy.boss_pose > 0.0 {
+        "attack"
+    } else {
+        "idle"
+    };
+    let track = sheet.track(track_name);
+    let time = if dead {
+        // Hold the last death frame instead of looping back to a standing pose.
+        let last = (track.count as f32 - 0.01) / track.fps;
+        (BOSS_DEATH_TIME - enemy.death_t).min(last)
+    } else if enemy.boss_pose > 0.0 {
+        BOSS_POSE_TIME - enemy.boss_pose
+    } else {
+        enemy.phase
+    };
+
+    draw_frame(texture, geom, &track, time, center, bottom, false, WHITE, 1.0);
+
+    if enemy.hit_flash > 0.0 && !dead {
+        // A short pale pass: readable hit feedback for a body that is too big
+        // to move, without an additive blend mode.
+        draw_frame(
+            texture,
+            geom,
+            &track,
+            time,
+            center,
+            bottom,
+            false,
+            Color {
+                r: 255,
+                g: 245,
+                b: 255,
+                a: 90,
+            },
+            1.0,
+        );
+    }
+}
+
+pub unsafe fn draw_pickup(bank: &SpriteBank, pickup: &Pickup) {    let texture = bank.weapon_texture(pickup.kind);
+    let bob = (pickup.phase * 3.0).sin() * 2.0;
+    let w = texture.width as f32;
+    let h = texture.height as f32;
+    let cx = pickup.rect.x + pickup.rect.w / 2.0;
+    let x = cx - w / 2.0;
+    let y = pickup.rect.y + pickup.rect.h / 2.0 - h / 2.0 + bob;
+
+    // Soft halo instead of a box: loot on a dark floor needs light, not a frame.
+    DrawCircle(
+        cx as c_int,
+        (y + h / 2.0) as c_int,
+        (w * 0.72) as c_float,
+        Color {
+            r: 30,
+            g: 220,
+            b: 230,
+            a: 20,
+        },
+    );
+    DrawCircle(
+        cx as c_int,
+        (y + h / 2.0) as c_int,
+        (w * 0.48) as c_float,
+        Color {
+            r: 40,
+            g: 232,
+            b: 240,
+            a: 30,
+        },
+    );
+    DrawEllipse(
+        cx as c_int,
+        (pickup.rect.y + pickup.rect.h + 2.0) as c_int,
+        11.0,
+        3.5,
+        Color {
+            r: 30,
+            g: 220,
+            b: 230,
+            a: 70,
+        },
+    );
+    DrawTexturePro(
+        texture,
+        Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: w,
+            height: h,
+        },
+        Rectangle {
+            x,
+            y,
+            width: w,
+            height: h,
+        },
+        Vector2 { x: 0.0, y: 0.0 },
+        0.0,
+        WHITE,
+    );
+}
+
+/// Floor loot: a 21 px icon with its own coloured halo.  Smaller and quieter
+/// than a weapon pickup on purpose, so a floor strewn with drops still reads.
+pub unsafe fn draw_drop(bank: &SpriteBank, drop: &Drop) {
+    let texture = bank.drop_texture(drop.kind);
+    let (r, g, b) = drop.kind.glow();
+    let bob = (drop.phase * 0.9).sin() * 1.5;
+    let w = texture.width as f32;
+    let h = texture.height as f32;
+    let cx = drop.rect.x + drop.rect.w / 2.0;
+    let x = cx - w / 2.0;
+    let y = drop.rect.y + drop.rect.h / 2.0 - h / 2.0 + bob;
+
+    // One soft halo + one contact shadow: enough lift to find it, not enough to
+    // fight the weapon pickups for attention.
+    DrawCircle(
+        cx as c_int,
+        (y + h / 2.0) as c_int,
+        (w * 0.66) as c_float,
+        Color { r, g, b, a: 26 },
+    );
+    DrawEllipse(
+        cx as c_int,
+        (drop.rect.y + drop.rect.h + 1.0) as c_int,
+        8.0,
+        2.5,
+        Color { r, g, b, a: 60 },
+    );
+    DrawTexturePro(
+        texture,
+        Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: w,
+            height: h,
+        },
+        Rectangle {
+            x,
+            y,
+            width: w,
+            height: h,
+        },
+        Vector2 { x: 0.0, y: 0.0 },
+        0.0,
+        WHITE,
+    );
+}
+
+/// Small copy of a weapon icon, used by the HUD.
+pub unsafe fn draw_item_icon(bank: &SpriteBank, kind: WeaponKind, x: f32, y: f32, height: f32) {
+    let texture = bank.weapon_texture(kind);
+    let tw = texture.width as f32;
+    let th = texture.height as f32;
+    let width = tw * (height / th.max(1.0));
+    DrawTexturePro(
+        texture,
+        Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: tw,
+            height: th,
+        },
+        Rectangle {
+            x,
+            y,
+            width,
+            height,
+        },
+        Vector2 { x: 0.0, y: 0.0 },
+        0.0,
+        WHITE,
+    );
+}
+
+unsafe fn draw_bar(x: f32, y: f32, width: f32, ratio: f32) {
+    DrawRectangle(
+        x as c_int,
+        y as c_int,
+        width as c_int,
+        3,
+        Color {
+            r: 12,
+            g: 8,
+            b: 20,
+            a: 220,
+        },
+    );
+    DrawRectangle(
+        x as c_int,
+        y as c_int,
+        (width * ratio.clamp(0.0, 1.0)).max(1.0) as c_int,
+        3,
+        Color {
+            r: 255,
+            g: 59,
+            b: 92,
+            a: 255,
+        },
+    );
+}
+
+unsafe fn load_png(bytes: &[u8]) -> Texture2D {
+    let kind = CString::new(".png").unwrap();
+    let image = LoadImageFromMemory(kind.as_ptr(), bytes.as_ptr(), bytes.len() as c_int);
+    let texture = LoadTextureFromImage(image);
+    UnloadImage(image);
+    SetTextureFilter(texture, TextureFilter::TEXTURE_FILTER_POINT as i32);
+    texture
+}
