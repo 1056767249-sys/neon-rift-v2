@@ -64,7 +64,7 @@ Gizlet buttons are read through `gizlet-device-input`, which applies the player'
 
 ## Platforms
 
-Gizlet OS is the primary target. Windows and macOS packages are declared for CI. Desktop packages are not built locally on this Windows host because the MSVC C++ tools were unavailable during setup; CI builds them on hosted runners.
+Gizlet OS is the primary target. Windows is the only desktop package declared for this release: the hosted macOS runner stayed queued indefinitely during the first publication attempts, so macOS targets were removed to keep Store releases unblocked. They can be re-enabled once a macOS runner is available. Desktop packages are not built locally on this Windows host because the MSVC C++ tools were unavailable during setup; CI builds Windows on a hosted runner.
 
 ## License and assets
 

@@ -1,13 +1,19 @@
 #!/bin/sh
 # Zig cc wrapper for cross-compiling the Gizlet OS ARM64 package.
-# Rust's aarch64 target spec passes a GNU-ld-only workaround flag that zig cc
-# does not understand, so drop it before forwarding the remaining arguments.
+# Rust and cc-rs emit a few GNU-ld/cargo-style arguments that Zig 0.17 does not
+# accept verbatim, so normalize them before forwarding to `zig cc`.
 set -eu
 
 for arg in "$@"; do
   case "$arg" in
     -Wl,--fix-cortex-a53-843419|--fix-cortex-a53-843419)
       shift
+      continue
+      ;;
+    --target=*unknown-*)
+      arg=$(printf '%s\n' "$arg" | sed 's/-unknown-/-/g')
+      shift
+      set -- "$@" "$arg"
       continue
       ;;
   esac

@@ -61,12 +61,3 @@ target = "x86_64-pc-windows-msvc"
 tier = "full"
 entry = "bin/neon-rift-v2.exe"
 
-[[packages]]
-target = "aarch64-apple-darwin"
-tier = "full"
-entry = "bin/neon-rift-v2"
-
-[[packages]]
-target = "x86_64-apple-darwin"
-tier = "full"
-entry = "bin/neon-rift-v2"
