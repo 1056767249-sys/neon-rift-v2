@@ -13,10 +13,11 @@ use crate::boss_frames::BOSS_COUNT;
 use crate::vendor_frames::{VENDOR_COUNT, VENDORS};
 use crate::game::{
     BossKind, Drop, DropKind, EliteAffix, Enemy, EnemyKind, Pickup, Player, WeaponKind,
-    BOSS_DEATH_TIME, BOSS_POSE_TIME,
+    BOSS_BREAK_TIME, BOSS_DEATH_TIME, BOSS_POSE_TIME,
 };
 use raylib_sys::{
-    Color, DrawCircle, DrawCircleLines, DrawEllipse, DrawLineEx, DrawPoly, DrawRectangle,
+    Color, DrawCircle, DrawCircleLines, DrawEllipse, DrawEllipseLines, DrawLineEx, DrawPoly,
+    DrawRectangle,
     DrawRectangleLines, DrawTexturePro, ImageFormat, LoadImageFromMemory, LoadTextureFromImage,
     PixelFormat, Rectangle, SetTextureFilter, Texture2D, TextureFilter, UnloadImage,
     UnloadTexture, Vector2,
@@ -767,6 +768,53 @@ unsafe fn draw_boss(bank: &SpriteBank, enemy: &Enemy, boss: BossKind) {
         );
     }
 
+    // The roar: a shock ring leaving the body, and a pale pass on the frames
+    // right after it starts, so the moment reads even in a busy room.
+    let roaring = !dead && enemy.boss_break > 0.0;
+    if roaring {
+        let t = 1.0 - (enemy.boss_break / BOSS_BREAK_TIME).clamp(0.0, 1.0);
+        let cy = bottom - enemy.rect.h * 0.45;
+        let radius = enemy.rect.w * 0.42 + t * 210.0;
+        // Two rings and a wash: the room is molten orange, so a single thin
+        // pink line would drown in the backdrop.
+        DrawEllipse(
+            center as c_int,
+            cy as c_int,
+            radius * 1.02,
+            radius * 0.46,
+            Color {
+                r: 190,
+                g: 232,
+                b: 255,
+                a: (28.0 * (1.0 - t)) as u8,
+            },
+        );
+        DrawEllipseLines(
+            center as c_int,
+            cy as c_int,
+            radius,
+            radius * 0.44,
+            Color {
+                r: 226,
+                g: 246,
+                b: 255,
+                a: (235.0 * (1.0 - t).powi(2)) as u8,
+            },
+        );
+        DrawEllipseLines(
+            center as c_int,
+            cy as c_int,
+            radius * 0.58,
+            radius * 0.44 * 0.58,
+            Color {
+                r: 255,
+                g: 255,
+                b: 255,
+                a: (150.0 * (1.0 - t)) as u8,
+            },
+        );
+    }
+
     let track_name = if dead {
         "death"
     } else if enemy.boss_timer > 0.0 {
@@ -792,7 +840,66 @@ unsafe fn draw_boss(bank: &SpriteBank, enemy: &Enemy, boss: BossKind) {
         enemy.phase
     };
 
+    // The second phase is a cold aura, not a tint.  A multiply can only
+    // darken, and darkening a sheet over a molten backdrop turns it to mud;
+    // a glow behind the body reads as a change of temperature without
+    // touching the art.
+    if enemy.boss_broken && !dead {
+        let pulse = 0.55 + 0.45 * (enemy.phase * 3.1).sin().abs();
+        let cy = bottom - enemy.rect.h * 0.45;
+        DrawEllipse(
+            center as c_int,
+            cy as c_int,
+            enemy.rect.w * 0.78,
+            enemy.rect.h * 0.62,
+            Color {
+                r: 70,
+                g: 190,
+                b: 255,
+                a: (78.0 * pulse) as u8,
+            },
+        );
+    }
+
     draw_frame(texture, geom, &track, time, center, bottom, false, WHITE, 1.0);
+
+    // A cold ring on the floor, drawn after the body so it stays crisp: the
+    // one mark that says "second phase" even when the boss is mid-silhouette.
+    if enemy.boss_broken && !dead {
+        let pulse = 0.55 + 0.45 * (enemy.phase * 3.1).sin().abs();
+        DrawEllipseLines(
+            center as c_int,
+            (bottom + 1.0) as c_int,
+            enemy.rect.w * 0.62,
+            enemy.rect.h * 0.20,
+            Color {
+                r: 150,
+                g: 232,
+                b: 255,
+                a: (120.0 * pulse) as u8,
+            },
+        );
+    }
+
+    if roaring {
+        let t = 1.0 - (enemy.boss_break / BOSS_BREAK_TIME).clamp(0.0, 1.0);
+        draw_frame(
+            texture,
+            geom,
+            &track,
+            time,
+            center,
+            bottom,
+            false,
+            Color {
+                r: 255,
+                g: 236,
+                b: 246,
+                a: ((1.0 - t).powi(2) * 165.0) as u8,
+            },
+            1.0,
+        );
+    }
 
     if enemy.hit_flash > 0.0 && !dead {
         // A short pale pass: readable hit feedback for a body that is too big

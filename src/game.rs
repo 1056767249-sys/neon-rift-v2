@@ -2018,6 +2018,11 @@ pub struct Enemy {
     /// Time left on the death pose, so a boss does not vanish on the frame its
     /// last hit lands.
     pub death_t: f32,
+    /// Seconds left in the boss's one-time half-health roar.  While it runs the
+    /// boss holds its cast pose and does not fire; the room reacts around it.
+    pub boss_break: f32,
+    /// Whether that roar has already happened, so it never repeats.
+    pub boss_broken: bool,
     pub rect: Rect,
     pub hp: i32,
     pub max_hp: i32,
@@ -2056,6 +2061,8 @@ impl Enemy {
             boss_timer: 0.0,
             boss_pose: 0.0,
             death_t: 0.0,
+            boss_break: 0.0,
+            boss_broken: false,
             rect: Rect::new(x, floor_y - h - lift, w, h),
             hp,
             max_hp: hp,
@@ -2168,6 +2175,29 @@ fn boss_step(
 
     // Below half health the boss stops waiting between patterns.
     let rage = enemy.hp * 2 <= enemy.max_hp;
+
+    // Half health is a beat of its own, not just a faster timer.  The boss
+    // roars once: it stops firing, the Game clears the field around it and
+    // calls in help, and the second half starts from a clean screen.  It stays
+    // damageable throughout, so the roar is a breather rather than a shield.
+    if rage && !enemy.boss_broken {
+        enemy.boss_broken = true;
+        enemy.boss_break = BOSS_BREAK_TIME;
+        enemy.boss_timer = 0.0;
+        enemy.boss_pose = 0.0;
+    }
+
+    if enemy.boss_break > 0.0 {
+        let before = enemy.boss_break;
+        enemy.boss_break = (enemy.boss_break - dt).max(0.0);
+        // Holding the wind-up timer keeps the cast pose and the halo up for
+        // the whole roar; the pattern code below never sees it expire.
+        enemy.boss_timer = enemy.boss_break;
+        if before > 0.0 && enemy.boss_break <= 0.0 {
+            enemy.fire_timer = BOSS_BREAK_RECOVER;
+        }
+        return;
+    }
 
     if enemy.boss_timer > 0.0 {
         enemy.boss_timer -= dt;
@@ -2438,6 +2468,12 @@ const BOSS_CONTACT_DAMAGE: i32 = 2;
 /// How long the death pose and the firing pose stay on screen.
 pub const BOSS_DEATH_TIME: f32 = 0.95;
 pub const BOSS_POSE_TIME: f32 = 0.55;
+/// The half-health roar: long enough to read as a breath, short enough that
+/// the player does not stand around waiting for the fight to resume.
+pub const BOSS_BREAK_TIME: f32 = 1.15;
+/// Grace after the roar, so the second half does not open with a pattern
+/// landing on the frame the boss comes back.
+pub const BOSS_BREAK_RECOVER: f32 = 0.85;
 /// A boss pays like six rooms: it is the run's payday before the wheel spins.
 const BOSS_COINS: u32 = ROOM_COINS * 6;
 /// Loot magnetism: pulls within this radius at this speed (px/s).
@@ -4702,6 +4738,7 @@ impl Game {
         let player = self.player.clone();
         let mut spawns: Vec<(f32, f32, f32, f32)> = Vec::new();
         let mut summons: Vec<(EnemyKind, f32)> = Vec::new();
+        let mut breaks: Vec<(f32, f32)> = Vec::new();
 
         for enemy in &mut self.enemies {
             if enemy.hp <= 0 {
@@ -4716,7 +4753,16 @@ impl Game {
             let pcy = player.rect.y + player.rect.h / 2.0;
 
             if let Some(boss) = enemy.boss {
+                let was_broken = enemy.boss_broken;
                 boss_step(enemy, boss, &player, dt, &mut spawns, &mut summons);
+                if enemy.boss_broken && !was_broken {
+                    // The roar: report it, and call the two bodies that keep
+                    // the floor busy while the field is being cleared.
+                    let cx = enemy.rect.x + enemy.rect.w / 2.0;
+                    breaks.push((cx, enemy.rect.y + enemy.rect.h * 0.5));
+                    summons.push((EnemyKind::Maw, (cx - 84.0).clamp(30.0, WORLD_W - 30.0)));
+                    summons.push((EnemyKind::Drone, (cx + 84.0).clamp(30.0, WORLD_W - 30.0)));
+                }
                 continue;
             }
 
@@ -4905,6 +4951,19 @@ impl Game {
             enemy.fire_timer = 0.9;
             enemy.spawn_fx = SPAWN_TIME;
             self.enemies.push(enemy);
+        }
+        // The roar lands here: the screen it clears, the noise it makes, and
+        // the one line that tells the player the fight changed gear.
+        for (x, y) in breaks {
+            for bullet in self.bullets.iter_mut() {
+                if bullet.active && !bullet.friendly {
+                    bullet.active = false;
+                }
+            }
+            self.shake = self.shake.max(7.0);
+            self.fx_burst(Fx::Warp, x, y, 24);
+            self.toast = format!("{} · 二阶段", self.boss.label());
+            self.toast_timer = 1.8;
         }
         // Corpses leave once their death pose finishes.
         self.enemies.retain(|enemy| enemy.hp > 0 || enemy.death_t > 0.0);
@@ -6846,6 +6905,83 @@ mod tests {
         );
         game.start_run();
         assert!(!game.route_chosen[1]);
+    }
+
+    fn boss_game() -> Game {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.route[NODE_COUNT - 1] = NodeKind::Boss;
+        game.load_node(NODE_COUNT - 1);
+        game.enemies.retain(|enemy| enemy.is_boss());
+        if let Some(boss) = game.enemies.first_mut() {
+            boss.spawn_fx = 0.0;
+        }
+        game.bullets.clear();
+        game
+    }
+
+    #[test]
+    fn the_boss_roars_once_when_it_reaches_half_health() {
+        let mut game = boss_game();
+        let full = game.enemies[0].max_hp;
+        game.enemies[0].hp = full / 2;
+        game.update_enemies(1.0 / 60.0);
+        assert!(game.enemies[0].boss_broken, "half health has to be announced");
+        assert!(game.enemies[0].boss_break > 0.0);
+        assert!(game.enemies[0].boss_timer > 0.0, "the roar holds the cast pose");
+
+        game.update_enemies(BOSS_BREAK_TIME + 0.05);
+        assert!(game.enemies[0].boss_break <= 0.0);
+        assert_eq!(game.enemies[0].hp, full / 2, "the roar is not a damage phase");
+
+        // Dropping further must not roll the beat again.
+        game.enemies[0].hp = 3;
+        game.update_enemies(1.0 / 60.0);
+        assert!(game.enemies[0].boss_break <= 0.0, "the roar happens once");
+    }
+
+    #[test]
+    fn the_boss_roar_clears_the_field_and_calls_help() {
+        let mut game = boss_game();
+        let boss_max = game.enemies[0].max_hp;
+        for k in 0..12 {
+            game.spawn_bullet(
+                300.0 + k as f32 * 4.0,
+                220.0,
+                0.0,
+                0.0,
+                false,
+                1,
+                ENEMY_STYLE,
+                0,
+            );
+        }
+        game.enemies[0].hp = boss_max / 2;
+        game.update_enemies(1.0 / 60.0);
+        assert!(
+            game.bullets.iter().all(|bullet| bullet.friendly || !bullet.active),
+            "the roar clears the wall the player was dodging"
+        );
+        let help = game.enemies.iter().filter(|enemy| !enemy.is_boss()).count();
+        assert_eq!(help, 2, "and calls two bodies in while the screen resets");
+    }
+
+    #[test]
+    fn the_boss_waits_out_its_roar_before_firing_again() {
+        let mut game = boss_game();
+        let boss_max = game.enemies[0].max_hp;
+        game.enemies[0].hp = boss_max / 2;
+        game.enemies[0].fire_timer = 0.01;
+        game.update_enemies(1.0 / 60.0);
+        // The pattern that was about to land is cancelled by the roar.
+        assert!(game.enemies[0].boss_break > 0.0);
+        assert_eq!(game.enemies[0].boss_timer, game.enemies[0].boss_break);
+        game.update_enemies(BOSS_BREAK_TIME + 0.02);
+        assert!(
+            (game.enemies[0].fire_timer - BOSS_BREAK_RECOVER).abs() < 0.05,
+            "the second half opens with the grace window, got {}",
+            game.enemies[0].fire_timer
+        );
     }
 
     #[test]

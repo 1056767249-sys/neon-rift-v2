@@ -76,6 +76,10 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   the build instead of walked into blind. The route screen's footer names the finale the same way —
   the boss it rolled and the flat colour of that variant's palette — so both fixed fights in a run
   are known before the first door opens.
+- The finale has two halves.  At half health the boss roars once: it stops firing for a beat,
+  the field of shots it had built up is wiped, two bodies walk in, the screen jolts, and the gauge
+  turns from pink to hot with a 二阶段 label.  From then on it carries a cold aura and a pale ring
+  on the floor, so the second half is a different body to read rather than the same one sped up.
 
 - Thirty-six weapons found as pickups, each with its own projectile silhouette: 脉冲手枪,
   霓虹霰弹, 穿甲长枪, 三联重炮, 紫电风暴, 裂地重炮, 幻光刃, 回旋环刃, 磁轨球, 相位光塔,

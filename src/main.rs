@@ -16,8 +16,8 @@ mod vendor_frames;
 
 use game::{
     gate_rect, BoonFamily, BoonKind, BossKind, Enemy, EnemyKind, Game, InputState, NodeKind, Panel,
-    Scene, WeaponKind, BOSS_VARIANT_COUNT, MAX_ROOMS_PER_RUN, NODE_COUNT, ROOM_COUNT,
-    SCREEN_H, SCREEN_W, WAVE_SIZE, WORLD_W,
+    Scene, WeaponKind, BOSS_BREAK_TIME, BOSS_POSE_TIME, BOSS_VARIANT_COUNT, MAX_ROOMS_PER_RUN,
+    NODE_COUNT, ROOM_COUNT, SCREEN_H, SCREEN_W, WAVE_SIZE, WORLD_W,
 };
 use particles::{Fx, LAYER_BACK, LAYER_FRONT, LAYER_UI};
 use gizlet_device_input::{Button, Input};
@@ -357,12 +357,19 @@ unsafe fn draw_boss_gauge(game: &Game) {
     };
     // Starts to the right of the 增幅 strip, which owns x 8..160.
     let (x, y, w) = (168.0, 70.0, 380.0);
+    // The second half is a different fight, so it gets a different reading:
+    // the pink chrome turns hot and the label says which half this is.
+    let phase = if enemy.boss_broken { ORANGE } else { BOSS };
     fill_rect(x, y, w, 28.0, tint(DARK, 218));
-    outline_rect(x, y, w, 28.0, tint(BOSS, 165));
-    fill_rect(x, y, w, 1.0, tint(BOSS, 215));
+    outline_rect(x, y, w, 28.0, tint(phase, 165));
+    fill_rect(x, y, w, 1.0, tint(phase, 215));
 
     let name = format!("首领 · {}", kind.label());
-    text(&name, x as i32 + 8, 74, 12, BOSS);
+    text(&name, x as i32 + 8, 74, 12, phase);
+    if enemy.boss_broken {
+        let nw = text_width(&name, 12);
+        text("二阶段", (x + 14.0 + nw) as i32, 74, 12, tint(ORANGE, 235));
+    }
     let tag = format!("样式 {:03}/{}", enemy.boss_variant + 1, BOSS_VARIANT_COUNT);
     let tw = text_width(&tag, 12) as i32;
     text(&tag, (x + w) as i32 - tw - 8, 74, 12, tint(MUTED, 215));
@@ -373,7 +380,7 @@ unsafe fn draw_boss_gauge(game: &Game) {
     fill_rect(bar_x, bar_y, bar_w, 7.0, tint(BG, 245));
     let frac = (enemy.hp as f32 / enemy.max_hp.max(1) as f32).clamp(0.0, 1.0);
     if frac > 0.0 {
-        fill_rect(bar_x, bar_y, bar_w * frac, 7.0, BOSS);
+        fill_rect(bar_x, bar_y, bar_w * frac, 7.0, phase);
         // 血量越低越亮，读起来像在升温
         let hot = 1.0 - frac;
         fill_rect(
@@ -2245,13 +2252,56 @@ fn main() {
                 game.load_node(NODE_COUNT - 1);
                 game.toast.clear();
                 game.toast_timer = 0.0;
-                game.player.rect.x = 96.0;
+                // The boss spawns at 66% of the room, so the still has to hold
+                // the camera there or the finale is photographed empty.
+                game.camera_x = SCREEN_W as f32 * 0.82;
+                game.player.rect.x = 590.0;
                 game.player.rect.y = 424.0 - game.player.rect.h;
                 if let Some(boss) = game.enemies.iter_mut().find(|enemy| enemy.is_boss()) {
                     boss.spawn_fx = 0.0;
                     boss.boss_timer = 0.30;
                     boss.fire_timer = 1.2;
                     boss.phase = 4.0;
+                }
+            }
+            "bossbreak" | "bossrage" => {
+                // The two halves of the roar: the frame it goes off, and the
+                // body afterwards, which keeps the warm multiply for good.
+                let roaring = scene == "bossbreak";
+                game.start_run();
+                game.boss = BossKind::Wraith;
+                game.boss_variant = (3 * 47 + 3) % BOSS_VARIANT_COUNT;
+                game.route_chosen[NODE_COUNT - 1] = true;
+                game.route[NODE_COUNT - 1] = NodeKind::Boss;
+                game.coins = 64;
+                game.kills = 48;
+                game.boons[BoonKind::Power.index()] = 2;
+                game.boons[BoonKind::Aegis.index()] = 1;
+                game.load_node(NODE_COUNT - 1);
+                game.camera_x = SCREEN_W as f32 * 0.82;
+                game.player.rect.x = 590.0;
+                game.player.rect.y = 424.0 - game.player.rect.h;
+                if let Some(boss) = game.enemies.iter_mut().find(|enemy| enemy.is_boss()) {
+                    boss.spawn_fx = 0.0;
+                    boss.hp = boss.max_hp / 2;
+                    boss.boss_broken = true;
+                    boss.phase = 4.0;
+                    if roaring {
+                        boss.boss_break = BOSS_BREAK_TIME * 0.82;
+                        boss.boss_timer = boss.boss_break;
+                        boss.fire_timer = 1.0;
+                    } else {
+                        boss.boss_break = 0.0;
+                        boss.boss_timer = 0.0;
+                        boss.boss_pose = BOSS_POSE_TIME;
+                    }
+                }
+                if roaring {
+                    game.toast = format!("{} · 二阶段", game.boss.label());
+                    game.toast_timer = 1.8;
+                } else {
+                    game.toast.clear();
+                    game.toast_timer = 0.0;
                 }
             }
             "palette" => {
