@@ -61,6 +61,7 @@ const DIRS: [(i32, i32, u8, u8); 4] = [
     (0, 1, DOOR_S, DOOR_N),
 ];
 
+#[allow(dead_code)] // `boss` 只在测试里带路，`count` 留给读数的将来用处
 pub struct FloorMap {
     pub cells: [Option<Cell>; CELLS],
     pub start: Pos,
@@ -115,8 +116,9 @@ impl FloorMap {
         other.has(*far).then_some(next)
     }
 
-    /// 从 `from` 走到 `to` 的第一步该走哪扇门。BFS，用来给测试带路，也
-    /// 给地图上的"下一间在哪"提示用。
+    /// 从 `from` 走到 `to` 的第一步该走哪扇门。BFS，给测试带路：一层的
+    /// 房间图有分支，测试不该靠"先试右门"这种运气。
+    #[cfg(test)]
     pub fn first_step(&self, from: Pos, to: Pos) -> Option<u8> {
         if from == to {
             return None;
@@ -242,9 +244,16 @@ pub fn generate(rng: &mut impl FnMut() -> f32, floor: usize) -> FloorMap {
         } else {
             roll_kind(roll, floor, floor >= 4)
         };
+        // 楼层深度与房间深度必须对上：第 0 层只该抽浅层段，不然暂停页会
+        // 在序章写着「核层」。每档深度是 9 副骨架 × 4 种词缀 = 36 套，
+        // 最后一档再加上三间只挂在最深骨架上的核层房。
         let depth = floor.min(crate::game::DEPTH_COUNT - 1);
         let base = depth * 9 * 4;
-        let span = (crate::game::VARIANTS_PER_THEME - base).max(1);
+        let span = if depth + 1 >= crate::game::DEPTH_COUNT {
+            crate::game::VARIANTS_PER_THEME - base
+        } else {
+            36
+        };
         let variant = base + (rng() * span as f32) as usize % span;
         let room = (theme + crate::game::THEME_COUNT * variant).min(crate::game::ROOM_COUNT - 1);
         let special = if kind.is_combat() || kind == NodeKind::Boss {
@@ -446,3 +455,4 @@ mod tests {
         }
     }
 }
+

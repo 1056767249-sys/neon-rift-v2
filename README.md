@@ -10,8 +10,8 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   tearing the grid open, the wordmark), a title with 开始游戏 / 存档 / 设置, and 灾民临时聚集地 —
   the shelter hub.  Six stalls stand along the floor, 地图 / 角色 / 天赋 / 商店 / 存档 / 设置, and
   each one opens a terminal panel over the camp instead of pushing a menu onto a list.  The hub is
-  where a run is armed: the map board shows the seven slots, the forks, the boss and the supplies
-  waiting for you, and its button walks you through the rift.
+  where a run is armed: the map board shows the seven floors, the finale who holds the last one,
+  and the supplies waiting for you, and its button walks you through the rift.
 - Every stall has a keeper, and the keeper is the option.  One person stands at the right end of
   each counter: the route guide with a rolled survey map, the archivist with a clipboard and a data
   plug at the temple, the hooded firekeeper holding a talent shard, the supplier behind a supply tin,
@@ -51,10 +51,11 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   grade it sits on (雨夜天桥, 雨夜天桥·三).  Each backdrop is pixelised onto
   the same 3x3 grid as the actors.  A variant keeps its theme's weather, material, bestiary and
   guns, but walks a different silhouette and re-grades the painting; the theme rotates the skeleton
-  order, so two themes never share a layout at the same variant number.  A seven-slot run rolls an
-  independent variant for each slot and is paired with its own weather layer: 霓虹街道 (rain),
-  崩塌晶格 (falling rubble), 熔核圣坛 (embers), 静谧墓园 (fog), 雷暴港区 (lightning),
-  漩涡回廊 (data motes), 废弃站台 (dust).
+  order, so two themes never share a layout at the same variant number.  Each floor owns one theme
+  and rolls its own variants from that theme's 111, so a run walks the eight cities in order and
+  each one is drawn by its own weather layer: 霓虹街道 (rain), 崩塌晶格 (falling rubble),
+  熔核圣坛 (embers), 静谧墓园 (fog), 雷暴港区 (lightning), 漩涡回廊 (data motes),
+  废弃站台 (dust), 裂隙外围 (a tearing seam).
 - Every room is two viewports wide (1280x480 world, 640x480 camera window).  Each skeleton mirrors
   its ledges into the far half inside their own tier and puts a connector across the seam at every
   height it uses, so a two-tier room is climbable on both sides.  Nothing is pre-placed on the
@@ -92,23 +93,27 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   clear, and a boss cell at the far end.  Walking back through cleared rooms is allowed;
   the boss is the only door that leads down.  The room you are in shows its own exits —
   a doorway on either end and a shaft in the middle of the floor — so the shape of the
-  floor is written on the wall instead of in a menu.  Each fork deals two of twelve node types from
-  its own pool, so a run can visit 武器房, 奖励房, 试炼房, 事件房, 诅咒房 or 藏宝房 instead of the
-  usual 增幅/风险/补给.  The fork is picked at the gate, and the route bar shows both dealt cards
-  as a split cell until the pick is made.  A 武器房 offers three guns, a 诅咒房 grants a stronger
+  floor is written on the wall instead of in a menu.  Every empty cell rolls one of twelve room
+  types, so a floor can hold 武器房, 奖励房, 试炼房, 事件房, 诅咒房 or 藏宝房 beside the usual
+  combat and 增幅 rooms; the first floor deals from a shorter table (no risk, no curse) and the
+  deep floors widen theirs.  A 武器房 offers three guns, a 诅咒房 grants a stronger
   boon at the cost of one shield cap, a 试炼房 pays double only if its rule is kept, and a 藏宝房
   scatters four guaranteed drops after a short guard wave.  事件房 no longer opens a shop: it draws one
   of four faces — 漂泊商人, 迷路探员, 裂隙祭坛, 记忆终端 — and every face sells two trades with the
   price printed on the row (2 health for a gun from this room's pool, 35 coins for a boon, 2 shield cap
   for 50 coins and a point of damage, and so on).  Prices are checked before they are taken, so no
   trade can empty the bar it draws from; a row sells once and B walks out.
-- The seven slots are the plan's seven chapters: 序章 末班车, then 第一章 霓虹街巷 through 第五章
+- The seven floors are the plan's seven chapters: 序章 末班车, then 第一章 霓虹街巷 through 第五章
   静电码头, ending at 终章 裂隙核心.  Entering a room slides a chapter card in for two and a half
   seconds — name, region, one line of setting, and who holds the end of that region — and the pause
-  board, the route bar (序/一/二/三/四/五/终) and the settlement sheet all read from that one table.
-- Every floor ends in its own keeper: the boss cell holds the body the run rolled, and the
-  chapter card names who holds that region.  Clearing it opens the way down instead of the
-  next room, so the seven chapters are seven descents rather than seven doors of one corridor.
+  board, the map board's 序/一/二/三/四/五/终 marks and the settlement sheet all read that one table.
+- Every floor ends in its own keeper: the boss cell holds the body the run rolled, and the keeper
+  is the chapter's own name — 无人守门, 广告巡猎者, 删除执刀人, 狂欢主神, 亡忆集合体, 码头无面者,
+  原始回响.  Each one says a single line when it steps in (the banner keeps it under the floor for
+  the whole fight), runs at a fraction of the finale's health that grows with depth (52% on the
+  first floor, 100% on the last), and pays 12 → 48 coins instead of one flat boss purse.  Clearing
+  it opens the way down instead of the next room, so the seven chapters are seven descents rather
+  than seven doors of one corridor.
 - The last door is not a door.  Behind it the core asks the only question it has — 你还要再回来几次 —
   and three answers stand on the table.  封口 seals the rift and files every memory with it; 接管 wires
   the rift into the city and lets it stay; 不回答 is the hidden one.  The first two are choices and are
@@ -122,12 +127,13 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   three drawers — seven chapter folders with their keeper's name, eight achievement lamps, and the
   ledger — with eight lamps lit from what the save actually recorded: first run, all seven chapters,
   all three answers, a 20-chain, 800 echoes in one run, eight weapon swaps in one run, both gate
-  bosses in one run, and the walker ending.  A lit lamp is never extinguished; an unlit one shows
+  three keepers in one run, and the walker ending.  A lit lamp is never extinguished; an unlit one shows
   how far along it is (档案 3/7, 连击 12/20).
-- The run is settled at the shelter, not at the first door: the map board rolls the boss, the two
-  cards of every fork and the variant of each room when the hero walks up to it, and the departure
-  button walks that plan instead of rolling again.  Wandering back to the title keeps the plan, and
-  every fork is unresolved again on the next run.
+- The run is settled at the shelter, not at the first door: the map board rolls the finale's body
+  and its palette, the omen it will play and the three elite affixes, and prints all four before
+  the hero steps in.  The floors themselves are grown on arrival — a room map cannot be promised
+  before it exists — so what the board promises is who waits at the bottom, not the shape of the
+  walk.  Wandering back to the title keeps that plan; the next run rolls a new one.
 - Combat nodes roll 2–5 waves of 10 monsters and close with one violet elite; the elite node is
   three elites plus a short escort. 风险节点 strips the shield on entry, folds one elite into each
   of its two waves, and pays double coins plus a free 增幅 on clear.
@@ -148,17 +154,16 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   monster of its own kind every 6 s; 爆裂 leaves a twelve-shot ring where it fell. Each one is drawn
   above the head (a ring that tightens as cells break, a pair of bodies, a diamond, a spiked core),
   named in the wave line and in the elite node's arrival toast, and pays six extra coins.
-- The bounty is dealt at the start of the run, not in the room: 精英's fork card lists the three
-  affixes waiting inside with a one-line answer to each, so the third fork can be weighed against
-  the build instead of walked into blind. The route screen's footer names the finale the same way —
-  the boss it rolled and the flat colour of that variant's palette — so both fixed fights in a run
-  are known before the first door opens.
+- The bounty is dealt at the start of the run, not in the room: the shelter board lists the three
+  elite affixes the run will field, each with a one-line answer, and the 精英 room's arrival toast
+  repeats those notes as the pack walks in.  The same board names the finale and wears that
+  variant's palette colour, so the last fight is known before the first door opens.
 - The finale has two halves.  At half health the boss roars once: it stops firing for a beat,
   the field of shots it had built up is wiped, two bodies walk in, the screen jolts, and the gauge
   turns from pink to hot with a 二阶段 label.  From then on it carries a cold aura and a pale ring
   on the floor, so the second half is a different body to read rather than the same one sped up.
 - The finale also carries one omen per run: the weather of the last fight, dealt with the plan and
-  printed on the shelter board and on the route footer beside the boss's name.  疾行 closes the gap
+  printed on the shelter board and beside the keeper's name on the boss gauge.  疾行 closes the gap
   between patterns while leaving the wind-up tell at full length; 回响 lands every pattern a second
   time a beat later; 群鸦 walks a body in every eight seconds whatever the script is doing; 游走
   takes the boss off its anchor so it stalks the player at a standoff instead of swaying in place.
@@ -256,7 +261,7 @@ Gizlet buttons are read through `gizlet-device-input`, which applies the player'
 | Gizlet button | Action | Default desktop key |
 | --- | --- | --- |
 | D-pad | Move and aim; Up/Down picks a row in a panel or the shop | Arrow keys / WASD |
-| Left/Right | Walk between shelter stalls; swap character, adjust a setting; pick a card or a route | Q / E |
+| Left/Right | Walk between shelter stalls; swap character, adjust a setting; pick a card | Q / E |
 | A | Jump, confirm, open a stall, buy, enter an open gate, or pick up a gun you are standing on | Space, Enter, K |
 | B | Fire the equipped weapon; leave the shop | Backspace, J |
 | Down + B | Slide dash | Down + Backspace |
@@ -297,7 +302,7 @@ applies a saved value on the next frame.
 - `src/main.rs` — Application entry, render loop, input and the shared draw helpers.
 - `src/screens.rs` — Boot cut-scene, title screen, shelter hub and the six terminal panels.
 - `src/game.rs` — Pure game state and rules, with unit tests.  The room generator lives here too:
-  `Layout` (the nine skeletons) crossed with the seven themes gives `ROOM_COUNT` rooms; each theme
+  `Layout` (the nine skeletons) crossed with the eight themes gives `ROOM_COUNT` rooms; each theme
   names its own two-monster cast and its gun pool, and `roll_drop` / `roll_weapon_drop` hand
   everything out from corpses.
 - `src/save.rs` — Versioned save load/store.
@@ -306,7 +311,7 @@ applies a saved value on the next frame.
 - `src/bullets.rs` — The projectile renderer: one silhouette per weapon.
 - `src/palette.rs` — The colours the whole game draws with.
 - `src/platforms.rs` — Room materials, platform shapes and the ground drawn under each room.
-- `src/portals.rs` — The seven exit formats, one per room.
+- `src/portals.rs` — The eight exit formats, one per theme, plus the shaft used by the middle doors.
 - `src/boss_frames.rs` — Generated boss sheet geometry.
 - `src/anim.rs` — Pose tracks: per-frame whole-pixel offsets for the torso, head and legs.
 - `src/ui.rs` + `src/ui_atlas.rs` — Glyph atlas renderer and generated character table.

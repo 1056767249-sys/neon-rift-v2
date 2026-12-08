@@ -256,11 +256,32 @@ unsafe fn draw_gate(game: &Game) {
         portal_sign(wx, g.y, g.w, game.gate_open, false);
     }
     let sx = WORLD_W * 0.5 - g.w * 0.5;
+    let sw = 58.0;
     if south {
         draw_shaft(sx, 398.0, true, game.gate_open, accent, game.time);
     }
     if north {
         draw_shaft(sx, 210.0, false, game.gate_open, accent, game.time);
+    }
+    // 竖井的提示写在井口旁边，不走底部那条横幅：横幅压在井上，玩家反而
+    // 看不见自己要走的路。没开、没走到、走到了，三种状态共用这一条。
+    if south || north {
+        let door = if south { crate::dungeon::DOOR_S } else { crate::dungeon::DOOR_N };
+        let label = if !game.gate_open {
+            "竖井 · 封锁"
+        } else if game.door_near() == Some(door) {
+            if south { "按 A 下行" } else { "按 A 上行" }
+        } else if south {
+            "竖井 · 向下"
+        } else {
+            "竖井 · 向上"
+        };
+        let color = if game.gate_open { YELLOW } else { tint(MUTED, 220) };
+        let cx = sx + sw * 0.5;
+        let y = if south { 356.0 } else { 236.0 };
+        widgets::slab(cx - 52.0, y, 104.0, 20.0, tint(PANEL, 235));
+        widgets::outline_slab(cx - 52.0, y, 104.0, 20.0, tint(accent, 190));
+        text_centered(label, cx, (y + 4.0) as i32, 12, color);
     }
 }
 
@@ -280,10 +301,12 @@ unsafe fn portal_sign(x: f32, y: f32, w: f32, open: bool, boss: bool) {
 
 /// 中段的竖井：地面上一个发光的洞（下行），或天花板上一个通风口（上行）。
 unsafe fn draw_shaft(x: f32, y: f32, down: bool, open: bool, accent: Color, time: f32) {
+    // 关着的井口也要读得出来：再暗下去，玩家会以为这一层没有竖井，
+    // 而不是以为它锁着。
     let c = if open {
         accent
     } else {
-        tint(accent, 90)
+        tint(accent, 165)
     };
     let w = 58.0;
     let cx = x + w * 0.5;
@@ -295,8 +318,13 @@ unsafe fn draw_shaft(x: f32, y: f32, down: bool, open: bool, accent: Color, time
             y as i32,
             (w * 0.5 - shrink).max(2.0),
             (9.0 - k as f32 * 2.0).max(1.0),
-            tint(c, (30 + k * 26) as u8),
+            tint(c, if open { (30 + k * 26) as u8 } else { (44 + k * 30) as u8 }),
         );
+    }
+    if !open {
+        // 封锁：两道横闩压在井口上，一眼看得出"能走但还没开"。
+        fill_rect(cx - w * 0.5 + 8.0, y - 6.0, w - 16.0, 2.0, c);
+        fill_rect(cx - w * 0.5 + 12.0, y + 3.0, w - 24.0, 2.0, tint(c, 210));
     }
     // 箭头：两条斜方块拼成 V（下行）或 ∧（上行），轻轻上下浮动。
     let dir = if down { 1.0 } else { -1.0 };
@@ -406,8 +434,6 @@ pub(crate) fn node_color(kind: NodeKind) -> Color {
         NodeKind::Risk => ORANGE,
         NodeKind::Elite => RED,
         NodeKind::Boss => BOSS,
-        // 与首领同族、暗一档：守门人是小一号的首领，配色上就该看得出关系。
-        NodeKind::Gate => Color { r: 0xd0, g: 0x5a, b: 0xa0, a: 255 },
         NodeKind::Weapon => Color { r: 0x9a, g: 0xe0, b: 0xff, a: 255 },
         NodeKind::Reward => YELLOW,
         NodeKind::Trial => Color { r: 0xff, g: 0x6a, b: 0xc8, a: 255 },
@@ -417,40 +443,6 @@ pub(crate) fn node_color(kind: NodeKind) -> Color {
     }
 }
 
-/// One cell per route slot.  Cleared slots are solid, the slot the run stands
-/// on fills with its own progress, and an unresolved fork is split down the
-/// middle so both destinations show before the pick is made.  Slots still
-/// ahead are drawn as frames only: what has happened is solid, what is only
-/// promised is an outline.
-unsafe fn route_bar(x: f32, y: f32, w: f32, h: f32, game: &Game, progress: f32) {
-    let n = NODE_COUNT as f32;
-    let gap = 2.0;
-    let cell = (w - gap * (n - 1.0)) / n;
-    for i in 0..NODE_COUNT {
-        let cx = x + i as f32 * (cell + gap);
-        let slot = game::ROUTE_SLOTS[i];
-        let color = node_color(game.route[i]);
-        fill_rect(cx, y, cell, h, tint(DARK, 245));
-        if i < game.node_index {
-            fill_rect(cx, y, cell, h, tint(color, 215));
-        } else if i == game.node_index {
-            fill_rect(cx, y, cell, h, tint(color, 70));
-            let fw = (cell * progress.clamp(0.0, 1.0)).max(2.0);
-            fill_rect(cx, y, fw, h, tint(color, 230));
-            fill_rect(cx, y + h + 1.0, cell, 1.0, tint(TEXT, 215));
-        } else if slot.is_fork() && !game.route_chosen[i] {
-            let half = cell * 0.5;
-            fill_rect(cx, y, half, h, tint(node_color(slot.options[0]), 160));
-            fill_rect(cx + half, y, half, h, tint(node_color(slot.options[1]), 160));
-            fill_rect(cx + half - 1.0, y, 1.0, h, tint(DARK, 240));
-        } else {
-            fill_rect(cx, y, cell, 1.0, tint(color, 155));
-            fill_rect(cx, y + h - 1.0, cell, 1.0, tint(color, 155));
-            fill_rect(cx, y, 1.0, h, tint(color, 155));
-            fill_rect(cx + cell - 1.0, y, 1.0, h, tint(color, 155));
-        }
-    }
-}
 
 /// Build readout: one charge bar per owned boon, in table order so the strip
 /// never reshuffles as the run grows.  Each cell fills from the bottom, so a
@@ -513,13 +505,9 @@ unsafe fn draw_boss_gauge(game: &Game) {
     let phase = if enemy.boss_broken { ORANGE } else { BOSS };
     widgets::plate(x, y, w, h, phase, 246);
 
-    // 守门战读章节表的守门人，终章读剪影的代号：血条上的字是玩家
-    // 唯一能确认"打的到底是哪一位"的地方。
-    let name = if game.boss_is_gate() {
-        format!("守门 · {}", game.boss_title())
-    } else {
-        format!("首领 · {}", game.boss_title())
-    };
+    // 血条上的字是玩家唯一能确认"打的到底是哪一位"的地方：写区主名，
+    // 不是身体代号——七层的身体可能重复，名字不会。
+    let name = format!("区主 · {}", game.boss_title());
     text(&name, (x + 9.0) as i32, (y + 4.0) as i32, HUD_TEXT, phase);
     if enemy.boss_broken {
         let nw = text_width(&name, HUD_TEXT);
@@ -698,21 +686,15 @@ unsafe fn draw_hud(game: &Game) {
                 };
                 (text, color)
             }
-            NodeKind::Boss | NodeKind::Gate => (
+            NodeKind::Boss => (
                 // 名字和血条已经在同一屏上了，这里只报"这一房是什么"，
                 // 省下来的宽度正好让这行不再贴边。
-                if game.boss_is_gate() {
-                    "守门战 · 一位".to_string()
-                } else {
-                    "首领战 · 一位".to_string()
-                },
                 if remaining == 0 {
-                    GREEN
-                } else if game.boss_is_gate() {
-                    node_color(NodeKind::Gate)
+                    "首领战 · 已清".to_string()
                 } else {
-                    BOSS
+                    format!("首领战 · 剩 {remaining}")
                 },
+                if remaining == 0 { GREEN } else { BOSS },
             ),
             _ => ("读档中".to_string(), tint(MUTED, 220)),
         }
@@ -738,13 +720,7 @@ unsafe fn draw_hud(game: &Game) {
     };
     // 本层进度：跑完了多少间。整层的形状在暂停页的地图上，这里只给摘要。
     let total = game.map.cells.iter().flatten().count().max(1);
-    let done = game
-        .map
-        .cells
-        .iter()
-        .flatten()
-        .filter(|cell| cell.cleared)
-        .count();
+    let done = total - game.map.remaining().min(total);
     widgets::meter(
         mid + 9.0,
         42.0,
@@ -917,23 +893,22 @@ unsafe fn draw_hud(game: &Game) {
         let cell = game.map.at(game.cell);
         let widens = |door: u8| cell.map(|c| c.has(door)).unwrap_or(false);
         if let Some(door) = game.door_near() {
-            let label = match door {
-                dungeon::DOOR_S => "按 A 下到另一间",
-                dungeon::DOOR_N => "按 A 上到另一间",
-                _ if game.node_kind == NodeKind::Boss => "按 A 下行",
-                _ => "按 A 进入下一间",
-            };
-            widgets::banner(320.0, 396.0, label, YELLOW);
+            // 上下门自己带提示，横幅只管左右两个口。
+            if door != dungeon::DOOR_S && door != dungeon::DOOR_N {
+                let label = if game.node_kind == NodeKind::Boss {
+                    "按 A 下行"
+                } else {
+                    "按 A 进入下一间"
+                };
+                widgets::banner(320.0, 396.0, label, YELLOW);
+            }
         } else {
             // 门开着但人还没走到：只指方向，不喊话。
+            // 上下门已经在井口旁写着自己的状态，这里只指左右两边。
             let hint = if game.node_kind == NodeKind::Boss || widens(dungeon::DOOR_E) {
                 "下一间在右侧 >"
             } else if widens(dungeon::DOOR_W) {
                 "< 下一间在左侧"
-            } else if widens(dungeon::DOOR_S) {
-                "中段竖井向下"
-            } else if widens(dungeon::DOOR_N) {
-                "中段竖井向上"
             } else {
                 ""
             };
@@ -941,6 +916,10 @@ unsafe fn draw_hud(game: &Game) {
                 widgets::banner(320.0, 396.0, hint, tint(CYAN, 220));
             }
         }
+    } else if game.node_kind == NodeKind::Boss && !game.boss_line().is_empty() {
+        // 区主还没倒下，门还锁着：屏幕下沿挂一句它进门时说的话。台词
+        // 全程在场，玩家打到一半抬头还能知道自己面对着谁。
+        widgets::banner(320.0, 396.0, game.boss_line(), tint(BOSS, 235));
     }
     // A gun on the floor is taken with a press, so it needs the same prompt a
     // door gets.  The exit keeps the lower slot when both are in reach.
@@ -1172,13 +1151,9 @@ unsafe fn draw_chapter_card(game: &Game) {
     }
     let a = |v: f32| (v * fade).clamp(0.0, 255.0) as u8;
     let title = game.chapter_line();
-    // 有守门战的那一章说「守门」，其余的只是这一区的主宰，说「区主」：
-    // 卡片上写下的字，玩家会当成承诺。
-    let keeper = if game::gate_spec(game.node_index).is_some() {
-        format!("守门 · {}", chapter.keeper)
-    } else {
-        format!("区主 · {}", chapter.keeper)
-    };
+    // 每一层都有人守着，所以每一章都写「区主」：卡片上写下的字，玩家
+    // 会当成承诺，最后一间房里站的就是这一个人。
+    let keeper = format!("区主 · {}", chapter.keeper);
     let w = text_width(&title, 24)
         .max(text_width(chapter.line, 12))
         .max(text_width(&keeper, 12))
@@ -1790,305 +1765,8 @@ unsafe fn event_icon(cx: f32, cy: f32, kind: game::EventKind, index: usize, colo
     }
 }
 
-/// Small sigil per node kind, drawn with the same primitives as the rest of
-/// the UI so the fork cards stay pixel-clean at 640x480.
-unsafe fn route_icon(cx: f32, cy: f32, kind: NodeKind, color: Color) {
-    fill_circle(cx, cy, 21.0, tint(color, 24));
-    let c = Vec2 { x: cx, y: cy };
-    match kind {
-        NodeKind::Combat => {
-            raylib_sys::DrawCircleLines(cx as c_int, cy as c_int, 11.0, color);
-            fill_rect(cx - 16.0, cy - 1.0, 32.0, 2.0, tint(color, 180));
-            fill_rect(cx - 1.0, cy - 16.0, 2.0, 32.0, tint(color, 180));
-            fill_rect(cx - 2.0, cy - 2.0, 4.0, 4.0, color);
-        }
-        NodeKind::Boon => {
-            raylib_sys::DrawPoly(c, 4, 14.0, 45.0, color);
-            raylib_sys::DrawPoly(c, 4, 8.0, 45.0, tint(DARK, 235));
-            raylib_sys::DrawPoly(c, 4, 3.0, 45.0, color);
-        }
-        NodeKind::Shop => {
-            fill_rect(cx - 13.0, cy - 12.0, 26.0, 24.0, tint(color, 55));
-            outline_rect(cx - 13.0, cy - 12.0, 26.0, 24.0, color);
-            fill_rect(cx - 9.0, cy - 8.0, 18.0, 3.0, color);
-            fill_rect(cx - 9.0, cy - 1.0, 7.0, 9.0, tint(color, 205));
-            fill_rect(cx + 2.0, cy - 1.0, 7.0, 9.0, tint(color, 120));
-        }
-        NodeKind::Risk => {
-            raylib_sys::DrawTriangle(
-                Vec2 { x: cx, y: cy - 14.0 },
-                Vec2 { x: cx - 14.0, y: cy + 11.0 },
-                Vec2 { x: cx + 14.0, y: cy + 11.0 },
-                tint(color, 70),
-            );
-            fill_rect(cx - 2.0, cy - 6.0, 4.0, 10.0, color);
-            fill_rect(cx - 2.0, cy + 6.0, 4.0, 4.0, color);
-        }
-        NodeKind::Elite => {
-            raylib_sys::DrawCircleLines(cx as c_int, cy as c_int, 13.0, color);
-            raylib_sys::DrawCircleLines(cx as c_int, cy as c_int, 6.0, tint(color, 150));
-            for i in 0..4 {
-                let angle = i as f32 * 1.5708 + 0.785;
-                let dx = angle.cos() * 16.0;
-                let dy = angle.sin() * 16.0;
-                fill_rect(cx + dx - 1.5, cy + dy - 1.5, 3.0, 3.0, color);
-            }
-        }
-        NodeKind::Boss => {
-            // 首领：带角的三瓣冠，中间一只眼。
-            for k in -1..=1 {
-                let ox = k as f32 * 9.0;
-                let h = if k == 0 { 18.0 } else { 13.0 };
-                raylib_sys::DrawTriangle(
-                    Vec2 { x: cx + ox, y: cy - h },
-                    Vec2 { x: cx + ox - 5.0, y: cy + 2.0 },
-                    Vec2 { x: cx + ox + 5.0, y: cy + 2.0 },
-                    tint(color, if k == 0 { 235 } else { 150 }),
-                );
-            }
-            fill_rect(cx - 14.0, cy + 2.0, 28.0, 3.0, color);
-            fill_circle(cx, cy + 9.0, 3.0, color);
-        }
-        NodeKind::Weapon => {
-            // A gun silhouette: barrel plus grip.
-            fill_rect(cx - 13.0, cy - 7.0, 22.0, 7.0, tint(color, 220));
-            fill_rect(cx - 5.0, cy, 7.0, 12.0, tint(color, 180));
-            fill_rect(cx + 9.0, cy - 5.0, 6.0, 3.0, color);
-            fill_circle(cx - 8.0, cy - 3.0, 2.0, color);
-        }
-        NodeKind::Reward => {
-            // A chest with its lid lifted.
-            fill_rect(cx - 13.0, cy - 2.0, 26.0, 13.0, tint(color, 75));
-            outline_rect(cx - 13.0, cy - 2.0, 26.0, 13.0, color);
-            fill_rect(cx - 11.0, cy - 12.0, 22.0, 6.0, color);
-            fill_rect(cx - 2.0, cy + 2.0, 4.0, 6.0, color);
-        }
-        NodeKind::Trial => {
-            // An hourglass inside a ring.
-            raylib_sys::DrawCircleLines(cx as c_int, cy as c_int, 14.0, color);
-            raylib_sys::DrawTriangle(
-                Vec2 { x: cx - 7.0, y: cy - 9.0 },
-                Vec2 { x: cx + 7.0, y: cy - 9.0 },
-                Vec2 { x: cx, y: cy },
-                tint(color, 210),
-            );
-            raylib_sys::DrawTriangle(
-                Vec2 { x: cx - 7.0, y: cy + 9.0 },
-                Vec2 { x: cx + 7.0, y: cy + 9.0 },
-                Vec2 { x: cx, y: cy },
-                color,
-            );
-        }
-        NodeKind::Event => {
-            // A question mark built from an arc and a dot.
-            raylib_sys::DrawRing(c, 5.0, 8.0, 90.0, 300.0, 14, color);
-            fill_rect(cx + 2.0, cy - 3.0, 5.0, 4.0, color);
-            fill_rect(cx + 2.0, cy + 1.0, 3.0, 7.0, color);
-            fill_circle(cx, cy + 12.0, 2.0, color);
-        }
-        NodeKind::Curse => {
-            // A hooked sigil: ring with a thorn.
-            raylib_sys::DrawRing(c, 8.0, 11.0, 0.0, 360.0, 20, color);
-            raylib_sys::DrawTriangle(
-                Vec2 { x: cx, y: cy - 16.0 },
-                Vec2 { x: cx - 5.0, y: cy - 6.0 },
-                Vec2 { x: cx + 5.0, y: cy - 6.0 },
-                color,
-            );
-            fill_circle(cx, cy, 3.0, tint(DARK, 230));
-        }
-        NodeKind::Vault => {
-            // A stacked bar of gold behind a keyhole.
-            fill_rect(cx - 12.0, cy - 10.0, 24.0, 20.0, tint(color, 60));
-            outline_rect(cx - 12.0, cy - 10.0, 24.0, 20.0, color);
-            fill_circle(cx, cy - 3.0, 4.0, color);
-            fill_rect(cx - 2.0, cy - 3.0, 4.0, 9.0, color);
-        }
-        NodeKind::Gate => {
-            // 守门：落下的闸门（门框 + 闸齿 + 底梁），最后一只眼。
-            // 不复用首领的冠：冠是"终点"，闸是"你过不去"。
-            outline_rect(cx - 13.0, cy - 14.0, 26.0, 24.0, tint(color, 210));
-            for i in 0..4 {
-                fill_rect(cx - 11.0 + i as f32 * 6.0, cy - 12.0, 4.6, 11.0, tint(color, 150));
-            }
-            fill_rect(cx - 13.0, cy + 1.0, 26.0, 3.0, color);
-            fill_circle(cx, cy + 9.0, 3.0, tint(color, 235));
-        }
-    }
-}
 
-/// The pitch on each fork card: one line of what it is, two lines of why.
-fn route_copy(kind: NodeKind) -> (&'static str, [&'static str; 2], &'static str) {
-    match kind {
-        NodeKind::Combat => (
-            "两到八波，末波双精英",
-            ["稳定的数据币掉落", "不冒险，也不打折"],
-            "稳妥",
-        ),
-        NodeKind::Boon => (
-            "三选一，装进构筑",
-            ["同类可以叠加", "改的是手感"],
-            "成长",
-        ),
-        NodeKind::Shop => (
-            "换血、护盾、伤害",
-            ["有余币才值得停", "也可空手离开"],
-            "补给",
-        ),
-        NodeKind::Risk => (
-            "护盾剥离，每波带精英",
-            ["数据币双倍结算", "白送一层增幅"],
-            "风险",
-        ),
-        NodeKind::Elite => (
-            "三个精英收尾",
-            ["决定评级与残响", "没有第二次机会"],
-            "决战",
-        ),
-        NodeKind::Boss => (
-            "一位首领，一条血槽",
-            ["有招式，也有破绽", "打完就是结算"],
-            "首领",
-        ),
-        NodeKind::Gate => (
-            "两波杂兵，然后守门人到场",
-            ["血条比终章短一截", "赢了掉一件增幅"],
-            "守门",
-        ),
-        NodeKind::Weapon => (
-            "三把枪里挑一把",
-            ["立刻换掉手中武器", "每把弹道都不同"],
-            "换枪",
-        ),
-        NodeKind::Reward => (
-            "数据币、回血、护盾",
-            ["进门就结算", "不用打"],
-            "白拿",
-        ),
-        NodeKind::Trial => (
-            "带条件的短战斗",
-            ["无伤或不放技能", "达成才给奖励"],
-            "试炼",
-        ),
-        NodeKind::Event => (
-            "裂隙里的一次抉择",
-            ["代价与收获同时给", "没有标准答案"],
-            "事件",
-        ),
-        NodeKind::Curse => (
-            "一层强增幅，一份代价",
-            ["强度高于普通增幅", "会削掉一项属性"],
-            "诅咒",
-        ),
-        NodeKind::Vault => (
-            "一小波守卫，一地掉落",
-            ["掉落密度翻倍", "打完直接开箱"],
-            "藏宝",
-        ),
-    }
-}
 
-unsafe fn draw_route(game: &Game) {
-    draw_world(game);
-    fill_rect(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32, tint(DARK, 196));
-
-    let (px, pw) = (44.0, 552.0);
-    widgets::plate(px, 44.0, pw, 392.0, CYAN, 252);
-    widgets::masthead(px, 55.0, pw, "选择路线", "裂隙分叉 · 走哪条，这一轮就是哪种形状", CYAN);
-
-    let next = (game.node_index + 1).min(NODE_COUNT - 1);
-    let cw = 216.0;
-    let card_y = 124.0;
-    let card_h = 236.0;
-
-    for index in 0..2 {
-        let kind = game.route_options[next][index];
-        let color = node_color(kind);
-        let selected = index == game.route_cursor;
-        let x = 92.0 + index as f32 * 240.0;
-        let (detail, perks, tag) = route_copy(kind);
-
-        widgets::card(x, card_y, cw, card_h, color, selected);
-
-        // 标签芯片放左上：右上角被切掉了，那里只能留空。
-        let tag_w = text_width(tag, 12) + 12.0;
-        fill_rect(x + 10.0, card_y + 10.0, tag_w, 18.0, tint(color, 34));
-        outline_rect(x + 10.0, card_y + 10.0, tag_w, 18.0, tint(color, 120));
-        text(tag, (x + 16.0) as i32, (card_y + 13.0) as i32, 12, color);
-
-        route_icon(x + cw * 0.5, card_y + 48.0, kind, color);
-        text_centered(kind.label(), x + cw * 0.5, (card_y + 80.0) as i32, 12, color);
-        fill_rect(x + 18.0, card_y + 100.0, cw - 36.0, 1.0, tint(GRID, 200));
-
-        if kind == NodeKind::Elite {
-            // 悬赏：精英节点的三个词缀在开局就抽定了。卡片把这一局会遇到的
-            // 三道题写在门口，玩家可以带着构筑去挑，而不是进门才被告知。
-            text("本局悬赏", (x + 16.0) as i32, (card_y + 110.0) as i32, 12, tint(MUTED, 210));
-            for (i, affix) in game.elite_marks.iter().enumerate() {
-                let ly = card_y + 130.0 + i as f32 * 20.0;
-                let (r, g, b) = affix.color();
-                let mark = Color { r, g, b, a: 255 };
-                fill_rect(x + 16.0, ly + 4.0, 5.0, 5.0, mark);
-                text(affix.label(), (x + 28.0) as i32, ly as i32, 12, mark);
-                text(affix.note(), (x + 66.0) as i32, ly as i32, 12, tint(MUTED, 235));
-            }
-        } else {
-            text_centered(detail, x + cw * 0.5, (card_y + 110.0) as i32, 12, TEXT);
-            for (i, line) in perks.iter().enumerate() {
-                let ly = (card_y + 136.0 + i as f32 * 22.0) as i32;
-                fill_rect(x + 22.0, (ly + 7) as f32, 4.0, 4.0, tint(color, 210));
-                text(line, (x + 34.0) as i32, ly, 12, tint(MUTED, 230));
-            }
-        }
-
-        // 卡片底部按钮带：两张卡永远在同一基线上，切换时不会跳。
-        let band = card_y + card_h - 34.0;
-        fill_rect(x + 18.0, band, cw - 36.0, 1.0, tint(color, if selected { 90 } else { 40 }));
-        if selected {
-            text_centered("A 进入", x + cw * 0.5, (band + 10.0) as i32, 12, YELLOW);
-        }
-    }
-
-    // 出发前的简报条：终点是谁、这局攒了什么、按什么出发。三件事一行读完。
-    let foot_y = 370.0;
-    let (fx, fw) = (px + 20.0, pw - 40.0);
-    widgets::slab(fx, foot_y, fw, 48.0, tint(DARK, 190));
-    widgets::outline_slab(fx, foot_y, fw, 48.0, tint(GRID, 210));
-
-    let (br, bg, bb) = sprites::boss_accent(game.boss_variant);
-    let boss_color = Color { r: br, g: bg, b: bb, a: 255 };
-    // 菱形而不是方块：方块在这个界面里已经被节点格子占用了，菱形读起来
-    // 是「标记」，不会被误认成又一个节点。
-    raylib_sys::DrawPoly(Vec2 { x: fx + 16.0, y: foot_y + 15.0 }, 4, 4.6, 0.0, boss_color);
-    let boss_line = format!("终点 · 首领 {}", game.boss.label());
-    text(&boss_line, (fx + 28.0) as i32, (foot_y + 9.0) as i32, 12, boss_color);
-    // 预兆 is part of the promise, not a surprise: the last fork is chosen
-    // with this line in view.
-    let (or_, og, ob) = game.boss_omen.color();
-    let omen_color = Color { r: or_, g: og, b: ob, a: 255 };
-    let ox = fx + 28.0 + text_width(&boss_line, 12) + 12.0;
-    text("·", ox as i32, (foot_y + 9.0) as i32, 12, tint(MUTED, 200));
-    text(game.boss_omen.label(), (ox + 10.0) as i32, (foot_y + 9.0) as i32, 12, omen_color);
-
-    // 按键提示和终点同行右对齐：第二行留给数字，两行各占一侧，
-    // 否则"击杀 68"会和"←/→ 选择"挤成一句。
-    let hint = "←/→ 选择    A 确认";
-    text(
-        &hint,
-        (fx + fw - 14.0 - text_width(hint, 12)) as i32,
-        (foot_y + 9.0) as i32,
-        12,
-        tint(MUTED, 235),
-    );
-
-    let summary = format!(
-        "当前构筑  增幅 {} 层 · 数据币 {} · 击杀 {}",
-        game.boon_total(),
-        game.coins,
-        game.kills
-    );
-    text(&summary, (fx + 28.0) as i32, (foot_y + 28.0) as i32, 12, tint(MUTED, 220));
-}
 
 /// One colour per answer: cold for sealing, warm for taking the rift into the
 /// city, and the character's own violet for the one that is not a person any
@@ -2373,11 +2051,17 @@ unsafe fn draw_paused(game: &Game) {
             "节点",
             format!("{}/{}  {}", game.node_index + 1, NODE_COUNT, game.node_kind.label()),
         ),
-        // 章节在这一局里是"我在哪"，比粒子档位更该占这行。
-        ("章节", game.chapter_line()),
+        // 章节在这一局里是"我在哪"，比粒子档位更该占这行；深度接在后面，
+        // 因为"第几章"和"下到多深"是同一句话。
+        ("章节", format!("{} · {}", game.chapter_line(), game.depth_name())),
         (
             "房间",
-            format!("{}·{}", game.room_name(), game.room_layout()),
+            format!(
+                "{}·{} · {}",
+                game.room_name(),
+                game.room_layout(),
+                game.room_affix().label()
+            ),
         ),
         (
             "波次",
@@ -2490,7 +2174,6 @@ pub(crate) unsafe fn draw_current(game: &Game) {
         Scene::Weapon => draw_weapon_choice(game),
         Scene::Shop => draw_shop(game),
         Scene::Event => draw_event(game),
-        Scene::Route => draw_route(game),
         Scene::Ending => draw_ending(game),
         Scene::Epilogue => draw_epilogue(game),
         Scene::Settlement => draw_settlement(game),
@@ -3058,48 +2741,6 @@ fn main() {
                 }
                 game.scene = Scene::Event;
             }
-            "keeper" => {
-                // 守门战：清掉两波杂兵让守门人出场，把血条、名字与站姿
-                // 一起截下来。章节卡在这里收掉——它进房只停 2.6 秒，截图
-                // 要验的是血条那一块。
-                game.start_run();
-                // 第 4 个参数挑哪一道门：默认第五章，传 2 就是第二章那道。
-                let node = args
-                    .get(3)
-                    .and_then(|value| value.parse().ok())
-                    .unwrap_or(4usize);
-                game.load_node(node);
-                let mut guard = 0;
-                while !game.gate_woken && guard < 400 {
-                    for enemy in &mut game.enemies {
-                        if !enemy.is_boss() {
-                            enemy.hp = 0;
-                        }
-                    }
-                    game.player.hp = game.player.max_hp;
-                    game.player.shield = game.player.shield_cap;
-                    game.update(1.0 / 30.0, InputState::default());
-                    guard += 1;
-                }
-                game.chapter_t = 0.0;
-                // 出场动画走一段，但别让 boss 把玩家打死，截图里要有人站着。
-                for _ in 0..26 {
-                    game.update(1.0 / 30.0, InputState::default());
-                    game.player.hp = game.player.max_hp;
-                }
-                // 把镜头挪到守门人身上：它落在房间偏右，默认相机看不到。
-                let keeper_x = game
-                    .enemies
-                    .iter()
-                    .find(|enemy| enemy.is_boss())
-                    .map(|enemy| enemy.rect.x + enemy.rect.w * 0.5)
-                    .unwrap_or(WORLD_W * 0.66);
-                game.player.rect.x = keeper_x - 170.0;
-                game.player.rect.y = 424.0 - game.player.rect.h;
-                game.player.facing = 1.0;
-                game.camera_x = (keeper_x - SCREEN_W as f32 * 0.5)
-                    .clamp(0.0, WORLD_W - SCREEN_W as f32);
-            }
             "ending" | "ending_open" => {
                 // 终章三选一。`ending_open` 把档案补满并换成缄默，验证隐藏
                 // 结局从灰变亮的那张卡。
@@ -3299,83 +2940,6 @@ fn main() {
                 game.coins = 21;
                 game.scene = Scene::Paused;
             }
-            "paused_gate" => {
-                // 暂停面板里的路线板：第五格换成了守门节点，顺便验图标与配色。
-                game.start_run();
-                game.load_node(4);
-                for enemy in &mut game.enemies {
-                    enemy.hp = 0;
-                }
-                game.enemies.clear();
-                game.chapter_t = 0.0;
-                game.kills = 26;
-                game.best_combo = 12;
-                game.coins = 31;
-                game.boons[BoonKind::Power.index()] = 3;
-                game.boons[BoonKind::Tungsten.index()] = 2;
-                game.scene = Scene::Paused;
-            }
-            "route" => {
-                // Fork picker: first gate cleared, both destinations on screen.
-                game.start_run();
-                game.kills = 19;
-                game.coins = 22;
-                game.rooms_cleared = 1;
-                game.boons[BoonKind::Power.index()] = 1;
-                for enemy in &mut game.enemies {
-                    enemy.hp = 0;
-                }
-                game.enemies.clear();
-                game.gate_open = true;
-                game.room_cleared = true;
-                game.scene = Scene::Route;
-                game.player.rect.x = 300.0;
-                game.player.rect.y = 424.0 - game.player.rect.h;
-            }
-            "route2" => {
-                // Second fork (补给 vs 增幅) on the mid-run theme.
-                game.start_run();
-                game.rooms_cleared = 2;
-                game.kills = 41;
-                game.coins = 34;
-                game.boons[BoonKind::Power.index()] = 2;
-                game.boons[BoonKind::Rapid.index()] = 1;
-                game.load_node(2);
-                for enemy in &mut game.enemies {
-                    enemy.hp = 0;
-                }
-                game.enemies.clear();
-                game.gate_open = true;
-                game.room_cleared = true;
-                game.scene = Scene::Route;
-                game.player.rect.x = 300.0;
-                game.player.rect.y = 424.0 - game.player.rect.h;
-            }
-            "route3" => {
-                // Last fork (补给 vs 精英) in the core chamber.  Pinned to the
-                // elite pair so the bounty rows are on the card.
-                game.start_run();
-                game.route[1] = NodeKind::Risk;
-                game.route_chosen[1] = true;
-                game.route_options[5] = [NodeKind::Elite, NodeKind::Vault];
-                game.route[5] = NodeKind::Elite;
-                game.rooms_cleared = 3;
-                game.kills = 63;
-                game.coins = 52;
-                game.boons[BoonKind::Power.index()] = 3;
-                game.boons[BoonKind::Split.index()] = 1;
-                game.boons[BoonKind::Aegis.index()] = 1;
-                game.load_node(4);
-                for enemy in &mut game.enemies {
-                    enemy.hp = 0;
-                }
-                game.enemies.clear();
-                game.gate_open = true;
-                game.room_cleared = true;
-                game.scene = Scene::Route;
-                game.player.rect.x = 300.0;
-                game.player.rect.y = 424.0 - game.player.rect.h;
-            }
             "boss" | "boss1" | "boss2" | "boss3" | "boss4" | "boss5" => {
                 // The finale on arrival: gauge, palette and the wind-up tell
                 // instead of a neutral idle frame.
@@ -3388,13 +2952,11 @@ fn main() {
                 game.start_run();
                 game.boss = BossKind::ALL[index];
                 game.boss_variant = (index as u32 * 47 + 3) % BOSS_VARIANT_COUNT;
-                game.route_chosen[NODE_COUNT - 1] = true;
-                game.route[NODE_COUNT - 1] = NodeKind::Boss;
                 game.coins = 64;
                 game.kills = 48;
                 game.boons[BoonKind::Power.index()] = 2;
                 game.boons[BoonKind::Aegis.index()] = 1;
-                game.load_node(NODE_COUNT - 1);
+                game.load_floor(NODE_COUNT - 1, NodeKind::Boss);
                 game.toast.clear();
                 game.toast_timer = 0.0;
                 // The boss spawns at 66% of the room, so the still has to hold
@@ -3416,13 +2978,11 @@ fn main() {
                 game.start_run();
                 game.boss = BossKind::Wraith;
                 game.boss_variant = (3 * 47 + 3) % BOSS_VARIANT_COUNT;
-                game.route_chosen[NODE_COUNT - 1] = true;
-                game.route[NODE_COUNT - 1] = NodeKind::Boss;
                 game.coins = 64;
                 game.kills = 48;
                 game.boons[BoonKind::Power.index()] = 2;
                 game.boons[BoonKind::Aegis.index()] = 1;
-                game.load_node(NODE_COUNT - 1);
+                game.load_floor(NODE_COUNT - 1, NodeKind::Boss);
                 game.camera_x = SCREEN_W as f32 * 0.82;
                 game.player.rect.x = 590.0;
                 game.player.rect.y = 424.0 - game.player.rect.h;
@@ -3457,12 +3017,10 @@ fn main() {
                 game.boss = BossKind::Crown;
                 game.boss_omen = BossOmen::Swarm;
                 game.boss_variant = (7 * 47 + 11) % BOSS_VARIANT_COUNT;
-                game.route_chosen[NODE_COUNT - 1] = true;
-                game.route[NODE_COUNT - 1] = NodeKind::Boss;
                 game.coins = 40;
                 game.kills = 51;
                 game.boons[BoonKind::Power.index()] = 2;
-                game.load_node(NODE_COUNT - 1);
+                game.load_floor(NODE_COUNT - 1, NodeKind::Boss);
                 game.camera_x = SCREEN_W as f32 * 0.82;
                 game.player.rect.x = 760.0;
                 game.player.rect.y = 424.0 - game.player.rect.h;
@@ -3502,11 +3060,9 @@ fn main() {
             "risk" => {
                 // Risk node on arrival: shield gone, elite mixed into wave one.
                 game.start_run();
-                game.route[1] = NodeKind::Risk;
-                game.route_chosen[1] = true;
                 game.coins = 30;
                 game.boons[BoonKind::Power.index()] = 1;
-                game.load_node(1);
+                game.load_floor(1, NodeKind::Risk);
                 game.player.rect.x = 300.0;
                 game.player.rect.y = 424.0 - game.player.rect.h;
             }
@@ -3520,9 +3076,7 @@ fn main() {
                 game.boons[BoonKind::Power.index()] = 2;
                 game.boons[BoonKind::Rapid.index()] = 1;
                 game.boons[BoonKind::SplitMatrix.index()] = 2;
-                // 钉死节点类型：这条路线是抽的，截图不能靠运气。
-                game.route[1] = NodeKind::Boon;
-                game.load_node(1);
+                game.load_floor(1, NodeKind::Boon);
                 // 三张卡各演一种族进度：跨门槛、差一点、刚起步。
                 game.boon_choices = vec![
                     BoonKind::Overcharge,
@@ -3537,10 +3091,7 @@ fn main() {
             }
             "weaponroom" => {
                 game.start_run();
-                // 先改节点类型再进门：调两次 load_node 会把三选一抽两遍，
-                // 截图上就会出现三把一样的枪。
-                game.route[1] = game::NodeKind::Weapon;
-                game.load_node(1);
+                game.load_floor(1, NodeKind::Weapon);
                 game.toast.clear();
                 game.toast_timer = 0.0;
             }
@@ -3550,8 +3101,7 @@ fn main() {
                 game.coins = 26;
                 game.coins_earned = 41;
                 game.boons[BoonKind::Power.index()] = 1;
-                game.route[3] = NodeKind::Shop;
-                game.load_node(3);
+                game.load_floor(3, NodeKind::Shop);
                 game.shop_cursor = 2;
                 game.player.hp = 4;
                 game.toast.clear();
@@ -3560,19 +3110,12 @@ fn main() {
                 game.player.rect.y = 424.0 - game.player.rect.h;
             }
             "elite" => {
-                // Climax node: three affixed elites plus a short escort.  Loads
-                // a real elite slot rather than the boss, so the still shows the
-                // arrival toast and the marks as a player first meets them.
                 game.start_run();
                 game.rooms_cleared = 2;
                 game.boons[BoonKind::Power.index()] = 2;
                 game.boons[BoonKind::Split.index()] = 1;
                 game.coins = 34;
-                for i in 0..NODE_COUNT {
-                    game.route[i] = game::NodeKind::Combat;
-                }
-                game.route[3] = game::NodeKind::Elite;
-                game.load_node(3);
+                game.load_floor(3, NodeKind::Elite);
                 game.player.hp = 4;
                 game.player.rect.x = 300.0;
                 game.player.rect.y = 424.0 - game.player.rect.h;
@@ -3612,6 +3155,38 @@ fn main() {
                 game.player.rect.x = 300.0;
                 game.player.rect.y = 424.0 - game.player.rect.h;
                 game.player.vx = 120.0;
+            }
+            "shaft" | "shaft_open" => {
+                // 中段竖井：井口在世界正中，相机得跟着人过去才看得见。
+                // 第一层的起点有时只连南北，正好验这一路。
+                game.start_run();
+                // 挑一层起点连了竖井的：某些层只往左右长，那种房间不该
+                // 用来拍竖井。
+                for floor in 0..NODE_COUNT {
+                    game.start_floor(floor);
+                    let has_shaft = game
+                        .map
+                        .at(game.cell)
+                        .map(|cell| cell.has(dungeon::DOOR_S) || cell.has(dungeon::DOOR_N))
+                        .unwrap_or(false);
+                    if has_shaft {
+                        break;
+                    }
+                }
+                game.enemies.clear();
+                game.bullets.clear();
+                game.gate_open = scene == "shaft_open";
+                game.room_cleared = scene == "shaft_open";
+                if game.gate_open {
+                    game.pickups.clear();
+                }
+                // 站到井口左边：竖井在房间正中，站上去就把自己要看的东西
+                // 挡住了。
+                game.player.rect.x = WORLD_W * 0.5 - 110.0;
+                game.player.rect.y = 424.0 - game.player.rect.h;
+                game.camera_x = WORLD_W * 0.5 - SCREEN_W as f32 * 0.5;
+                game.toast.clear();
+                game.toast_timer = 0.0;
             }
             "fx" => {
                 game.start_run();

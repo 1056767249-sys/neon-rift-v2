@@ -857,11 +857,6 @@ fn panel_hint(game: &Game) -> &'static str {
     }
 }
 
-/// Two characters of a node label, so seven slots fit across the board.
-fn short_node(kind: crate::game::NodeKind) -> String {
-    kind.label().chars().take(2).collect()
-}
-
 /// 序 + 五章 + 终章，一章一格。
 const CHAPTER_MARKS: [&str; NODE_COUNT] = ["序", "一", "二", "三", "四", "五", "终"];
 
@@ -885,13 +880,9 @@ unsafe fn panel_map(game: &Game, x: f32, y: f32, w: f32) {
             fill_rect(cx - 1.0, top - 6.0, 2.0, 12.0, tint(TEXT, 210));
         }
         fill_circle(cx, top, 10.0, tint(DARK, 245));
-        if kind == crate::game::NodeKind::Gate {
-            // 守门是一道闸：方块比圆点更像"过不去"，缩到 8 px 也读得出。
-            fill_rect(cx - 4.0, top - 4.0, 8.0, 8.0, c);
-            fill_rect(cx - 5.0, top - 0.5, 10.0, 1.5, tint(DARK, 240));
-        } else {
-            fill_circle(cx, top, 4.0, c);
-        }
+        // 每层一间首领房，画成方块：圆点是过路，方块是这一层的尽头。
+        fill_rect(cx - 4.0, top - 4.0, 8.0, 8.0, c);
+        fill_rect(cx - 5.0, top - 0.5, 10.0, 1.5, tint(DARK, 240));
         raylib_sys::DrawCircleLines(cx as i32, top as i32, 9.0, tint(c, 220));
         text_centered(
             &format!("{} 间", crate::dungeon::rooms_for_floor(i)),
@@ -914,37 +905,34 @@ unsafe fn panel_map(game: &Game, x: f32, y: f32, w: f32) {
         if filed {
             fill_circle(cx, top - 40.0, 1.6, tint(c, 220));
         }
-        // 分叉标记：两个去处，所以画一个 Y。
-        if game.route_options[i][0] != game.route_options[i][1] {
-            line(cx, top - 12.0, cx - 5.0, top - 22.0, tint(MAGENTA, 215));
-            line(cx, top - 12.0, cx + 5.0, top - 22.0, tint(MAGENTA, 215));
-            fill_circle(cx - 5.0, top - 23.0, 1.5, tint(MAGENTA, 235));
-            fill_circle(cx + 5.0, top - 23.0, 1.5, tint(MAGENTA, 235));
-        }
     }
 
     // 终局预告做成一条横幅：这一局最后一道门后面站着谁，是出发前最该
     // 读到的一句话，所以它占一整行，而不是缩在角落。
     let band_y = top + 42.0;
     let (bx, bw) = (x + 22.0, w - 44.0);
+    // 这一局的终章身体用哪套配色，横幅就穿哪套色：板子上的预告与最后
+    // 那场是真的同一个人。
+    let (br, bg, bb) = crate::sprites::boss_accent(game.boss_variant);
+    let boss_color = Color { r: br, g: bg, b: bb, a: 255 };
     widgets::slab(bx, band_y, bw, 32.0, tint(DARK, 190));
-    widgets::outline_slab(bx, band_y, bw, 32.0, tint(BOSS, 90));
-    fill_rect(bx, band_y, bw - widgets::CUT, 2.0, tint(BOSS, 170));
+    widgets::outline_slab(bx, band_y, bw, 32.0, tint(boss_color, 110));
+    fill_rect(bx, band_y, bw - widgets::CUT, 2.0, tint(boss_color, 180));
 
-    text("终局", (bx + 12.0) as i32, (band_y + 10.0) as i32, 12, tint(MUTED, 205));
+    text("终章", (bx + 12.0) as i32, (band_y + 10.0) as i32, 12, tint(MUTED, 205));
     text(
-        game.boss.label(),
+        crate::game::Game::keeper_of(crate::game::NODE_COUNT - 1),
         (bx + 52.0) as i32,
         (band_y + 10.0) as i32,
         12,
-        tint(BOSS, 235),
+        boss_color,
     );
     let (or_, og, ob) = game.boss_omen.color();
     let omen_color = Color { r: or_, g: og, b: ob, a: 255 };
-    text("预兆", (bx + 112.0) as i32, (band_y + 10.0) as i32, 12, tint(MUTED, 190));
+    text("预兆", (bx + 128.0) as i32, (band_y + 10.0) as i32, 12, tint(MUTED, 190));
     text(
         game.boss_omen.label(),
-        (bx + 152.0) as i32,
+        (bx + 168.0) as i32,
         (band_y + 10.0) as i32,
         12,
         omen_color,
