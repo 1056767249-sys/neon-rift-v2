@@ -683,6 +683,79 @@ unsafe fn draw_affix_mark(center: f32, y: f32, enemy: &Enemy) {
     }
 }
 
+/// 状态标记: 血条上方一排小菱形，燃烧 / 减速 / 冻结各一格。
+///
+/// A 57 px machine is mostly dark steel, so washing the whole silhouette in a
+/// colour reads as "a colour change", not as "on fire".  Three diamonds in the
+/// element palette are legible at this size and cost nothing.
+unsafe fn draw_status_pips(center_x: f32, y: f32, status: &crate::elements::Status) {
+    let mut marks = [(false, Color { r: 0, g: 0, b: 0, a: 0 }); 4];
+    if status.burn_t > 0.0 {
+        marks[0] = (
+            true,
+            Color {
+                r: 255,
+                g: 132,
+                b: 62,
+                a: 240,
+            },
+        );
+    }
+    if status.shock > 0.0 {
+        // 弧光用紫色，和灼热/冰结的橙、青分得开：三个颜色对应三种弹药，
+        // 玩家扫一眼就知道身上挂着什么。
+        marks[1] = (
+            true,
+            Color {
+                r: 170,
+                g: 132,
+                b: 255,
+                a: 245,
+            },
+        );
+    }
+    if status.chill > 0.04 {
+        let ch = status.chill.clamp(0.0, 1.0);
+        marks[2] = (
+            true,
+            Color {
+                r: 150,
+                g: 216,
+                b: 255,
+                a: (140.0 + 100.0 * ch) as u8,
+            },
+        );
+    }
+    if status.frozen() {
+        marks[3] = (
+            true,
+            Color {
+                r: 236,
+                g: 252,
+                b: 255,
+                a: 255,
+            },
+        );
+    }
+    let mut cx = center_x;
+    for (lit, color) in marks {
+        if !lit {
+            continue;
+        }
+        DrawPoly(
+            Vector2 {
+                x: cx,
+                y,
+            },
+            4,
+            2.7,
+            45.0,
+            color,
+        );
+        cx += 7.0;
+    }
+}
+
 pub unsafe fn draw_enemy(bank: &SpriteBank, enemy: &Enemy) {
     if let Some(boss) = enemy.boss {
         draw_boss(bank, enemy, boss);
@@ -781,6 +854,70 @@ pub unsafe fn draw_enemy(bank: &SpriteBank, enemy: &Enemy) {
         );
     }
 
+    // 状态: 冰结把整具身体压成冷色，减速只是一层薄霜。 两遍都复用同一
+    // 帧同一位置，所以不会引入新的对齐问题。
+    if enemy.status.frozen() {
+        draw_frame(
+            texture,
+            (sheet.frame_w, sheet.frame_h, sheet.anchor_y),
+            &track,
+            enemy.phase,
+            center,
+            bottom,
+            flip,
+            Color {
+                r: 130,
+                g: 226,
+                b: 255,
+                a: 168,
+            },
+            scale,
+        );
+        // 一层冰填满身体：只染纹理的话，深色钢件会越染越黑，看不出"冻住"。
+        // 要用偏白的淡蓝把机体整体提亮，冰才会读成冰而不是阴影。
+        DrawRectangle(
+            enemy.rect.x as c_int,
+            enemy.rect.y as c_int,
+            enemy.rect.w as c_int,
+            enemy.rect.h as c_int,
+            Color {
+                r: 198,
+                g: 242,
+                b: 255,
+                a: 104,
+            },
+        );
+        DrawRectangleLines(
+            (enemy.rect.x - 1.0) as c_int,
+            (enemy.rect.y - 1.0) as c_int,
+            (enemy.rect.w + 2.0) as c_int,
+            (enemy.rect.h + 2.0) as c_int,
+            Color {
+                r: 196,
+                g: 246,
+                b: 255,
+                a: 190,
+            },
+        );
+    } else if enemy.status.chill > 0.05 {
+        draw_frame(
+            texture,
+            (sheet.frame_w, sheet.frame_h, sheet.anchor_y),
+            &track,
+            enemy.phase,
+            center,
+            bottom,
+            flip,
+            Color {
+                r: 150,
+                g: 232,
+                b: 255,
+                a: (24.0 + 70.0 * enemy.status.chill.clamp(0.0, 1.0)) as u8,
+            },
+            scale,
+        );
+    }
+
     if enemy.elite {
         // High enough to clear the health bar drawn five pixels below it.
         draw_affix_mark(center, enemy.rect.y - 11.0, enemy);
@@ -795,6 +932,15 @@ pub unsafe fn draw_enemy(bank: &SpriteBank, enemy: &Enemy) {
             enemy.hp as f32 / enemy.max_hp as f32,
         );
     }
+    draw_status_pips(
+        center - 7.0,
+        if enemy.hp < enemy.max_hp {
+            enemy.rect.y - 13.0
+        } else {
+            enemy.rect.y - 9.0
+        },
+        &enemy.status,
+    );
     if enemy.hit_flash > 0.0 {
         DrawRectangleLines(
             (center - enemy.rect.w / 2.0) as c_int,
@@ -994,6 +1140,10 @@ unsafe fn draw_boss(bank: &SpriteBank, enemy: &Enemy, boss: BossKind) {
         );
     }
 
+    // 状态标记挂在血条读数旁边，而不是画在 192 px 的身体上：区主的身体
+    // 太大，一块色块会被读成场景光。
+    draw_status_pips(center - 7.0, enemy.rect.y - 9.0, &enemy.status);
+
     if enemy.hit_flash > 0.0 && !dead {
         // A short pale pass: readable hit feedback for a body that is too big
         // to move, without an additive blend mode.
@@ -1010,6 +1160,68 @@ unsafe fn draw_boss(bank: &SpriteBank, enemy: &Enemy, boss: BossKind) {
                 g: 245,
                 b: 255,
                 a: 90,
+            },
+            BOSS_SCALE,
+        );
+    }
+
+    if enemy.status.frozen() {
+        // 冰结 on a keeper: the whole slab goes cold.  A freeze here is short,
+        // so the tint has to be unmistakable rather than subtle.
+        draw_frame(
+            texture,
+            geom,
+            &track,
+            time,
+            center,
+            bottom,
+            false,
+            Color {
+                r: 130,
+                g: 226,
+                b: 255,
+                a: 150,
+            },
+            BOSS_SCALE,
+        );
+        DrawRectangle(
+            enemy.rect.x as c_int,
+            enemy.rect.y as c_int,
+            enemy.rect.w as c_int,
+            enemy.rect.h as c_int,
+            Color {
+                r: 198,
+                g: 242,
+                b: 255,
+                a: 76,
+            },
+        );
+        DrawRectangleLines(
+            enemy.rect.x as c_int,
+            enemy.rect.y as c_int,
+            enemy.rect.w as c_int,
+            enemy.rect.h as c_int,
+            Color {
+                r: 196,
+                g: 246,
+                b: 255,
+                a: 150,
+            },
+        );
+    } else if enemy.status.chill > 0.05 {
+        draw_frame(
+            texture,
+            geom,
+            &track,
+            time,
+            center,
+            bottom,
+            false,
+            Color {
+                r: 150,
+                g: 232,
+                b: 255,
+                a: (18.0 + 58.0 * enemy.status.chill.clamp(0.0, 1.0)) as u8,
             },
             BOSS_SCALE,
         );

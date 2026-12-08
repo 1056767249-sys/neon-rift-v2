@@ -190,11 +190,22 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   through the same room hand out different guns.  Each gun also carries its own colour.
   On top of the model, every pickup rolls a rarity and up to three affixes: 过载核心 (damage),
   伺服击发 (fire rate), 磁轨膛线 (shot speed), 并联弹膛 (extra pellets), 穿甲弹芯 (pierce),
-  校准瞄具 (crit chance), 虹吸导管 (health per N kills) and 脉冲电容 (EMP cooldown).  Rarity
-  runs 制式 / 调校 / 稀有 / 原型 (zero to three affixes), is drawn from the floor's own table,
-  and never drops below 调校 on an elite or in a 武器房, where the shelf also guarantees at least
-  one 稀有.  The shop's 改装台 spends coins to reroll the gun in hand, so a good model with bad
-  lines is worth fixing instead of replacing.
+  校准瞄具 (crit chance), 虹吸导管 (health per N kills), 脉冲电容 (EMP cooldown) and the three
+  elemental loads - 灼热弹头, 弧光弹头, 冰结弹头.  Rarity runs 制式 / 调校 / 稀有 / 原型 (zero to
+  three affixes), is drawn from the floor's own table, and never drops below 调校 on an elite or in
+  a 武器房, where the shelf also guarantees at least one 稀有.  The shop's 改装台 spends coins to
+  reroll the gun in hand, so a good model with bad lines is worth fixing instead of replacing.
+- 元素与抗性: the three loads are behaviour, not numbers.  灼热 keeps burning after the hit (about
+  60-80% of a shot over three seconds), 弧光 pushes the target's trigger back and arcs 42% of the
+  hit to the two nearest bodies, 冰结 slows the walk and the trigger on one clock and freezes the
+  body solid once the chill fills.  Every one of the eight painted districts is weak to one element
+  and warded against another - rain conducts (弱弧光), crystal insulates (抗弧光), the furnace is
+  already hot (抗灼热) and hates a cold snap (弱冰结), the drains run water (弱弧光), and so on.
+  A weakness multiplies damage by 1.5 and stretches the status by 1.6x; a ward cuts damage to 0.6,
+  shortens the status to 0.3x and grounds the arc entirely.  The 武器房 cards print 克制 / 被抗 on
+  the element tag so the choice is informed, the boss gauge prints 弱X 抗Y under the keeper's name,
+  and the pause sheet repeats the load against the room's table.  Elemental shots also carry a
+  coloured halo and a status pip over the body, so the fight reads without opening a panel.
 - Six monsters, and every one of them is a machine: 巡弋机, 清道夫, 吞噬球, 虚空术士,
   雷暴云, 裂口者.  Each fills one behaviour slot (flying raider, ground charger, roller, caster,
   wide flyer, brawler) and each is hand-pixeled on a 32x32 grid, blown up 3x with NEAREST and
@@ -336,8 +347,10 @@ applies a saved value on the next frame.
 - `src/save.rs` — Versioned save load/store.
 - `src/sprites.rs` — Embedded sprite textures and the sliced-frame draw helpers.
 - `src/backgrounds.rs` — Painted room backdrops and their procedural weather layers.
-- `src/loadout.rs` — Gun rolls: rarity, the eight affixes, the numbers `fire_weapon` reads,
+- `src/loadout.rs` — Gun rolls: rarity, the eleven affixes, the numbers `fire_weapon` reads,
   and the seeded generator that decides what a body leaves behind.
+- `src/elements.rs` — The three elemental loads, the eight districts' weakness/ward table, and
+  the burn / chill / freeze clocks.  Pure maths, no drawing.
 - `src/bullets.rs` — The projectile renderer: one silhouette per weapon.
 - `src/palette.rs` — The colours the whole game draws with.
 - `src/platforms.rs` — Room materials, platform shapes and the ground drawn under each room.

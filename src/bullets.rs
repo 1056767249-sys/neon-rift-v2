@@ -723,4 +723,20 @@ pub unsafe fn draw_bullet(b: &Bullet, time: f32) {
             DrawPoly(c, 4, 1.9, ang + 45.0, TEXT);
         }
     }
+
+    // 元素装药: a coloured halo around the head, drawn after the silhouette so
+    // one model reads differently once it carries 灼热 / 弧光 / 冰结.  The halo
+    // sits outside the shape instead of tinting it, so the gun's own colour
+    // survives and the layer reads as "loaded", not "different gun".
+    if !b.element.is_none() {
+        let (er, eg, eb) = b.element.color();
+        let color = Color {
+            r: er,
+            g: eg,
+            b: eb,
+            a: 255,
+        };
+        DrawRing(c, 4.8, 6.8, 0.0, 360.0, 16, tint(color, 110));
+        fill_circle(b.x, b.y, 1.4, tint(color, 235));
+    }
 }

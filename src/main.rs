@@ -3,6 +3,7 @@ mod backgrounds;
 mod boss_frames;
 mod bullets;
 mod dungeon;
+mod elements;
 mod game;
 mod loadout;
 mod palette;
@@ -511,10 +512,34 @@ unsafe fn draw_boss_gauge(game: &Game) {
     // 不是身体代号——七层的身体可能重复，名字不会。
     let name = format!("区主 · {}", game.boss_title());
     text(&name, (x + 9.0) as i32, (y + 4.0) as i32, HUD_TEXT, phase);
+    let name_w = text_width(&name, HUD_TEXT);
+    let mut cursor = x + 13.0 + name_w;
     if enemy.boss_broken {
-        let nw = text_width(&name, HUD_TEXT);
-        text("二阶段", (x + 13.0 + nw) as i32, (y + 4.0) as i32, HUD_TEXT, tint(ORANGE, 240));
+        text("二阶段", cursor as i32, (y + 4.0) as i32, HUD_TEXT, tint(ORANGE, 240));
+        cursor += text_width("二阶段", HUD_TEXT) + 8.0;
     }
+    // 区主的抗性就跟在名字后面：这一战该换哪把枪，进门那一刻就该知道，
+    // 而不是打完一轮才发现伤害不对。
+    let affinity = game.room_affinity();
+    let weak = format!("弱{}", affinity.weak.label());
+    let ward = format!("抗{}", affinity.ward.label());
+    let (wr, wg, wb) = affinity.weak.color();
+    text(
+        &weak,
+        cursor as i32,
+        (y + 4.0) as i32,
+        HUD_TEXT,
+        Color { r: wr, g: wg, b: wb, a: 255 },
+    );
+    cursor += text_width(&weak, HUD_TEXT) + 6.0;
+    let (rr, rg, rb) = affinity.ward.color();
+    text(
+        &ward,
+        cursor as i32,
+        (y + 4.0) as i32,
+        HUD_TEXT,
+        tint(Color { r: rr, g: rg, b: rb, a: 255 }, 200),
+    );
     // 「样式」两字在这里被右边界切掉过一半：中文字宽比 text_width 估得宽，
     // 换成 # 前缀既短又能读成编号。
     let tag = format!("#{:03}/{}", enemy.boss_variant + 1, BOSS_VARIANT_COUNT);
@@ -877,13 +902,31 @@ unsafe fn draw_hud(game: &Game) {
     let wx = hud_x(2) + 8.0;
     sprites::draw_item_icon(&assets().sprites, game.gun.kind, wx, 435.0, 16.0);
     let (ar, ag, ab) = game.gun.rarity_color();
+    // 名字一次画完，不拼接两段：10 px 字宽下用 text_width 去接元素标签会
+    // 低估中文宽度，两段叠在一起会读成"弧伤害"。装药换成"·灼热"写进名字
+    // 里，稀有度继续由颜色交代；颜色本身另有一枚角标钉在图标上。
+    let element = game.gun.element();
+    let gun_name = match element {
+        Some((element, _)) => format!("{}·{}", game.gun.kind.label(), element.label()),
+        None => format!("{} {}", game.gun.kind.label(), game.gun.rarity.label()),
+    };
     text(
-        &format!("{} {}", game.gun.kind.label(), game.gun.rarity.label()),
+        &gun_name,
         (wx + 26.0) as i32,
         437,
         HUD_TEXT,
         Color { r: ar, g: ag, b: ab, a: 255 },
     );
+    if let Some((element, _)) = element {
+        let (er, eg, eb) = element.color();
+        fill_rect(
+            wx + 12.0,
+            447.0,
+            5.0,
+            5.0,
+            Color { r: er, g: eg, b: eb, a: 255 },
+        );
+    }
     widgets::text_right(
         &format!("伤害 {}", game.shot_base()),
         wx + HUD_W - 14.0,
@@ -1050,6 +1093,8 @@ unsafe fn draw_gun_board() {
             damage: 1,
             style: kind.style(),
             pierce: 0,
+            element: elements::Element::None,
+            potency: 0,
         };
         bullets::draw_bullet(&shot, 0.6);
         text(&format!("{:02}", i), cell_x as i32 + 4, cell_y as i32 + 44, 12, MUTED);
@@ -1378,8 +1423,10 @@ unsafe fn draw_weapon_choice(game: &Game) {
     widgets::plate(px, 44.0, pw, 392.0, CYAN, 252);
     widgets::masthead(px, 55.0, pw, "武器房", "三把改装枪，选一把替换手里的", CYAN);
 
-    let gap = 16.0;
-    let cw = 160.0;
+    // 172 px 是三条"两字词缀 + 数值"还能一行放下的上限；再窄就得把
+    // 词缀缩成缩写，那反而读不懂。
+    let gap = 10.0;
+    let cw = 170.0;
     let row_w = 3.0 * cw + 2.0 * gap;
     let first_x = 320.0 - row_w / 2.0;
     let card_y = 130.0;
@@ -1409,6 +1456,27 @@ unsafe fn draw_weapon_choice(game: &Game) {
             12,
             color,
         );
+        // 右上角报装药，并在这一层用得上/用不上时直接写"克制/被抗"。
+        // 卡上的绿灰比较只讲伤害，元素这一层讲的是"打不打得动"。
+        if let Some((element, _)) = roll.element() {
+            let (er, eg, eb) = element.color();
+            let ecolor = Color { r: er, g: eg, b: eb, a: 255 };
+            let tag = game.room_affinity().tag(element);
+            if tag.is_empty() {
+                widgets::text_right(element.label(), x + cw - 12.0, card_y + 10.0, 12, ecolor);
+            } else {
+                let tag_color = if tag == "克制" { GREEN } else { tint(MUTED, 210) };
+                widgets::text_right(tag, x + cw - 12.0, card_y + 10.0, 12, tag_color);
+                let tw = text_width(tag, 12);
+                widgets::text_right(
+                    element.label(),
+                    x + cw - 12.0 - tw - 4.0,
+                    card_y + 10.0,
+                    12,
+                    ecolor,
+                );
+            }
+        }
 
         fill_circle(x + cw * 0.5, card_y + 52.0, 30.0, tint(icon_color, 30));
         sprites::draw_item_icon(
@@ -1456,6 +1524,11 @@ unsafe fn draw_weapon_choice(game: &Game) {
         let mut wrote_any = false;
         for slot in 0..loadout::MAX_AFFIX {
             if let Some(affix) = roll.affix(slot) {
+                // 空槽是 `EMPTY_AFFIX`（过载核心 / 0）：别把它当一条真的
+                // 改装写在卡上。
+                if affix.value == 0 {
+                    continue;
+                }
                 wrote_any = true;
                 text_centered(
                     &affix.kind.detail(affix.value),
@@ -2112,7 +2185,9 @@ unsafe fn draw_minimap(game: &Game, x: f32, y: f32) {
 unsafe fn draw_paused(game: &Game) {
     draw_world(game);
     fill_rect(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32, tint(DARK, 182));
-    let (px, py, pw, ph) = (148.0, 72.0, 344.0, 336.0);
+    // 348 高、中心仍在 240：九行读数、八族格子、三行提示之间才各有 16 px
+    // 的呼吸，336 高的时候最后两行是贴在一起的。
+    let (px, py, pw, ph) = (148.0, 66.0, 344.0, 348.0);
     widgets::plate(px, py, pw, ph, CYAN, 252);
     text_centered("已暂停", 320.0, (py + 14.0) as i32, 24, CYAN);
     // Who is holding the controller, in that character's own colour.  The
@@ -2145,6 +2220,19 @@ unsafe fn draw_paused(game: &Game) {
                 "—".to_string()
             },
         ),
+        // 弹药：手里这把的装药 + 本层的弱点与抗性。 元素是这一轮唯一的
+        // "换枪就能变强"的开关，暂停页得把它写清楚。
+        (
+            "弹药",
+            format!(
+                "{} · {}",
+                game.gun
+                    .element()
+                    .map(|(element, _)| element.label())
+                    .unwrap_or("无装药"),
+                game.room_affinity().note()
+            ),
+        ),
         ("击杀", game.kills.to_string()),
         ("最高连击", format!("×{}", game.best_combo)),
         ("数据币", game.coins.to_string()),
@@ -2152,7 +2240,7 @@ unsafe fn draw_paused(game: &Game) {
     let lx = px + 22.0;
     let lw = pw - 44.0;
     for (i, (label, value)) in rows.iter().enumerate() {
-        widgets::stat_row(lx, py + 74.0 + i as f32 * 20.0, lw, label, value, TEXT);
+        widgets::stat_row(lx, py + 74.0 + i as f32 * 18.0, lw, label, value, TEXT);
     }
     // Whose run this is, in that character's own colour.  The board is where a
     // run gets judged, so it should name the build behind it.
@@ -2161,7 +2249,7 @@ unsafe fn draw_paused(game: &Game) {
     let hero_color = Color { r: hr, g: hg, b: hb, a: 255 };
     widgets::stat_row(
         lx,
-        py + 74.0 + rows.len() as f32 * 20.0,
+        py + 74.0 + rows.len() as f32 * 18.0,
         lw,
         "角色",
         &format!("{} · {}", HERO_NAMES[game.hero], spec.role),
@@ -2174,7 +2262,9 @@ unsafe fn draw_paused(game: &Game) {
     // 套装进度：八族各两格，亮起来的那格就是已经生效的门槛。放在暂停面板
     // 是因为它是"我现在是一套什么构筑"，不是战斗中要一直盯着的东西。
     let cell = (pw - 44.0) / 8.0;
-    let gy = py + 240.0;
+    // 九行读数 + 八族格子 + 三行按键提示要在一个 344×336 的面板里排下：
+    // 行距 18、格子 316、提示 344 是这套尺寸下的唯一解。
+    let gy = py + 244.0;
     fill_rect(lx, gy - 12.0, lw, 1.0, tint(GRID, 190));
     for (i, family) in BoonFamily::ALL.iter().enumerate() {
         let cx = lx + cell * (i as f32 + 0.5);
@@ -2207,7 +2297,7 @@ unsafe fn draw_paused(game: &Game) {
         );
     }
 
-    let hint_y = py + ph - 56.0;
+    let hint_y = py + ph - 64.0;
     text_centered("按 P 继续", 320.0, hint_y as i32, 12, YELLOW);
     text_centered("Y / F 切换粒子密度", 320.0, (hint_y + 18.0) as i32, 12, tint(CYAN, 220));
     text_centered("关闭窗口返回启动器", 320.0, (hint_y + 36.0) as i32, 12, tint(MUTED, 210));
@@ -2662,6 +2752,8 @@ fn main() {
                     damage: 1,
                     style: 255,
                     pierce: 0,
+                    element: elements::Element::None,
+                    potency: 0,
                 });
                 game.player.rect.x = 300.0;
                 game.player.rect.y = 424.0 - game.player.rect.h;
@@ -2691,6 +2783,8 @@ fn main() {
                         damage: 1,
                         style: kind.style(),
                         pierce: 0,
+                        element: elements::Element::None,
+                        potency: 0,
                     });
                 }
             }
@@ -3189,6 +3283,58 @@ fn main() {
                 game.load_floor(1, NodeKind::Weapon);
                 game.toast.clear();
                 game.toast_timer = 0.0;
+                // 三张卡各装一种元素，好让截图同时验证：装药标签、"克制/
+                // 被抗"、以及三条词缀叠在一起时卡面还装得下。
+                let showcase = [
+                    (
+                        loadout::Affix::Thermal,
+                        18,
+                        loadout::Affix::Overcharge,
+                        16,
+                        loadout::Affix::Servo,
+                        9,
+                    ),
+                    (
+                        loadout::Affix::Shock,
+                        22,
+                        loadout::Affix::Chamber,
+                        1,
+                        loadout::Affix::Optics,
+                        12,
+                    ),
+                    (
+                        loadout::Affix::Cryo,
+                        14,
+                        loadout::Affix::Drill,
+                        2,
+                        loadout::Affix::Siphon,
+                        6,
+                    ),
+                ];
+                for (roll, (a, av, b, bv, c, cv)) in
+                    game.weapon_choices.iter_mut().zip(showcase)
+                {
+                    roll.rarity = Rarity::Prototype;
+                    roll.count = 3;
+                    roll.affixes = [
+                        loadout::AffixRoll { kind: a, value: av },
+                        loadout::AffixRoll { kind: b, value: bv },
+                        loadout::AffixRoll { kind: c, value: cv },
+                    ];
+                }
+                // 手里那把也带装药，卡片的绿/灰比较才有参照。
+                let mut held = Roll::stock(WeaponKind::Pulse);
+                held.rarity = Rarity::Rare;
+                held.count = 2;
+                held.affixes[0] = loadout::AffixRoll {
+                    kind: loadout::Affix::Cryo,
+                    value: 14,
+                };
+                held.affixes[1] = loadout::AffixRoll {
+                    kind: loadout::Affix::Overcharge,
+                    value: 12,
+                };
+                game.gun = held;
             }
             "shop" => {
                 game.start_run();
@@ -3288,6 +3434,172 @@ fn main() {
                 game.particles.clear();
                 game.particles.preview_all();
             }
+            "elements" => {
+                // 三种装药同屏：一具在烧、一具在减速、一具冻住，外加两发在飞
+                // 的元素弹。房间落在主题 0（霓虹街巷，怕电抗冰），于是血条上
+                // 的"弱弧光 抗冰结"和场上那具冻住的机体讲的是同一件事。
+                game.start_run();
+                game.room_index = 0;
+                game.enemies.clear();
+                game.bullets.clear();
+                game.pickups.clear();
+                game.drops.clear();
+                game.player.rect.x = 96.0;
+                game.player.rect.y = 424.0 - game.player.rect.h;
+                game.player.facing = 1.0;
+                game.player.aim_x = 1.0;
+                game.player.aim_y = 0.0;
+                // 手里一把弧光机枪，HUD 的武器格要同时容下稀有度与装药。
+                let mut gun = Roll::stock(WeaponKind::Storm);
+                gun.rarity = Rarity::Rare;
+                gun.count = 2;
+                gun.affixes = [
+                    loadout::AffixRoll {
+                        kind: loadout::Affix::Shock,
+                        value: 22,
+                    },
+                    loadout::AffixRoll {
+                        kind: loadout::Affix::Servo,
+                        value: 11,
+                    },
+                    loadout::EMPTY_AFFIX,
+                ];
+                game.gun = gun;
+
+                let bodies = [
+                    (EnemyKind::Maw, 356.0, 0usize),
+                    (EnemyKind::Drone, 468.0, 1),
+                    (EnemyKind::Cleaner, 560.0, 2),
+                ];
+                for (kind, x, state) in bodies {
+                    let floor = if kind.is_flying() { 318.0 } else { 424.0 };
+                    let mut enemy = Enemy::new(kind, x, floor, 0);
+                    enemy.spawn_fx = 0.0;
+                    enemy.fire_timer = 1.6;
+                    enemy.phase = 1.0 + state as f32;
+                    enemy.hp = (enemy.max_hp * 3) / 4;
+                    match state {
+                        0 => {
+                            enemy.status.burn_t = 2.2;
+                            enemy.status.burn_dps = 3.0;
+                        }
+                        1 => enemy.status.chill = 0.95,
+                        _ => enemy.status.freeze = 0.9,
+                    }
+                    game.enemies.push(enemy);
+                }
+
+                for (i, element) in [
+                    elements::Element::Thermal,
+                    elements::Element::Cryo,
+                ]
+                .iter()
+                .enumerate()
+                {
+                    game.bullets.push(game::Bullet {
+                        active: true,
+                        x: 190.0 + i as f32 * 46.0,
+                        y: 300.0 + i as f32 * 26.0,
+                        vx: 300.0,
+                        vy: 0.0,
+                        life: 4.0,
+                        friendly: true,
+                        damage: 4,
+                        style: WeaponKind::Storm.style(),
+                        pierce: 0,
+                        element: *element,
+                        potency: 18,
+                    });
+                }
+                // 静态截图不会跑 update，余烬得在这里补一把，不然"正在燃烧"
+                // 只剩头顶一枚小标。
+                for enemy in &game.enemies {
+                    if enemy.status.burn_t > 0.0 {
+                        let cx = enemy.rect.x + enemy.rect.w * 0.5;
+                        let top = enemy.rect.y + enemy.rect.h * 0.25;
+                        game.particles.emit(Fx::Scorch, cx, top, 14);
+                    }
+                }
+                game.toast = "弧光弹头 · 本层弱点，伤害 +50%".into();
+                game.toast_timer = 2.6;
+                if let Some(enemy) = game.enemies.first_mut() {
+                    enemy.status.burn_t = 2.2;
+                    enemy.status.burn_dps = 3.0;
+                }
+            }
+            "elementfight" => {
+                // 真打一轮：燃烧弹打进怪堆，检查火焰、标记、弹头环和击杀
+                // 都在一起工作，而不是只摆一排静态状态。
+                game.start_run();
+                // 霓虹街巷：深蓝底上电弧和余烬才看得出来，熔炉的橙色背景
+                // 会把火焰吞掉。
+                game.room_index = 0;
+                game.enemies.clear();
+                game.bullets.clear();
+                game.pickups.clear();
+                game.player.rect.x = 90.0;
+                game.player.rect.y = 424.0 - game.player.rect.h;
+                game.player.facing = 1.0;
+                game.player.aim_x = 1.0;
+                game.player.aim_y = -0.16;
+                let mut gun = Roll::stock(WeaponKind::Storm);
+                gun.rarity = Rarity::Rare;
+                gun.count = 2;
+                gun.affixes = [
+                    loadout::AffixRoll {
+                        kind: loadout::Affix::Shock,
+                        value: 22,
+                    },
+                    loadout::AffixRoll {
+                        kind: loadout::Affix::Chamber,
+                        value: 1,
+                    },
+                    loadout::EMPTY_AFFIX,
+                ];
+                game.gun = gun;
+                for (i, kind) in [
+                    EnemyKind::Maw,
+                    EnemyKind::Orb,
+                    EnemyKind::Maw,
+                    EnemyKind::Cleaner,
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let x = 250.0 + i as f32 * 78.0;
+                    let floor = if kind.is_flying() { 318.0 } else { 424.0 };
+                    let mut enemy = Enemy::new(*kind, x, floor, 0);
+                    enemy.spawn_fx = 0.0;
+                    enemy.fire_timer = 6.0;
+                    enemy.hp = 58 + i as i32 * 10;
+                    enemy.max_hp = enemy.hp;
+                    enemy.phase = i as f32;
+                    game.enemies.push(enemy);
+                }
+                for _ in 0..58 {
+                    game.update(
+                        1.0 / 60.0,
+                        InputState {
+                            fire: true,
+                            ..InputState::default()
+                        },
+                    );
+                }
+                // 章节卡占着上半屏，商店图要的是战场：收走它，再补两帧
+                // 让弹丸正好在路上。
+                game.chapter_t = 0.0;
+                for _ in 0..2 {
+                    game.update(
+                        1.0 / 60.0,
+                        InputState {
+                            fire: true,
+                            ..InputState::default()
+                        },
+                    );
+                }
+                game.toast.clear();
+                game.toast_timer = 0.0;
+            }
             _ => game.start_run(),
         }
         game.player.invuln = 0.0;
@@ -3300,6 +3612,16 @@ fn main() {
                 game.weather
                     .update(0.05, game.room_index, &player_rect, camera_x, &mut game.particles);
                 game.particles.update(0.05, &game.platforms);
+            }
+        }
+        // 天气预热会把粒子池整个推过一轮，静态图里的余烬必须在这之后补。
+        if scene == "elements" {
+            for enemy in &game.enemies {
+                if enemy.status.burn_t > 0.0 {
+                    let cx = enemy.rect.x + enemy.rect.w * 0.5;
+                    game.particles.emit(Fx::Scorch, cx, enemy.rect.y + enemy.rect.h * 0.3, 16);
+                    game.particles.emit(Fx::Scorch, cx, enemy.rect.y + enemy.rect.h * 0.6, 10);
+                }
             }
         }
         unsafe {

@@ -10,6 +10,7 @@
 //! once per kill for 虹吸导管, and once per EMP press for 脉冲电容, so an affix
 //! can never disagree with what the HUD promises.
 
+use crate::elements::Element;
 use crate::game::WeaponKind;
 
 /// A gun never carries more than three affixes, which is also the width of the
@@ -73,8 +74,9 @@ impl Rarity {
     }
 }
 
-/// The eight things a gun can be modified with.  Six of them are multipliers
-/// read in `fire_weapon`; the last two touch the kill and the EMP.
+/// The eleven things a gun can be modified with.  Six are multipliers read in
+/// `fire_weapon`, two touch the kill and the EMP, and the last three load the
+/// gun with an element that keeps working after the shot lands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Affix {
@@ -94,10 +96,20 @@ pub enum Affix {
     Siphon = 6,
     /// 脉冲电容: EMP cooldown down, in percent.
     Capacitor = 7,
+    /// 灼热弹头: the hit keeps burning.
+    Thermal = 8,
+    /// 弧光弹头: the hit interrupts and arcs to neighbours.
+    Shock = 9,
+    /// 冰结弹头: the hit slows, then freezes.
+    Cryo = 10,
 }
 
+/// How many affixes exist.  Kept next to the table because the roll pool is a
+/// fixed array, and a forgotten entry here would silently shrink the pool.
+pub const AFFIX_TOTAL: usize = 11;
+
 impl Affix {
-    pub const ALL: [Affix; 8] = [
+    pub const ALL: [Affix; AFFIX_TOTAL] = [
         Affix::Overcharge,
         Affix::Servo,
         Affix::Rail,
@@ -106,22 +118,14 @@ impl Affix {
         Affix::Optics,
         Affix::Siphon,
         Affix::Capacitor,
+        Affix::Thermal,
+        Affix::Shock,
+        Affix::Cryo,
     ];
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Affix::Overcharge => "过载核心",
-            Affix::Servo => "伺服击发",
-            Affix::Rail => "磁轨膛线",
-            Affix::Chamber => "并联弹膛",
-            Affix::Drill => "穿甲弹芯",
-            Affix::Optics => "校准瞄具",
-            Affix::Siphon => "虹吸导管",
-            Affix::Capacitor => "脉冲电容",
-        }
-    }
-
-    /// Two-character prefix used to name a rare gun: 过载·霓虹霰弹.
+    /// Two characters: the gun-name prefix (过载·霓虹霰弹) and the card line
+    /// label.  The four-character names were on the 武器房 cards first and
+    /// ran out of the 170 px frame, so the short form is the only one kept.
     pub fn prefix(self) -> &'static str {
         match self {
             Affix::Overcharge => "过载",
@@ -132,6 +136,9 @@ impl Affix {
             Affix::Optics => "校准",
             Affix::Siphon => "虹吸",
             Affix::Capacitor => "脉冲",
+            Affix::Thermal => "灼热",
+            Affix::Shock => "弧光",
+            Affix::Cryo => "冰结",
         }
     }
 
@@ -148,20 +155,44 @@ impl Affix {
             Affix::Optics => (5, 14),
             Affix::Siphon => (4, 9),
             Affix::Capacitor => (8, 20),
+            // Elements spend their line on behaviour instead of a number, so
+            // the roll sets how hard the behaviour bites.
+            Affix::Thermal => (10, 26),
+            Affix::Shock => (10, 26),
+            Affix::Cryo => (10, 26),
         }
     }
 
-    /// The card line for a rolled value.
+    /// The element this affix loads into the gun, if any.
+    pub fn element(self) -> Element {
+        match self {
+            Affix::Thermal => Element::Thermal,
+            Affix::Shock => Element::Shock,
+            Affix::Cryo => Element::Cryo,
+            _ => Element::None,
+        }
+    }
+
+    pub fn is_element(self) -> bool {
+        !self.element().is_none()
+    }
+
+    /// The card line for a rolled value.  Written with the two-character name:
+    /// the 武器房 cards are 172 px wide and the full 四字 name plus a number
+    /// runs straight out of the frame at 12 px.
     pub fn detail(self, value: u8) -> String {
         match self {
-            Affix::Overcharge => format!("{} +{}% 伤害", self.label(), value),
-            Affix::Servo => format!("{} +{}% 射速", self.label(), value),
-            Affix::Rail => format!("{} +{}% 弹速", self.label(), value),
-            Affix::Chamber => format!("{} +{} 弹丸", self.label(), value),
-            Affix::Drill => format!("{} +{} 穿透", self.label(), value),
-            Affix::Optics => format!("{} +{}% 暴击", self.label(), value),
-            Affix::Siphon => format!("{} {}杀回1血", self.label(), value),
-            Affix::Capacitor => format!("{} -{}% 冷却", self.label(), value),
+            Affix::Overcharge => format!("{} +{}% 伤害", self.prefix(), value),
+            Affix::Servo => format!("{} +{}% 射速", self.prefix(), value),
+            Affix::Rail => format!("{} +{}% 弹速", self.prefix(), value),
+            Affix::Chamber => format!("{} +{} 弹丸", self.prefix(), value),
+            Affix::Drill => format!("{} +{} 穿透", self.prefix(), value),
+            Affix::Optics => format!("{} +{}% 暴击", self.prefix(), value),
+            Affix::Siphon => format!("{} {}杀回1血", self.prefix(), value),
+            Affix::Capacitor => format!("{} -{}% 冷却", self.prefix(), value),
+            Affix::Thermal => format!("{} 燃烧{}%/秒", self.prefix(), value),
+            Affix::Shock => format!("{} 中断+跳2具", self.prefix()),
+            Affix::Cryo => format!("{} 减速→冻结", self.prefix()),
         }
     }
 }
@@ -248,14 +279,13 @@ impl Roll {
         let mut affixes = [EMPTY_AFFIX; MAX_AFFIX];
         // A pool draw without replacement: three of the same affix would read
         // as one big number and waste two card lines.
-        let mut pool = [0usize; 8];
-        for (i, slot) in pool.iter_mut().enumerate() {
-            *slot = i;
-        }
+        let mut pool: [usize; AFFIX_TOTAL] = core::array::from_fn(|i| i);
+        let mut len = AFFIX_TOTAL;
         for slot in 0..count {
-            let pick = (rng.next() * (8 - slot) as f32) as usize % (8 - slot);
+            let pick = (rng.next() * len as f32) as usize % len;
             let index = pool[pick];
-            pool[pick] = pool[8 - slot - 1];
+            len -= 1;
+            pool[pick] = pool[len];
             let kind_affix = Affix::ALL[index];
             let (low, high) = kind_affix.range();
             let span = (high - low) as f32;
@@ -264,6 +294,22 @@ impl Roll {
                 kind: kind_affix,
                 value: value.min(high),
             };
+            // 三种元素弹头互斥：一把枪只认一种装药。 Otherwise a 原型 card
+            // would list 灼热 / 弧光 / 冰结 at once and the player would have
+            // to guess which one the shot actually carries.
+            if kind_affix.is_element() {
+                let element = kind_affix.element();
+                let mut i = 0;
+                while i < len {
+                    let other = Affix::ALL[pool[i]].element();
+                    if !other.is_none() && other != element {
+                        len -= 1;
+                        pool[i] = pool[len];
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
         }
         Self {
             kind,
@@ -286,6 +332,24 @@ impl Roll {
         let mut next = Self::with_rarity(self.kind, rarity, &mut rng);
         next.kind = self.kind;
         *self = next;
+    }
+
+    /// The load in this gun, if it carries one.  The potency is the affix's
+    /// rolled value: it decides burn strength here, and the shot's halo in
+    /// `bullets`.
+    pub fn element(&self) -> Option<(Element, u8)> {
+        for i in 0..self.count as usize {
+            let affix = self.affixes[i];
+            if affix.kind.is_element() {
+                return Some((affix.kind.element(), affix.value));
+            }
+        }
+        None
+    }
+
+    #[allow(dead_code)]
+    pub fn element_or_none(&self) -> Element {
+        self.element().map(|(e, _)| e).unwrap_or(Element::None)
     }
 
     pub fn affix(&self, index: usize) -> Option<AffixRoll> {
@@ -314,9 +378,12 @@ impl Roll {
             Rarity::Stock => base.to_string(),
             Rarity::Tuned => format!("调校·{base}"),
             Rarity::Rare => {
+                // The element is the gun's identity once it has one: two
+                // 霓虹霰弹 with different loads should not share a name.
                 let prefix = self
-                    .affix(0)
-                    .map(|a| a.kind.prefix())
+                    .element()
+                    .map(|(e, _)| e.prefix())
+                    .or_else(|| self.affix(0).map(|a| a.kind.prefix()))
                     .unwrap_or("改装");
                 format!("{prefix}·{base}")
             }
@@ -427,7 +494,7 @@ mod tests {
     fn percent_affixes_stay_inside_their_band() {
         for kind in Affix::ALL {
             let (low, high) = kind.range();
-            assert!(low > 0 && low <= high, "{} has a bad band", kind.label());
+            assert!(low > 0 && low <= high, "{} has a bad band", kind.prefix());
         }
     }
 
@@ -464,6 +531,45 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_gun_carries_at_most_one_element() {
+        let mut seen = 0;
+        for seed in 1..900 {
+            let mut rng = Rng::new(seed);
+            let roll = Roll::with_rarity(WeaponKind::Scatter, Rarity::Prototype, &mut rng);
+            let mut elements = 0;
+            for i in 0..roll.count as usize {
+                if roll.affixes[i].kind.is_element() {
+                    elements += 1;
+                }
+            }
+            assert!(elements <= 1, "seed {seed} loaded two elements");
+            if elements == 1 {
+                seen += 1;
+                assert!(roll.element().is_some());
+                assert_eq!(roll.element().unwrap().0, roll.element_or_none());
+                // The name must follow the load, not the slot order.
+                // 稀有 names lead with the load; 原型 names lead with the
+                // tier, so only the 稀有 tier has to spell the element out.
+                if roll.rarity == Rarity::Rare {
+                    assert!(
+                        roll.name().starts_with(roll.element().unwrap().0.prefix()),
+                        "{} hid its element",
+                        roll.name()
+                    );
+                }
+            }
+        }
+        assert!(seen > 20, "elements almost never rolled: {seen}");
+    }
+
+    #[test]
+    fn stock_guns_have_no_element() {
+        let roll = Roll::stock(WeaponKind::Pulse);
+        assert_eq!(roll.element_or_none(), Element::None);
+        assert!(roll.element().is_none());
     }
 
     #[test]

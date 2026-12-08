@@ -1,5 +1,6 @@
 use crate::actor_frames::{ACTOR_SCALE, HERO_COUNT, HERO_NAMES};
 use crate::boss_frames::{BossSheet, BOSS_COUNT, BOSS_SHEETS};
+use crate::elements::{Affinity, Element, Status, CHAIN_RADIUS, CHAIN_SHARE, CHAIN_TARGETS};
 use crate::loadout::{Rarity, Roll};
 use crate::particles::{Fx, ParticlePool, WeatherField};
 use crate::platforms::{Material, PlatformSkin};
@@ -2366,6 +2367,9 @@ pub struct Enemy {
     /// Which painted room's production line built this machine.  The body is
     /// one of six behaviour slots; the paint job is the room's.
     pub theme: usize,
+    /// 灼热 / 弧光 / 冰结 currently on this body.  Cleared on death with the
+    /// rest of the body, so a split child never inherits its parent's burn.
+    pub status: Status,
 }
 
 impl Enemy {
@@ -2401,7 +2405,15 @@ impl Enemy {
             home_x: x,
             spawn_fx: 0.0,
             theme,
+            status: Status::default(),
         }
+    }
+
+    /// What this body's production line is weak to and warded against.  Read
+    /// off the theme, never stored, so a recoloured body can never carry a
+    /// resistance that disagrees with the room it is standing in.
+    pub fn affinity(&self) -> Affinity {
+        Affinity::of_theme(self.theme)
     }
 
     /// Boss spawn: the box comes from the sliced idle silhouette, so the hit
@@ -2803,6 +2815,12 @@ pub struct Bullet {
     pub style: u8,
     /// Extra bodies this shot may pass through (穿甲协议).
     pub pierce: u8,
+    /// 灼热 / 弧光 / 冰结, from the gun's own affix.  Kept on the shot rather
+    /// than read from the gun at hit time, so swapping mid-flight does not
+    /// retroactively load a bullet that was already in the air.
+    pub element: Element,
+    /// Strength of that load, straight off the affix roll.
+    pub potency: u8,
 }
 
 impl Default for Bullet {
@@ -2818,6 +2836,8 @@ impl Default for Bullet {
             damage: 1,
             style: 0,
             pierce: 0,
+            element: Element::None,
+            potency: 0,
         }
     }
 }
@@ -4290,6 +4310,12 @@ impl Game {
         self.room_index % THEME_COUNT
     }
 
+    /// 这间厂牌怕什么、抗什么。 八套产线各有一条弱点与一条抗性，写在
+    /// `elements::THEME_AFFINITY` 里；这里只是把房间号换成主题。
+    pub fn room_affinity(&self) -> Affinity {
+        Affinity::of_theme(self.room_theme())
+    }
+
     pub fn room_hp_scale(&self) -> f32 {
         let (hp, _) = depth_scale(self.room_depth());
         (hp * self.room_affix().hp_scale()).max(0.5)
@@ -4473,6 +4499,19 @@ impl Game {
                 if affix != RoomAffix::Plain {
                     self.toast = format!("{}  {}", self.room_rule_line(), affix.note());
                     self.toast_timer = 2.1;
+                } else if let Some((element, _)) = self.gun.element() {
+                    // 只有手里这把的装药正好被这层克制或抗住时才报一句：
+                    // 每间房都弹"本层弱点"会变成噪音，而"你这把枪在这里
+                    // 打不动"是必须当场知道的。
+                    let affinity = self.room_affinity();
+                    self.toast = match affinity.tag(element) {
+                        "克制" => format!("{}弹头 · 本层弱点，伤害 +50%", element.label()),
+                        "被抗" => format!("{}弹头 · 本层抗性，伤害 -40%", element.label()),
+                        _ => String::new(),
+                    };
+                    if !self.toast.is_empty() {
+                        self.toast_timer = 2.0;
+                    }
                 }
                 self.start_wave();
                 self.scene = Scene::Combat;
@@ -6303,6 +6342,9 @@ pub fn start_wave(&mut self) {
         // plain value and the gun cannot change under a half-resolved shot.
         let gun = self.gun;
         let weapon = gun.kind;
+        // 元素装药 travels with the shot, not with the gun: the bullet records
+        // what it was loaded with at the muzzle.
+        let load = gun.element().unwrap_or((Element::None, 0));
         let len = (p.aim_x * p.aim_x + p.aim_y * p.aim_y).sqrt().max(1.0);
         let bx = p.aim_x / len;
         let by = p.aim_y / len;
@@ -6371,7 +6413,7 @@ pub fn start_wave(&mut self) {
                 let sin = angle.sin();
                 let vx = (bx * cos - by * sin) * weapon.speed() * gun.speed_mult();
                 let vy = (bx * sin + by * cos) * weapon.speed() * gun.speed_mult();
-                self.spawn_bullet(
+                self.spawn_loaded_bullet(
                     muzzle_x,
                     muzzle_y,
                     vx,
@@ -6380,6 +6422,8 @@ pub fn start_wave(&mut self) {
                     damage,
                     weapon.style(),
                     pierce,
+                    load.0,
+                    load.1,
                 );
             }
         }
@@ -6929,6 +6973,11 @@ pub fn start_wave(&mut self) {
         let mut spawns: Vec<(f32, f32, f32, f32)> = Vec::new();
         let mut summons: Vec<(EnemyKind, f32)> = Vec::new();
         let mut breaks: Vec<(f32, f32)> = Vec::new();
+        // A burn can kill, and a kill pays out through `resolve_kill`, which
+        // needs `self` — so the corpses and the smoke leave this loop with the
+        // rest of the deferred work.
+        let mut burned: Vec<Enemy> = Vec::new();
+        let mut puffs: Vec<(f32, f32, Fx)> = Vec::new();
 
         for enemy in &mut self.enemies {
             if enemy.hp <= 0 {
@@ -6939,6 +6988,37 @@ pub fn start_wave(&mut self) {
             }
             enemy.hit_flash = (enemy.hit_flash - dt).max(0.0);
             enemy.spawn_fx = (enemy.spawn_fx - dt).max(0.0);
+            // 状态先于动作结算：身上还带着火的身体，就算这一帧没有新子弹
+            // 打进来，也该在火上把剩下的血烧完。
+            let burn = enemy.status.tick(dt);
+            if enemy.status.burn_t > 0.0 {
+                // One ember per frame per burning body: enough to read at a
+                // glance, cheap enough that a whole room can burn at once.
+                puffs.push((
+                    enemy.rect.x + enemy.rect.w * 0.5,
+                    enemy.rect.y + enemy.rect.h * 0.5,
+                    Fx::Scorch,
+                ));
+            }
+            if burn > 0 {
+                enemy.hp -= burn;
+                if enemy.hp <= 0 {
+                    if enemy.is_boss() {
+                        enemy.death_t = BOSS_DEATH_TIME;
+                    }
+                    burned.push(enemy.clone());
+                    continue;
+                }
+            }
+            if enemy.status.frozen() {
+                // 冰结: the body holds entirely — no walk, no shot, no script.
+                // Only the ice clock keeps running.
+                enemy.status.freeze = (enemy.status.freeze - dt).max(0.0);
+                continue;
+            }
+            // 冰结/减速 runs one clock for the whole body: shadow `dt` so the
+            // walk, the trigger and a boss's script all slow by the same share.
+            let dt = dt * enemy.status.pace();
             let pcx = player.rect.x + player.rect.w / 2.0;
             let pcy = player.rect.y + player.rect.h / 2.0;
 
@@ -7124,6 +7204,12 @@ pub fn start_wave(&mut self) {
             }
         }
 
+        for (x, y, fx) in puffs {
+            self.fx_burst(fx, x, y, 1);
+        }
+        for fallen in burned {
+            self.resolve_kill(&fallen);
+        }
         for (x, y, vx, vy) in spawns {
             self.spawn_bullet(x, y, vx, vy, false, 1, ENEMY_STYLE, 0);
         }
@@ -7158,7 +7244,9 @@ pub fn start_wave(&mut self) {
     fn update_bullets(&mut self, dt: f32) {
         let player_rect = self.player.rect;
         let invulnerable = self.player.invuln > 0.0;
-        let mut hits: Vec<(usize, i32)> = Vec::new();
+        let mut hits: Vec<(usize, i32, Element, u8)> = Vec::new();
+        // 弧光 seeds: where the arc starts, what it carries, what it came from.
+        let mut arcs: Vec<(f32, f32, i32, usize)> = Vec::new();
         let mut bursts: Vec<(f32, f32, usize, Fx)> = Vec::new();
         let mut killed: Vec<Enemy> = Vec::new();
         let mut conduction: Vec<(f32, f32)> = Vec::new();
@@ -7228,7 +7316,12 @@ pub fn start_wave(&mut self) {
                     if enemy.hp <= 0 || !br.overlaps(enemy.rect) {
                         continue;
                     }
-                    hits.push((index, bullet.damage));
+                    // 抗性 is read per body, not per gun: the same round
+                    // hits this floor's machines differently than the last.
+                    let scaled = (bullet.damage as f32
+                        * enemy.affinity().damage(bullet.element))
+                    .round() as i32;
+                    hits.push((index, scaled.max(1), bullet.element, bullet.potency));
                     bursts.push((bullet.x, bullet.y, 4, Fx::Fracture));
                     if wet_street && electric {
                         conduction.push((bullet.x, bullet.y));
@@ -7264,13 +7357,35 @@ pub fn start_wave(&mut self) {
             }
         }
 
-        for (index, damage) in hits {
+        for (index, damage, element, potency) in hits {
             let enemy = &mut self.enemies[index];
             if enemy.hp <= 0 {
                 continue;
             }
+            let affinity = enemy.affinity();
             enemy.take_hit(damage);
             enemy.hit_flash = 0.08;
+            // 元素装药 lands after the damage: a body that dies to the shot
+            // never animates a status it did not live to feel.
+            if !element.is_none() && enemy.hp > 0 {
+                let scale = affinity.status_scale(element);
+                let ex = enemy.rect.x + enemy.rect.w * 0.5;
+                let ey = enemy.rect.y + enemy.rect.h * 0.5;
+                if enemy.status.apply(element, damage, potency, scale, enemy.is_boss()) {
+                    bursts.push((ex, ey, 12, Fx::Hail));
+                }
+                if element == Element::Thermal {
+                    bursts.push((ex, ey, 3, Fx::Scorch));
+                }
+                if element == Element::Shock {
+                    // The trigger is pushed back before the arc jumps, so a
+                    // shocked body visibly holds its fire for a beat.
+                    enemy.fire_timer = enemy.fire_timer.max(0.5 * scale);
+                    if !affinity.grounded(element) {
+                        arcs.push((ex, ey, damage, index));
+                    }
+                }
+            }
             // 震爆弹头: hits make room.  Bosses hold their ground, and elites
             // only give half, so the perk never turns a boss into a punching
             // bag the player can walk away from.
@@ -7291,6 +7406,51 @@ pub fn start_wave(&mut self) {
                 // The body travels on to `resolve_kill`, which needs its kind
                 // and affix to know what to leave behind.
                 killed.push(enemy.clone());
+            }
+        }
+
+        // 弧光: one arc per shocked body, to the two nearest neighbours.  The
+        // body that took the shot is skipped and a warded neighbour grounds
+        // the arc, which is the one reason the card's 被抗 tag matters.
+        for (x, y, damage, source) in arcs {
+            let mut near: Vec<(usize, f32)> = self
+                .enemies
+                .iter()
+                .enumerate()
+                .filter(|(index, enemy)| *index != source && enemy.hp > 0)
+                .filter_map(|(index, enemy)| {
+                    let ex = enemy.rect.x + enemy.rect.w * 0.5;
+                    let ey = enemy.rect.y + enemy.rect.h * 0.5;
+                    let d = (ex - x).hypot(ey - y);
+                    if d < CHAIN_RADIUS {
+                        Some((index, d))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            near.sort_by(|a, b| a.1.total_cmp(&b.1));
+            for (index, _) in near.into_iter().take(CHAIN_TARGETS) {
+                let target = &mut self.enemies[index];
+                if target.hp <= 0 || target.affinity().grounded(Element::Shock) {
+                    continue;
+                }
+                let carried = (damage as f32
+                    * CHAIN_SHARE
+                    * target.affinity().damage(Element::Shock))
+                .round() as i32;
+                target.take_hit(carried.max(1));
+                target.hit_flash = 0.08;
+                target.status.apply(Element::Shock, carried, 0, 0.6, target.is_boss());
+                let tx = target.rect.x + target.rect.w * 0.5;
+                let ty = target.rect.y + target.rect.h * 0.5;
+                bursts.push((tx, ty, 6, Fx::Chain));
+                if target.hp <= 0 {
+                    if target.is_boss() {
+                        target.death_t = BOSS_DEATH_TIME;
+                    }
+                    killed.push(target.clone());
+                }
             }
         }
 
@@ -7647,6 +7807,9 @@ pub fn start_wave(&mut self) {
         }
     }
 
+    /// A plain round: hostile fire, elite bursts and every call site that has
+    /// no load to carry.  Kept as its own name so those sites never have to
+    /// spell out `Element::None, 0`.
     fn spawn_bullet(
         &mut self,
         x: f32,
@@ -7657,6 +7820,34 @@ pub fn start_wave(&mut self) {
         damage: i32,
         style: u8,
         pierce: u8,
+    ) {
+        self.spawn_loaded_bullet(
+            x,
+            y,
+            vx,
+            vy,
+            friendly,
+            damage,
+            style,
+            pierce,
+            Element::None,
+            0,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_loaded_bullet(
+        &mut self,
+        x: f32,
+        y: f32,
+        vx: f32,
+        vy: f32,
+        friendly: bool,
+        damage: i32,
+        style: u8,
+        pierce: u8,
+        element: Element,
+        potency: u8,
     ) {
         if let Some(slot) = self.bullets.iter_mut().find(|bullet| !bullet.active) {
             *slot = Bullet {
@@ -7670,6 +7861,8 @@ pub fn start_wave(&mut self) {
                 damage,
                 style,
                 pierce,
+                element,
+                potency,
             };
             return;
         }
@@ -7685,6 +7878,8 @@ pub fn start_wave(&mut self) {
                 damage,
                 style,
                 pierce,
+                element,
+                potency,
             });
         }
     }
@@ -9251,6 +9446,213 @@ mod tests {
         assert_eq!(shot.style, WeaponKind::Ring.style());
     }
 
+    /// 一间只有主题 0 的房间：霓虹街巷，怕电、抗冰。
+    fn elemental_room() -> Game {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+        game.bullets.clear();
+        game.room_index = 0;
+        game.pickups.clear();
+        game
+    }
+
+    /// 一具站桩的靶子，扳机按住不发，免得测试里多出敌方子弹。
+    fn training_dummy(game: &mut Game, kind: EnemyKind, x: f32) -> usize {
+        let theme = game.room_theme();
+        let mut enemy = Enemy::new(kind, x, FLOOR_Y, theme);
+        enemy.hp = 100;
+        enemy.max_hp = 100;
+        enemy.fire_timer = 999.0;
+        enemy.spawn_fx = 0.0;
+        game.enemies.push(enemy);
+        game.enemies.len() - 1
+    }
+
+    fn element_shot(game: &mut Game, x: f32, y: f32, damage: i32, element: Element) {
+        game.bullets.push(Bullet {
+            active: true,
+            x,
+            y,
+            vx: 0.0,
+            vy: 0.0,
+            life: 4.0,
+            friendly: true,
+            damage,
+            style: 0,
+            pierce: 0,
+            element,
+            potency: 20,
+        });
+    }
+
+    #[test]
+    fn a_weakness_multiplies_the_shot() {
+        let mut game = elemental_room();
+        let index = training_dummy(&mut game, EnemyKind::Maw, 300.0);
+        let body = game.enemies[index].rect;
+        let (cx, cy) = (body.x + body.w * 0.5, body.y + body.h * 0.5);
+        element_shot(&mut game, cx, cy, 10, Element::Shock);
+        game.update_bullets(1.0 / 60.0);
+        assert_eq!(
+            game.enemies[index].hp, 85,
+            "a 10-damage shock round should land 15 on a body weak to it"
+        );
+
+        let index = training_dummy(&mut game, EnemyKind::Maw, 420.0);
+        let body = game.enemies[index].rect;
+        let (cx, cy) = (body.x + body.w * 0.5, body.y + body.h * 0.5);
+        element_shot(&mut game, cx, cy, 10, Element::Cryo);
+        game.update_bullets(1.0 / 60.0);
+        assert_eq!(
+            game.enemies[index].hp, 94,
+            "a 10-damage cryo round should land 6 on a body warded against it"
+        );
+    }
+
+    #[test]
+    fn a_plain_round_ignores_affinity() {
+        let mut game = elemental_room();
+        let index = training_dummy(&mut game, EnemyKind::Maw, 300.0);
+        let body = game.enemies[index].rect;
+        element_shot(&mut game, body.x + body.w * 0.5, body.y + body.h * 0.5, 10, Element::None);
+        game.update_bullets(1.0 / 60.0);
+        assert_eq!(game.enemies[index].hp, 90);
+        assert!(!game.enemies[index].status.frozen());
+        assert_eq!(game.enemies[index].status.burn_t, 0.0);
+    }
+
+    #[test]
+    fn a_burn_finishes_what_the_shot_started() {
+        let mut game = elemental_room();
+        let index = training_dummy(&mut game, EnemyKind::Maw, 300.0);
+        let body = game.enemies[index].rect;
+        element_shot(&mut game, body.x + body.w * 0.5, body.y + body.h * 0.5, 10, Element::Thermal);
+        game.update_bullets(1.0 / 60.0);
+        let after_hit = game.enemies[index].hp;
+        assert!(after_hit < 100);
+        // The body does not get shot again: the fire has to finish the job.
+        for _ in 0..(60 * 4) {
+            game.update_enemies(1.0 / 60.0);
+        }
+        assert!(
+            game.enemies[index].hp < after_hit,
+            "the burn never paid out after the shot"
+        );
+    }
+
+    #[test]
+    fn a_burn_can_be_the_killing_blow() {
+        let mut game = elemental_room();
+        let index = training_dummy(&mut game, EnemyKind::Maw, 300.0);
+        game.enemies[index].hp = 2;
+        // The fire is already on the body; no further hit lands.  The kill has
+        // to come out of the burn tick and pay out through `resolve_kill`.
+        game.enemies[index].status.apply(Element::Thermal, 12, 20, 1.0, false);
+        let kills = game.kills;
+        for _ in 0..(60 * 5) {
+            game.update_enemies(1.0 / 60.0);
+        }
+        assert!(
+            game.kills > kills,
+            "a body left burning at two cells never died to the fire"
+        );
+    }
+
+    #[test]
+    fn a_frozen_body_does_not_walk() {
+        let mut game = elemental_room();
+        game.player.rect.x = 100.0;
+        let index = training_dummy(&mut game, EnemyKind::Cleaner, 420.0);
+        game.enemies[index].status.freeze = 0.4;
+        let before = game.enemies[index].rect.x;
+        game.update_enemies(0.1);
+        assert_eq!(
+            game.enemies[index].rect.x, before,
+            "an enemy walked while frozen solid"
+        );
+        // Once the ice runs out it moves again on the next frame.
+        for _ in 0..8 {
+            game.update_enemies(0.1);
+        }
+        assert!(
+            game.enemies[index].rect.x != before,
+            "the body never thawed"
+        );
+    }
+
+    #[test]
+    fn chill_slows_the_walk_without_stopping_it() {
+        let mut game = elemental_room();
+        game.player.rect.x = 100.0;
+        let fast = training_dummy(&mut game, EnemyKind::Cleaner, 620.0);
+        let chilled = training_dummy(&mut game, EnemyKind::Cleaner, 700.0);
+        game.enemies[chilled].status.chill = 1.0;
+        let start_fast = game.enemies[fast].rect.x;
+        let start_slow = game.enemies[chilled].rect.x;
+        game.update_enemies(0.1);
+        let moved_fast = start_fast - game.enemies[fast].rect.x;
+        let moved_slow = start_slow - game.enemies[chilled].rect.x;
+        assert!(moved_fast > 0.0 && moved_slow > 0.0);
+        assert!(
+            moved_slow < moved_fast,
+            "chill did not slow the walk: {moved_slow} vs {moved_fast}"
+        );
+    }
+
+    #[test]
+    fn shock_arcs_to_a_neighbour_once() {
+        let mut game = elemental_room();
+        let first = training_dummy(&mut game, EnemyKind::Maw, 300.0);
+        let second = training_dummy(&mut game, EnemyKind::Maw, 360.0);
+        let body = game.enemies[first].rect;
+        element_shot(&mut game, body.x + body.w * 0.5, body.y + body.h * 0.5, 12, Element::Shock);
+        game.update_bullets(1.0 / 60.0);
+        assert!(
+            game.enemies[second].hp < 100,
+            "the arc never reached the body standing next to the target"
+        );
+    }
+
+    #[test]
+    fn a_warded_body_grounds_the_arc() {
+        let mut game = elemental_room();
+        // Theme 1 (缓存废区) is warded against 弧光: the same pair of bodies
+        // should take the direct hit and nothing else.
+        game.room_index = 1;
+        let first = training_dummy(&mut game, EnemyKind::Maw, 300.0);
+        let second = training_dummy(&mut game, EnemyKind::Maw, 360.0);
+        let body = game.enemies[first].rect;
+        element_shot(&mut game, body.x + body.w * 0.5, body.y + body.h * 0.5, 12, Element::Shock);
+        game.update_bullets(1.0 / 60.0);
+        assert_eq!(
+            game.enemies[second].hp, 100,
+            "an arc jumped inside a room that grounds it"
+        );
+    }
+
+    #[test]
+    fn the_room_reports_what_it_is_weak_to() {
+        let mut game = elemental_room();
+        assert_eq!(game.room_affinity().weak, Element::Shock);
+        assert!(game.room_affinity().note().contains("弱点"));
+        // The room's answer has to follow the room number, not the enemy.
+        game.room_index = 2;
+        assert_eq!(game.room_affinity().weak, Element::Cryo);
+        assert_eq!(game.room_affinity().ward, Element::Thermal);
+        // Two districts may share physics (both are wet), but two stops in a
+        // row never may: the player would fight the same answer twice.
+        for a in 0..THEME_COUNT {
+            let b = (a + 1) % THEME_COUNT;
+            let first = Affinity::of_theme(a);
+            let second = Affinity::of_theme(b);
+            assert!(
+                first.weak != second.weak || first.ward != second.ward,
+                "themes {a} and {b} are the same fight"
+            );
+        }
+    }
+
     #[test]
     fn every_monster_has_a_home() {
         for kind in EnemyKind::ALL {
@@ -9336,6 +9738,8 @@ mod tests {
             damage: 1,
             style: 0,
             pierce: 0,
+            element: Element::None,
+            potency: 0,
         };
         // A body ahead and above: the heading leans up, the speed holds.
         bend_toward(&mut shot, &[(200.0, 260.0)], 1.0 / 60.0);
@@ -9357,6 +9761,8 @@ mod tests {
             damage: 1,
             style: 0,
             pierce: 0,
+            element: Element::None,
+            potency: 0,
         };
         bend_toward(&mut behind, &[(-40.0, 200.0)], 1.0 / 60.0);
         assert!(behind.vx > 0.0 && behind.vy.abs() < 0.01);
