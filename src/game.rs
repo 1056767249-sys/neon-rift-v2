@@ -1000,6 +1000,110 @@ pub enum BoonFamily {
     Sprint,
 }
 
+/// A threshold inside a family.  Points come from the cards themselves, so a
+/// player who keeps picking the same family arrives here without spending
+/// anything extra — which is the point: a build should have a destination.
+#[derive(Clone, Copy, Debug)]
+pub struct Milestone {
+    /// Family points needed.
+    pub need: u32,
+    pub label: &'static str,
+    pub detail: &'static str,
+}
+
+/// Tier I at three points, tier II at seven.  A run hands out five to eight
+/// cards, so tier I is reachable by leaning on one family and tier II means
+/// committing to it outright.
+pub const FAMILY_STEPS: [u32; 2] = [3, 7];
+
+impl BoonFamily {
+    pub const ALL: [BoonFamily; 8] = [
+        BoonFamily::Power,
+        BoonFamily::Rapid,
+        BoonFamily::Split,
+        BoonFamily::Pierce,
+        BoonFamily::Crit,
+        BoonFamily::Leech,
+        BoonFamily::Aegis,
+        BoonFamily::Sprint,
+    ];
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BoonFamily::Power => "火力",
+            BoonFamily::Rapid => "射速",
+            BoonFamily::Split => "分裂",
+            BoonFamily::Pierce => "穿透",
+            BoonFamily::Crit => "暴击",
+            BoonFamily::Leech => "吸血",
+            BoonFamily::Aegis => "护盾",
+            BoonFamily::Sprint => "机动",
+        }
+    }
+
+    /// One hue per family, shared by the tier pips and the card footer so the
+    /// strip and the cards name the same thing in the same colour.
+    pub fn color(self) -> (u8, u8, u8) {
+        match self {
+            BoonFamily::Power => (255, 122, 92),
+            BoonFamily::Rapid => (255, 206, 92),
+            BoonFamily::Split => (150, 255, 140),
+            BoonFamily::Pierce => (122, 220, 255),
+            BoonFamily::Crit => (255, 122, 214),
+            BoonFamily::Leech => (214, 92, 255),
+            BoonFamily::Aegis => (122, 255, 206),
+            BoonFamily::Sprint => (255, 240, 122),
+        }
+    }
+
+    pub fn milestones(self) -> &'static [Milestone; 2] {
+        &MILESTONES[self.index()]
+    }
+}
+
+static MILESTONES: [[Milestone; 2]; 8] = [
+    [
+        Milestone { need: FAMILY_STEPS[0], label: "淬火弹芯", detail: "伤害 +15%" },
+        Milestone { need: FAMILY_STEPS[1], label: "震爆弹头", detail: "命中把敌人推开" },
+    ],
+    [
+        Milestone { need: FAMILY_STEPS[0], label: "过载线圈", detail: "冷却 -12%" },
+        Milestone { need: FAMILY_STEPS[1], label: "循环中断", detail: "12% 的射击不冷却" },
+    ],
+    [
+        Milestone { need: FAMILY_STEPS[0], label: "多膛并联", detail: "每次射击 +1 发" },
+        Milestone { need: FAMILY_STEPS[1], label: "聚束膛线", detail: "散布收窄 30%" },
+    ],
+    [
+        Milestone { need: FAMILY_STEPS[0], label: "穿甲芯", detail: "穿透 +1" },
+        Milestone { need: FAMILY_STEPS[1], label: "贯穿弹道", detail: "命中体积 +50%" },
+    ],
+    [
+        Milestone { need: FAMILY_STEPS[0], label: "鹰眼校准", detail: "暴击率 +8%" },
+        Milestone { need: FAMILY_STEPS[1], label: "致命收割", detail: "暴击伤害 2.5 倍" },
+    ],
+    [
+        Milestone { need: FAMILY_STEPS[0], label: "回收回路", detail: "回血间隔 -4 杀" },
+        Milestone { need: FAMILY_STEPS[1], label: "吞噬协议", detail: "击杀精英回 3 血" },
+    ],
+    [
+        Milestone { need: FAMILY_STEPS[0], label: "应激立场", detail: "破盾清空近身弹" },
+        Milestone { need: FAMILY_STEPS[1], label: "自愈镀层", detail: "每 9 秒回 1 护盾" },
+    ],
+    [
+        Milestone { need: FAMILY_STEPS[0], label: "轻量骨架", detail: "冲刺冷却 -25%" },
+        Milestone { need: FAMILY_STEPS[1], label: "破风", detail: "冲刺推开近身敌人" },
+    ],
+];
+
+
+impl BoonFamily {
+}
+
 /// One upgrade card: what it says, what it does, and how far it stacks.
 #[derive(Clone, Copy, Debug)]
 pub struct BoonSpec {
@@ -3144,6 +3248,8 @@ pub struct Game {
     pub shop_cursor: usize,
     /// Kills since the last Leech payout.
     pub kills_since_heal: u32,
+    /// Seconds toward the next 自愈镀层 shield cell.
+    pub shield_regen: f32,
     pub save: SaveData,
     dust_cd: f32,
     fx_tick: f32,
@@ -3241,6 +3347,7 @@ impl Game {
             shop: Vec::new(),
             shop_cursor: 0,
             kills_since_heal: 0,
+            shield_regen: 0.0,
             dust_cd: 0.0,
             fx_tick: 0.0,
             save,
@@ -3621,6 +3728,28 @@ impl Game {
         self.boons.iter().sum()
     }
 
+    /// How many milestones in this family are already paid for: 0, 1 or 2.
+    /// Every effect below reads this instead of comparing points inline, so a
+    /// threshold can be retuned in one place.
+    pub fn family_tier(&self, family: BoonFamily) -> u32 {
+        let points = self.boon_family(family);
+        family
+            .milestones()
+            .iter()
+            .filter(|step| points >= step.need as f32)
+            .count() as u32
+    }
+
+    /// The next milestone in this family, with the points it still wants.
+    pub fn family_next(&self, family: BoonFamily) -> Option<(&'static Milestone, u32)> {
+        let points = self.boon_family(family);
+        family
+            .milestones()
+            .iter()
+            .find(|step| points < step.need as f32)
+            .map(|step| (step, (step.need as f32 - points).ceil() as u32))
+    }
+
     fn roll_boons(&mut self) {
         let mut pool: Vec<BoonKind> = BoonKind::ALL
             .iter()
@@ -3643,14 +3772,32 @@ impl Game {
         if self.boons[index] >= kind.max() {
             return;
         }
+        let family = kind.family();
+        let tier_before = self.family_tier(family);
         self.boons[index] += 1;
-        if kind.family() == BoonFamily::Aegis {
+        if family == BoonFamily::Aegis {
             let gain = (2.0 * kind.potency()).round() as i32;
             self.player.shield_cap += gain;
             self.player.shield = (self.player.shield + gain).min(self.player.shield_cap);
         }
-        self.toast = format!("增幅：{} Lv{}", kind.label(), self.boons[index]);
-        self.toast_timer = 2.0;
+        let tier_after = self.family_tier(family);
+        if tier_after > tier_before {
+            // Crossing a threshold is the loudest thing a card can do, so it
+            // gets the banner instead of the usual per-level line.
+            let step = family.milestones()[(tier_after - 1) as usize];
+            self.toast = format!(
+                "{} 套装 {} · {}    {}",
+                family.label(),
+                if tier_after >= 2 { "II" } else { "I" },
+                step.label,
+                step.detail
+            );
+            self.toast_timer = 3.0;
+            self.shake = self.shake.max(3.0);
+        } else {
+            self.toast = format!("增幅：{} Lv{}", kind.label(), self.boons[index]);
+            self.toast_timer = 2.0;
+        }
         self.fx_burst(Fx::PickupLine, 320.0, 200.0, 10);
     }
 
@@ -4457,9 +4604,33 @@ impl Game {
 
         if input.dash && p.dash_cd <= 0.0 {
             p.dash_time = 0.18;
-            p.dash_cd = p.dash_cd_max;
+            let sprint_tier = self.family_tier(BoonFamily::Sprint);
+            p.dash_cd = if sprint_tier >= 1 {
+                p.dash_cd_max * 0.75
+            } else {
+                p.dash_cd_max
+            };
             p.invuln = p.invuln.max(0.18);
             p.vx = p.facing * 560.0;
+            // 破风: the dash lands as a shove.  Nothing takes damage — the perk
+            // buys space and interrupts a volley, which is what a dash is for.
+            if sprint_tier >= 2 {
+                let cx = p.rect.x + p.rect.w / 2.0;
+                for enemy in self.enemies.iter_mut() {
+                    if enemy.hp <= 0 || enemy.is_boss() {
+                        continue;
+                    }
+                    let ex = enemy.rect.x + enemy.rect.w / 2.0;
+                    if (ex - cx).abs() > 70.0 {
+                        continue;
+                    }
+                    let dir = if ex >= cx { 1.0 } else { -1.0 };
+                    let push = if enemy.elite { 22.0 } else { 40.0 };
+                    enemy.rect.x =
+                        (enemy.rect.x + dir * push).clamp(6.0, WORLD_W - enemy.rect.w - 6.0);
+                    enemy.fire_timer = enemy.fire_timer.max(0.6);
+                }
+            }
             self.fx_burst(
                 Fx::Blade,
                 p.rect.x + p.rect.w * 0.25,
@@ -4573,6 +4744,26 @@ impl Game {
             self.combo = 0;
         }
         self.shake = (self.shake - dt * 30.0).max(0.0);
+
+        // 自愈镀层: one cell back every nine seconds, but only a missing cell.
+        // The clock holds at zero when full so it cannot be banked.
+        if self.family_tier(BoonFamily::Aegis) >= 2 {
+            if self.player.shield < self.player.shield_cap {
+                self.shield_regen += dt;
+                if self.shield_regen >= 9.0 {
+                    self.shield_regen = 0.0;
+                    self.player.shield += 1;
+                    self.fx_burst(
+                        Fx::Echo,
+                        self.player.rect.x + self.player.rect.w / 2.0,
+                        self.player.rect.y + self.player.rect.h * 0.4,
+                        6,
+                    );
+                }
+            } else {
+                self.shield_regen = 0.0;
+            }
+        }
 
         self.update_enemies(dt);
         self.update_bullets(dt);
@@ -4709,14 +4900,36 @@ impl Game {
         let muzzle_y = p.rect.y + p.rect.h * 0.54 + by * 12.0 * ACTOR_SCALE;
 
         // The build is resolved here, per shot, so no buff needs a cached stat.
+        // Family tiers are read the same way: they are thresholds over the same
+        // points the family total already carries, never a second stack.
         let power = self.boon_family(BoonFamily::Power).round() as i32;
-        let base_damage = p.damage + weapon.damage_bonus() + power;
+        let power_tier = self.family_tier(BoonFamily::Power);
+        let mut base_damage = p.damage + weapon.damage_bonus() + power;
+        if power_tier >= 1 {
+            base_damage = (base_damage as f32 * 1.15).round() as i32;
+        }
         let crit_points = self.boon_family(BoonFamily::Crit);
-        let crit = crit_points > 0.0 && self.next_rand() < 0.12 * crit_points;
-        let damage = if crit { base_damage * 2 } else { base_damage };
-        let pierce = self.boon_family(BoonFamily::Pierce).round() as u8;
-        let split = self.boon_family(BoonFamily::Split).round() as u32;
-        let rapid = 0.86_f32.powf(self.boon_family(BoonFamily::Rapid));
+        let crit_tier = self.family_tier(BoonFamily::Crit);
+        let crit_chance = 0.12 * crit_points + if crit_tier >= 1 { 0.08 } else { 0.0 };
+        let crit = crit_points > 0.0 && self.next_rand() < crit_chance;
+        let crit_mult = if crit_tier >= 2 { 2.5 } else { 2.0 };
+        let damage = if crit {
+            (base_damage as f32 * crit_mult).round() as i32
+        } else {
+            base_damage
+        };
+        let pierce_tier = self.family_tier(BoonFamily::Pierce);
+        let pierce = self.boon_family(BoonFamily::Pierce).round() as u8
+            + if pierce_tier >= 1 { 1 } else { 0 };
+        let split_tier = self.family_tier(BoonFamily::Split);
+        let split = self.boon_family(BoonFamily::Split).round() as u32
+            + if split_tier >= 1 { 1 } else { 0 };
+        // Tier II swaps width for focus: the extra shots still fan out, they
+        // just stay near the crosshair instead of spraying the room.
+        let spread_step = if split_tier >= 2 { 0.07 } else { 0.10 };
+        let rapid_tier = self.family_tier(BoonFamily::Rapid);
+        let rapid = 0.86_f32.powf(self.boon_family(BoonFamily::Rapid))
+            * if rapid_tier >= 1 { 0.88 } else { 1.0 };
 
         for offset in weapon.offsets() {
             for k in 0..=split {
@@ -4725,7 +4938,7 @@ impl Game {
                 let spread = if split == 0 {
                     0.0
                 } else {
-                    (k as f32 - split as f32 / 2.0) * 0.10
+                    (k as f32 - split as f32 / 2.0) * spread_step
                 };
                 let angle = offset + spread;
                 let cos = angle.cos();
@@ -4745,7 +4958,14 @@ impl Game {
             }
         }
 
-        self.player.fire_cd = (weapon.cooldown() * rapid).max(0.05);
+        // 循环中断：one shot in eight costs nothing, so a maxed Rapid build
+        // reads as a stutter of free rounds rather than a flat cooldown cut.
+        let free = rapid_tier >= 2 && self.next_rand() < 0.12;
+        self.player.fire_cd = if free {
+            0.0
+        } else {
+            (weapon.cooldown() * rapid).max(0.05)
+        };
         self.player.recoil = 1.0;
         self.player.attack_time = 0.22;
         self.fx_burst(
@@ -4843,9 +5063,11 @@ impl Game {
 
         // Leech: kills trickle health back, more often at higher levels.
         let leech = self.boon_family(BoonFamily::Leech);
+        let leech_tier = self.family_tier(BoonFamily::Leech);
         if leech > 0.0 {
             self.kills_since_heal += 1;
-            let need = (16.0 - 3.0 * leech).max(4.0).round() as u32;
+            let discount = if leech_tier >= 1 { 4.0 } else { 0.0 };
+            let need = (16.0 - 3.0 * leech - discount).max(4.0).round() as u32;
             if self.kills_since_heal >= need {
                 self.kills_since_heal = 0;
                 if self.player.hp < self.player.max_hp {
@@ -4853,6 +5075,12 @@ impl Game {
                     self.fx_burst(Fx::Echo, x, y, 5);
                 }
             }
+        }
+        // 吞噬协议: an elite body is worth three heals at once, so the tier pays
+        // out exactly when the room just got quieter.
+        if leech_tier >= 2 && elite && self.player.hp < self.player.max_hp {
+            self.player.hp = (self.player.hp + 3).min(self.player.max_hp);
+            self.fx_burst(Fx::Echo, x, y, 12);
         }
         self.roll_drop(x, y, elite);
         self.roll_weapon_drop(x, y, elite);
@@ -5143,6 +5371,10 @@ impl Game {
         let mut killed: Vec<Enemy> = Vec::new();
         let mut conduction: Vec<(f32, f32)> = Vec::new();
         let mut player_hit = false;
+        // Two build milestones read once per frame instead of once per bullet.
+        let pierce_wide = self.family_tier(BoonFamily::Pierce) >= 2;
+        let knock = self.family_tier(BoonFamily::Power) >= 2;
+        let hero_x = player_rect.x + player_rect.w * 0.5;
         let wet_street = self.room_index % 7 == 0;
         let electric = matches!(
             self.weapon,
@@ -5187,7 +5419,11 @@ impl Game {
                 bullet.active = false;
                 continue;
             }
-            let br = Rect::new(bullet.x - 3.0, bullet.y - 3.0, 6.0, 6.0);
+            // 贯穿弹道: a pierce-tier shot swallows a wider slice of the body it
+            // crosses.  Only the player's shots grow — the same rect is what
+            // tests an enemy round against the hero.
+            let half = if bullet.friendly && pierce_wide { 4.5 } else { 3.0 };
+            let br = Rect::new(bullet.x - half, bullet.y - half, half * 2.0, half * 2.0);
             if bullet.friendly {
                 // Pierce: a shot spends one body per hit and keeps flying with
                 // whatever budget is left, so a long rifle can line up a row.
@@ -5243,6 +5479,19 @@ impl Game {
             }
             enemy.take_hit(damage);
             enemy.hit_flash = 0.08;
+            // 震爆弹头: hits make room.  Bosses hold their ground, and elites
+            // only give half, so the perk never turns a boss into a punching
+            // bag the player can walk away from.
+            if knock && !enemy.is_boss() {
+                let push = if enemy.elite { 13.0 } else { 26.0 };
+                let dir = if enemy.rect.x + enemy.rect.w * 0.5 >= hero_x {
+                    1.0
+                } else {
+                    -1.0
+                };
+                enemy.rect.x =
+                    (enemy.rect.x + dir * push).clamp(6.0, WORLD_W - enemy.rect.w - 6.0);
+            }
             if enemy.hp <= 0 {
                 if enemy.is_boss() {
                     enemy.death_t = BOSS_DEATH_TIME;
@@ -5433,6 +5682,7 @@ impl Game {
         if self.scene != Scene::Combat || self.player.invuln > 0.0 {
             return;
         }
+        let had_shield = self.player.shield;
         if self.player.shield > 0 {
             self.player.shield = (self.player.shield - amount).max(0);
             self.shake = self.shake.max(6.0);
@@ -5441,6 +5691,28 @@ impl Game {
             self.no_hit = false;
             self.trial_hit_taken = true;
             self.shake = self.shake.max(9.0);
+        }
+        // 应激立场: the moment the last cell goes, the burst throws the incoming
+        // fire away.  It only fires on a break, never on a hit that lands on
+        // bare health, so the tier reads as "shield did its job".
+        if had_shield > 0 && self.player.shield == 0 && self.family_tier(BoonFamily::Aegis) >= 1 {
+            let cx = self.player.rect.x + self.player.rect.w / 2.0;
+            let cy = self.player.rect.y + self.player.rect.h / 2.0;
+            let mut cleared = 0;
+            for bullet in self.bullets.iter_mut() {
+                if !bullet.active || bullet.friendly {
+                    continue;
+                }
+                let dx = bullet.x - cx;
+                let dy = bullet.y - cy;
+                if dx * dx + dy * dy < 160.0 * 160.0 {
+                    bullet.active = false;
+                    cleared += 1;
+                }
+            }
+            if cleared > 0 {
+                self.fx_burst(Fx::Chain, cx, cy, 18);
+            }
         }
         // A little more breathing room after a hit: on a 640 px screen with a
         // pack crowding in, 0.75 s could expire while the hero was still inside
@@ -7519,6 +7791,199 @@ mod tests {
         promised.sort_by_key(|affix| affix.index());
         fielded.sort_by_key(|affix| affix.index());
         assert_eq!(fielded, promised, "the room delivers what the card sold");
+    }
+
+    // ---- 增幅族里程碑 ----
+
+    #[test]
+    fn a_family_opens_its_two_tiers_at_three_and_seven_points() {
+        let mut game = Game::new(SaveData::default());
+        assert_eq!(game.family_tier(BoonFamily::Power), 0);
+        // 弹芯超载 is worth one point a level.
+        game.boons[BoonKind::Overcharge.index()] = 2;
+        assert_eq!(game.family_tier(BoonFamily::Power), 0, "two points is short");
+        assert_eq!(game.family_next(BoonFamily::Power).unwrap().0.need, 3);
+
+        game.boons[BoonKind::Overcharge.index()] = 3;
+        assert_eq!(game.family_tier(BoonFamily::Power), 1);
+
+        // 钨钢弹芯 pays half a point, so five levels on top of a maxed 弹芯超载
+        // finish the second step.
+        game.boons[BoonKind::Overcharge.index()] = 5;
+        game.boons[BoonKind::Tungsten.index()] = 4;
+        assert_eq!(game.family_tier(BoonFamily::Power), 2);
+        assert!(game.family_next(BoonFamily::Power).is_none());
+    }
+
+    #[test]
+    fn every_family_has_two_milestones_in_order() {
+        for family in BoonFamily::ALL {
+            let steps = family.milestones();
+            assert_eq!(steps[0].need, FAMILY_STEPS[0]);
+            assert_eq!(steps[1].need, FAMILY_STEPS[1]);
+            assert!(!family.label().is_empty());
+            assert!(!steps[0].label.is_empty() && !steps[1].label.is_empty());
+            assert_ne!(steps[0].label, steps[1].label);
+        }
+    }
+
+    #[test]
+    fn split_tier_fires_one_more_round() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+        game.bullets.clear();
+        game.player.fire_cd = 0.0;
+        game.fire_weapon(InputState {
+            fire: true,
+            right: true,
+            ..InputState::default()
+        });
+        let plain = game.bullets.iter().filter(|bullet| bullet.active).count();
+        assert_eq!(plain, 1, "a pulse pistol fires one round");
+
+        game.bullets.clear();
+        // 分裂矩阵: three levels, one point each — that is both the three points
+        // of spread and the tier that adds one more body.
+        game.boons[BoonKind::SplitMatrix.index()] = 3;
+        game.player.fire_cd = 0.0;
+        game.fire_weapon(InputState {
+            fire: true,
+            right: true,
+            ..InputState::default()
+        });
+        let split = game.bullets.iter().filter(|bullet| bullet.active).count();
+        assert_eq!(
+            split,
+            plain + 3 /* points */ + 1, /* 多膛并联 */
+            "多膛并联 adds a body on top of what the points already buy"
+        );
+    }
+
+    #[test]
+    fn pierce_tier_buys_an_extra_body() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.bullets.clear();
+        game.boons[BoonKind::PierceProtocol.index()] = 3;
+        game.player.fire_cd = 0.0;
+        game.fire_weapon(InputState {
+            fire: true,
+            right: true,
+            ..InputState::default()
+        });
+        let shot = game.bullets.iter().find(|bullet| bullet.active).unwrap();
+        assert_eq!(shot.pierce, 4, "three points of pierce, plus the tier");
+    }
+
+    #[test]
+    fn power_tier_shoves_the_body_it_hits() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+        game.bullets.clear();
+        // Seven points: both 火力 steps are open.
+        game.boons[BoonKind::Overcharge.index()] = 5;
+        game.boons[BoonKind::Tungsten.index()] = 4;
+        game.enemies.push(Enemy::new(EnemyKind::Cleaner, 300.0, FLOOR_Y));
+        let before = game.enemies[0].rect.x;
+        // Aim from the hero's left so the shot travels right and the body is
+        // pushed away from the hero, not toward it.
+        game.spawn_bullet(230.0, game.enemies[0].rect.y + 10.0, 420.0, 0.0, true, 1, 0, 0);
+        for _ in 0..10 {
+            game.update(1.0 / 60.0, InputState::default());
+        }
+        assert!(
+            game.enemies[0].rect.x > before,
+            "震爆弹头 should push the body away, {} -> {}",
+            before,
+            game.enemies[0].rect.x
+        );
+    }
+
+    #[test]
+    fn aegis_tier_regrows_one_cell_every_nine_seconds() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.boons[BoonKind::ShieldMatrix.index()] = 4;
+        game.boons[BoonKind::EnergyBarrier.index()] = 3;
+        assert_eq!(game.family_tier(BoonFamily::Aegis), 2, "seven points");
+        game.player.shield = 0;
+        game.player.hp = game.player.max_hp;
+        for _ in 0..600 {
+            // Keep the room empty: this test is about the clock, not a fight.
+            game.enemies.clear();
+            game.update(1.0 / 60.0, InputState::default());
+        }
+        assert_eq!(game.player.shield, 1, "ten seconds, one cell back");
+    }
+
+    #[test]
+    fn aegis_tier_clears_the_volley_when_the_shield_breaks() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+        game.boons[BoonKind::ShieldMatrix.index()] = 3;
+        game.player.shield = 1;
+        game.player.invuln = 0.0;
+        // One round about to land, well inside the 160 px sweep.
+        game.bullets.clear();
+        game.spawn_bullet(
+            game.player.rect.x + 30.0,
+            game.player.rect.y + 10.0,
+            -80.0,
+            0.0,
+            false,
+            1,
+            0,
+            0,
+        );
+        game.damage_player(1);
+        assert_eq!(game.player.shield, 0);
+        assert!(
+            !game.bullets.iter().any(|bullet| bullet.active && !bullet.friendly),
+            "应激立场 should have swept the incoming fire"
+        );
+    }
+
+    #[test]
+    fn sprint_tier_cuts_the_dash_cooldown() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        let base = game.player.dash_cd_max;
+        game.boons[BoonKind::SprintFrame.index()] = 3;
+        game.player.dash_cd = 0.0;
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                dash: true,
+                right: true,
+                ..InputState::default()
+            },
+        );
+        let set = game.player.dash_cd + 1.0 / 60.0;
+        assert!(
+            (set - base * 0.75).abs() < 0.02,
+            "轻量骨架 should set {} instead of {}",
+            base * 0.75,
+            set
+        );
+    }
+
+    #[test]
+    fn crossing_a_threshold_announces_the_milestone() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.apply_boon(BoonKind::Overcharge);
+        game.apply_boon(BoonKind::Overcharge);
+        assert!(game.toast.contains("增幅"), "two points is a normal level");
+        game.apply_boon(BoonKind::Overcharge);
+        assert!(
+            game.toast.contains("火力 套装"),
+            "the third point unlocks 淬火弹芯, got {:?}",
+            game.toast
+        );
+        assert!(game.toast.contains("淬火弹芯"));
     }
 
 }

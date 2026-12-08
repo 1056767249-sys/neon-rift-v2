@@ -18,7 +18,8 @@ mod widgets;
 use game::{
     gate_rect, BoonFamily, BoonKind, BossKind, BossOmen, Enemy, EnemyKind, Game, InputState,
     NodeKind, Panel, Scene, WeaponKind, BOSS_BREAK_TIME, BOSS_POSE_TIME, BOSS_VARIANT_COUNT,
-    MAX_ROOMS_PER_RUN, NODE_COUNT, ROOM_COUNT, SCREEN_H, SCREEN_W, WAVE_SIZE, WORLD_W,
+    FAMILY_STEPS, MAX_ROOMS_PER_RUN, NODE_COUNT, ROOM_COUNT, SCREEN_H, SCREEN_W, WAVE_SIZE,
+    WORLD_W,
 };
 use particles::{Fx, LAYER_BACK, LAYER_FRONT, LAYER_UI};
 use gizlet_device_input::{Button, Input};
@@ -1074,7 +1075,44 @@ unsafe fn draw_boon_choice(game: &Game) {
 
         fill_rect(x + 18.0, card_y + 142.0, cw - 36.0, 1.0, tint(GRID, 200));
         text_centered(kind.detail(), x + cw * 0.5, (card_y + 152.0) as i32, 12, TEXT);
-        text_centered(kind.flavour(), x + cw * 0.5, (card_y + 170.0) as i32, 12, tint(MUTED, 190));
+
+        // 族进度：这张卡属于哪一族、那一族已经堆了多少点、下一道门槛还差
+        // 多少。行宽只有 124 px，所以解锁消息单独占风味那一行，用短箭头写法。
+        let family = kind.family();
+        let (fr, fg, fb) = family.color();
+        let fam_color = Color { r: fr, g: fg, b: fb, a: 255 };
+        let points = game.boon_family(family);
+        let progress = match game.family_next(family) {
+            Some((step, _)) => format!("{} {}/{}", family.label(), points as u32, step.need),
+            None => format!("{} 满阶", family.label()),
+        };
+        text_centered(
+            &progress,
+            x + cw * 0.5,
+            (card_y + 170.0) as i32,
+            12,
+            tint(fam_color, 205),
+        );
+        let unlock = family
+            .milestones()
+            .iter()
+            .find(|step| points < step.need as f32 && points + kind.potency() >= step.need as f32);
+        match unlock {
+            Some(step) => text_centered(
+                &format!("解锁{}", step.label),
+                x + cw * 0.5,
+                (card_y + 186.0) as i32,
+                12,
+                fam_color,
+            ),
+            None => text_centered(
+                kind.flavour(),
+                x + cw * 0.5,
+                (card_y + 186.0) as i32,
+                12,
+                tint(MUTED, 175),
+            ),
+        }
 
         // 卡片底部永远留一条按钮带：选中的那张才写下按键，别的留空，
         // 这样三张卡的内容区高度一致，切换选择时文字不会跳。
@@ -1706,14 +1744,49 @@ unsafe fn draw_paused(game: &Game) {
         ),
         ("击杀", game.kills.to_string()),
         ("最高连击", format!("×{}", game.best_combo)),
-        ("增幅", format!("{} 层", game.boon_total())),
         ("数据币", game.coins.to_string()),
         ("粒子", if game.save.fx_lite { "精简" } else { "完整" }.to_string()),
     ];
     let lx = px + 22.0;
     let lw = pw - 44.0;
     for (i, (label, value)) in rows.iter().enumerate() {
-        widgets::stat_row(lx, py + 76.0 + i as f32 * 23.0, lw, label, value, TEXT);
+        widgets::stat_row(lx, py + 76.0 + i as f32 * 21.0, lw, label, value, TEXT);
+    }
+
+    // 套装进度：八族各两格，亮起来的那格就是已经生效的门槛。放在暂停面板
+    // 是因为它是"我现在是一套什么构筑"，不是战斗中要一直盯着的东西。
+    let cell = (pw - 44.0) / 8.0;
+    let gy = py + 240.0;
+    fill_rect(lx, gy - 12.0, lw, 1.0, tint(GRID, 190));
+    for (i, family) in BoonFamily::ALL.iter().enumerate() {
+        let cx = lx + cell * (i as f32 + 0.5);
+        let (r, g, b) = family.color();
+        let color = Color { r, g, b, a: 255 };
+        let tier = game.family_tier(*family);
+        let points = game.boon_family(*family);
+        for k in 0..2usize {
+            let bx = cx - 10.0 + k as f32 * 12.0;
+            let lit = points >= FAMILY_STEPS[k] as f32;
+            fill_rect(bx, gy, 9.0, 8.0, if lit { color } else { tint(GRID, 205) });
+            outline_rect(
+                bx,
+                gy,
+                9.0,
+                8.0,
+                tint(color, if lit { 210 } else { 95 }),
+            );
+        }
+        text_centered(
+            family.label(),
+            cx,
+            (gy + 12.0) as i32,
+            12,
+            if tier > 0 {
+                tint(color, 235)
+            } else {
+                tint(MUTED, 190)
+            },
+        );
     }
 
     let hint_y = py + ph - 56.0;
@@ -2377,8 +2450,11 @@ fn main() {
                 game.preview_room(index.min(ROOM_COUNT - 1));
                 game.kills = 7;
                 game.best_combo = 9;
-                game.boons[BoonKind::Power.index()] = 2;
+                game.boons[BoonKind::Power.index()] = 3;
+                game.boons[BoonKind::Tungsten.index()] = 4;
                 game.boons[BoonKind::Rapid.index()] = 1;
+                game.boons[BoonKind::SplitMatrix.index()] = 2;
+                game.boons[BoonKind::ShieldMatrix.index()] = 3;
                 game.coins = 21;
                 game.scene = Scene::Paused;
             }
@@ -2586,9 +2662,17 @@ fn main() {
                 game.rooms_cleared = 1;
                 game.boons[BoonKind::Power.index()] = 2;
                 game.boons[BoonKind::Rapid.index()] = 1;
+                game.boons[BoonKind::SplitMatrix.index()] = 2;
                 // 钉死节点类型：这条路线是抽的，截图不能靠运气。
                 game.route[1] = NodeKind::Boon;
                 game.load_node(1);
+                // 三张卡各演一种族进度：跨门槛、差一点、刚起步。
+                game.boon_choices = vec![
+                    BoonKind::Overcharge,
+                    BoonKind::SplitMatrix,
+                    BoonKind::PierceProtocol,
+                ];
+                game.boon_cursor = 0;
                 game.toast.clear();
                 game.toast_timer = 0.0;
                 game.player.rect.x = 300.0;

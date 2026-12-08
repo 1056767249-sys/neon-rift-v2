@@ -122,6 +122,11 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   pierce, crit, leech, shield and move speed.  Every card carries its own potency and stack cap,
   so a half-strength card that stacks five times and a double-strength card that stacks twice
   are different builds.  Cards are picked three-at-a-time at 增幅节点.
+- Every family has two milestones: three points in it opens the first, seven the second.  They are
+  not extra cards - they are what the points were already worth, paid out as a rule change
+  (淬火弹芯 damage, 多膛并联 an extra body, 应激立场 sweeping the volley when the shield breaks,
+  破风 turning a dash into a shove).  The 增幅 cards print their family progress and call out the
+  unlock before you commit, and the pause board keeps all eight pips on one row.
 - Two currencies: 数据币 (per-run, spent at 补给站) and 残响 (permanent, spent at the 天赋 terminal).
 - Floor loot: 能量垫, 晶核, 数据卡, 急救包, 护盾电池 and 熔核, all of it off a body, with a short
   magnet radius.
