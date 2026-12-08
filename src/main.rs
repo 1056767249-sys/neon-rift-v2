@@ -825,7 +825,7 @@ unsafe fn draw_hud(game: &Game) {
         Color { r: ar, g: ag, b: ab, a: 255 },
     );
     widgets::key_hint(wx, 455.0, "B", "射击", HUD_TEXT, tint(CYAN, 215));
-    widgets::key_hint(wx + 56.0, 455.0, "A", "跳跃", HUD_TEXT, tint(CYAN, 215));
+    widgets::key_hint(wx + 62.0, 455.0, "A", "跳跃", HUD_TEXT, tint(CYAN, 215));
 
     if game.gate_open {
         let near_gate = game.player.rect.x + game.player.rect.w > gate_rect().x - 72.0;
@@ -1083,9 +1083,9 @@ unsafe fn draw_chapter_card(game: &Game) {
         + 72.0;
     let x = 320.0 - w * 0.5;
     // 画面上三分之一：脚下那块地是唯一不能挡的东西，怪从哪边来全靠看得见。
-    // 有首领血条的那一房，血条和让位后的 toast 占掉了 76..130，卡片再往下
-    // 挪 14 px，三者才不会叠成一团。
-    let y = if game.boss_enemy().is_some() { 116.0 } else { 100.0 };
+    // 有首领血条的那一房，血条 76..104、让位后的 toast 108..130，卡片
+    // 必须整块让到 136 以下，否则那三条黄字会压在标题上。
+    let y = if game.boss_enemy().is_some() { 136.0 } else { 104.0 };
 
     widgets::slab(x, y, w, 78.0, tint(DARK, a(214.0)));
     widgets::outline_slab(x, y, w, 78.0, tint(CYAN, a(170.0)));
