@@ -15,9 +15,9 @@ mod ui_atlas;
 mod vendor_frames;
 
 use game::{
-    gate_rect, BoonFamily, BoonKind, BossKind, Enemy, EnemyKind, Game, InputState, NodeKind, Panel,
-    Scene, WeaponKind, BOSS_BREAK_TIME, BOSS_POSE_TIME, BOSS_VARIANT_COUNT, MAX_ROOMS_PER_RUN,
-    NODE_COUNT, ROOM_COUNT, SCREEN_H, SCREEN_W, WAVE_SIZE, WORLD_W,
+    gate_rect, BoonFamily, BoonKind, BossKind, BossOmen, Enemy, EnemyKind, Game, InputState,
+    NodeKind, Panel, Scene, WeaponKind, BOSS_BREAK_TIME, BOSS_POSE_TIME, BOSS_VARIANT_COUNT,
+    MAX_ROOMS_PER_RUN, NODE_COUNT, ROOM_COUNT, SCREEN_H, SCREEN_W, WAVE_SIZE, WORLD_W,
 };
 use particles::{Fx, LAYER_BACK, LAYER_FRONT, LAYER_UI};
 use gizlet_device_input::{Button, Input};
@@ -373,6 +373,14 @@ unsafe fn draw_boss_gauge(game: &Game) {
     let tag = format!("样式 {:03}/{}", enemy.boss_variant + 1, BOSS_VARIANT_COUNT);
     let tw = text_width(&tag, 12) as i32;
     text(&tag, (x + w) as i32 - tw - 8, 74, 12, tint(MUTED, 215));
+    // The omen sits beside the palette tag: both answer "which fight is this",
+    // and both were already named at the shelter, so the player arrives with
+    // the words the gauge repeats.
+    let (or_, og, ob) = game.boss_omen.color();
+    let omen_color = Color { r: or_, g: og, b: ob, a: 255 };
+    let omen = game.boss_omen.label();
+    let ow = text_width(omen, 12) as i32;
+    text(omen, (x + w) as i32 - tw - ow - 26, 74, 12, omen_color);
 
     let bar_x = x + 8.0;
     let bar_y = y + 19.0;
@@ -1395,13 +1403,15 @@ unsafe fn draw_route(game: &Game) {
     // 菱形而不是方块：方块在这个界面里已经被节点格子占用了，菱形读起来
     // 是“标记”，不会被误认成又一个节点。
     raylib_sys::DrawPoly(Vec2 { x: 95.0, y: 372.0 }, 4, 4.6, 0.0, boss_color);
-    text(
-        &format!("终点 · 首领 {}", game.boss.label()),
-        108,
-        366,
-        12,
-        boss_color,
-    );
+    let boss_line = format!("终点 · 首领 {}", game.boss.label());
+    text(&boss_line, 108, 366, 12, boss_color);
+    // 预兆 is part of the promise, not a surprise: the last fork is chosen
+    // with this line in view.
+    let (or_, og, ob) = game.boss_omen.color();
+    let omen_color = Color { r: or_, g: og, b: ob, a: 255 };
+    let ox = 108 + text_width(&boss_line, 12) as i32 + 14;
+    text("·", ox, 366, 12, tint(MUTED, 200));
+    text(game.boss_omen.label(), ox + 12, 366, 12, omen_color);
     let hint = "←/→ 选择    A 确认";
     let hint_w = text_width(hint, 12);
     text(hint, 548 - hint_w as i32, 366, 12, tint(MUTED, 225));
@@ -2302,6 +2312,37 @@ fn main() {
                 } else {
                     game.toast.clear();
                     game.toast_timer = 0.0;
+                }
+            }
+            "bossomen" => {
+                // 群鸦: the gauge names the omen, and the floor shows what the
+                // word means - bodies that arrive on their own clock while the
+                // script is busy doing something else.
+                game.start_run();
+                game.boss = BossKind::Crown;
+                game.boss_omen = BossOmen::Swarm;
+                game.boss_variant = (7 * 47 + 11) % BOSS_VARIANT_COUNT;
+                game.route_chosen[NODE_COUNT - 1] = true;
+                game.route[NODE_COUNT - 1] = NodeKind::Boss;
+                game.coins = 40;
+                game.kills = 51;
+                game.boons[BoonKind::Power.index()] = 2;
+                game.load_node(NODE_COUNT - 1);
+                game.camera_x = SCREEN_W as f32 * 0.82;
+                game.player.rect.x = 760.0;
+                game.player.rect.y = 424.0 - game.player.rect.h;
+                if let Some(boss) = game.enemies.iter_mut().find(|enemy| enemy.is_boss()) {
+                    boss.spawn_fx = 0.0;
+                    boss.hp = boss.max_hp * 2 / 3;
+                    boss.fire_timer = 1.4;
+                }
+                for (kind, x) in [(EnemyKind::Maw, 700.0), (EnemyKind::Drone, 980.0)] {
+                    let floor = if kind.is_flying() { 318.0 } else { 424.0 };
+                    let mut add = Enemy::new(kind, x, floor);
+                    add.spawn_fx = 0.0;
+                    add.fire_timer = 1.3;
+                    add.phase = 0.6;
+                    game.enemies.push(add);
                 }
             }
             "palette" => {

@@ -2002,6 +2002,66 @@ pub fn squad_marks(enemies: &[Enemy]) -> String {
         .join("/")
 }
 
+/// Four omens, one per run, hung on the finale.
+///
+/// The boss already had five scripts and 233 palettes, but those are the same
+/// fight every time: the run's last door was the one door with nothing to
+/// prepare for.  An omen is the run's weather - dealt with the plan, written
+/// on the shelter board and the route footer, and it changes what the last
+/// fight asks of the player rather than how fat its health bar is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BossOmen {
+    /// 疾行: the script comes around sooner.
+    Swift,
+    /// 回响: every pattern lands twice, a beat apart.
+    Echo,
+    /// 群鸦: a body walks in on its own timer.
+    Swarm,
+    /// 游走: the boss stops holding its patch and follows the player.
+    Roam,
+}
+
+impl BossOmen {
+    pub const ALL: [BossOmen; 4] = [
+        BossOmen::Swift,
+        BossOmen::Echo,
+        BossOmen::Swarm,
+        BossOmen::Roam,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BossOmen::Swift => "疾行",
+            BossOmen::Echo => "回响",
+            BossOmen::Swarm => "群鸦",
+            BossOmen::Roam => "游走",
+        }
+    }
+
+    /// What the omen changes, short enough for the arrival toast.  Like the
+    /// elite notes, it says the habit being punished instead of repeating the
+    /// label.
+    pub fn note(self) -> &'static str {
+        match self {
+            BossOmen::Swift => "弹幕来得更快",
+            BossOmen::Echo => "每套弹幕来两次",
+            BossOmen::Swarm => "每八秒走进一个随从",
+            BossOmen::Roam => "不再守原位，会跟过来",
+        }
+    }
+
+    /// Colour of this omen's chip.  The finale's panel is near black, so every
+    /// one of these has to carry its own light.
+    pub fn color(self) -> (u8, u8, u8) {
+        match self {
+            BossOmen::Swift => (255, 206, 88),
+            BossOmen::Echo => (112, 214, 255),
+            BossOmen::Swarm => (198, 152, 255),
+            BossOmen::Roam => (120, 236, 190),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Enemy {
     pub kind: EnemyKind,
@@ -2023,6 +2083,13 @@ pub struct Enemy {
     pub boss_break: f32,
     /// Whether that roar has already happened, so it never repeats.
     pub boss_broken: bool,
+    /// Countdown to a 群鸦 summon, and how many bodies it has called so far
+    /// (the count decides which side and which kind comes next).
+    pub omen_clock: f32,
+    pub omen_spawns: u32,
+    /// True while a 回响 second volley is still owed, so the delay is spent
+    /// once per pattern rather than looping.
+    pub echo_wait: bool,
     pub rect: Rect,
     pub hp: i32,
     pub max_hp: i32,
@@ -2063,6 +2130,9 @@ impl Enemy {
             death_t: 0.0,
             boss_break: 0.0,
             boss_broken: false,
+            omen_clock: OMEN_SWARM_FIRST,
+            omen_spawns: 0,
+            echo_wait: false,
             rect: Rect::new(x, floor_y - h - lift, w, h),
             hp,
             max_hp: hp,
@@ -2145,6 +2215,7 @@ fn boss_step(
     boss: BossKind,
     player: &Player,
     dt: f32,
+    omen: BossOmen,
     spawns: &mut Vec<(f32, f32, f32, f32)>,
     summons: &mut Vec<(EnemyKind, f32)>,
 ) {
@@ -2160,16 +2231,50 @@ fn boss_step(
         return;
     }
 
+    // 群鸦: the floor half of the omen.  It ticks down whatever the script is
+    // doing, so the pressure is "there is always another body" rather than
+    // another bullet to thread.
+    if omen == BossOmen::Swarm {
+        enemy.omen_clock -= dt;
+        if enemy.omen_clock <= 0.0 {
+            enemy.omen_clock = if enemy.boss_broken {
+                OMEN_SWARM_PERIOD - 1.5
+            } else {
+                OMEN_SWARM_PERIOD
+            };
+            let left = enemy.omen_spawns % 2 == 0;
+            let kind = if left { EnemyKind::Maw } else { EnemyKind::Drone };
+            enemy.omen_spawns += 1;
+            let cx = enemy.rect.x + enemy.rect.w / 2.0;
+            let x = (cx + if left { -96.0 } else { 96.0 }).clamp(30.0, WORLD_W - 30.0);
+            summons.push((kind, x));
+        }
+    }
+
     // A boss owns its patch of floor.  It sways around the anchor instead of
     // walking at the player, so the arena keeps a readable silhouette.
-    let drift = match boss {
+    // 游走 is the omen that takes the anchor away: the body walks the floor
+    // after the player, so the second half cannot be fought from one corner.
+    let base_drift = match boss {
         BossKind::Bell => 30.0,
         BossKind::Monitor => 24.0,
         BossKind::Wraith => 56.0,
         BossKind::Crown => 26.0,
         BossKind::Veil => 42.0,
     };
-    let sway = (enemy.phase * 0.9).sin();
+    let (drift, pace) = if omen == BossOmen::Roam {
+        // Keep a standoff rather than climbing into the player: the omen is
+        // "you cannot pick a corner", not "the body becomes a hazard".
+        let side = if enemy.home_x < px { -1.0 } else { 1.0 };
+        let want = (px + side * 150.0).clamp(120.0, WORLD_W - 120.0);
+        enemy.home_x += (want - enemy.home_x) * (dt * 0.8).min(1.0);
+        // A slower, wider weave reads as walking; the arena's own sway would
+        // be lost on a body that is already moving.
+        (base_drift * 0.45, 0.55)
+    } else {
+        (base_drift, 0.9)
+    };
+    let sway = (enemy.phase * pace).sin();
     let centre = enemy.home_x + sway * drift;
     enemy.rect.x = (centre - enemy.rect.w / 2.0).clamp(8.0, WORLD_W - enemy.rect.w - 8.0);
 
@@ -2203,9 +2308,23 @@ fn boss_step(
         enemy.boss_timer -= dt;
         if enemy.boss_timer <= 0.0 {
             enemy.boss_timer = 0.0;
-            boss_release(enemy, boss, px, py, rage, spawns, summons);
+            boss_release(enemy, boss, px, py, rage, enemy.echo_wait, spawns, summons);
             enemy.boss_pose = BOSS_POSE_TIME;
-            enemy.fire_timer = if rage { 1.15 } else { 1.75 };
+            if omen == BossOmen::Echo && !enemy.echo_wait {
+                // 回响: the same pattern again after a short beat, so the
+                // gap the player just stepped into is no longer safe.  The
+                // cycle only resumes once the second volley has landed.
+                enemy.echo_wait = true;
+                enemy.boss_timer = OMEN_ECHO_DELAY;
+            } else {
+                enemy.echo_wait = false;
+                let gap = if rage { 1.15 } else { 1.75 };
+                enemy.fire_timer = if omen == BossOmen::Swift {
+                    gap * OMEN_SWIFT
+                } else {
+                    gap
+                };
+            }
         }
         return;
     }
@@ -2213,8 +2332,15 @@ fn boss_step(
     enemy.fire_timer -= dt;
     if enemy.fire_timer <= 0.0 {
         // Telegraphed wind-up: the boss plays its cast pose for this long, and
-        // the player gets a beat to move before the pattern lands.
-        enemy.boss_timer = if rage { 0.34 } else { 0.46 };
+        // the player gets a beat to move before the pattern lands.  疾行
+        // shortens the wait but never the warning: a fair tell is not the
+        // part of the fight the omen is allowed to take away.
+        let wind: f32 = if rage { 0.34 } else { 0.46 };
+        enemy.boss_timer = if omen == BossOmen::Swift {
+            (wind * 0.88).max(0.30)
+        } else {
+            wind
+        };
     }
 }
 
@@ -2226,6 +2352,7 @@ fn boss_release(
     px: f32,
     py: f32,
     rage: bool,
+    echo: bool,
     spawns: &mut Vec<(f32, f32, f32, f32)>,
     summons: &mut Vec<(EnemyKind, f32)>,
 ) {
@@ -2263,10 +2390,14 @@ fn boss_release(
         // 霜刃: blinks to the far side of the player, then cuts three ways.
         // The teleport is the attack; the shots only punish standing still.
         BossKind::Wraith => {
-            let behind = px + if px < WORLD_W * 0.5 { 132.0 } else { -132.0 };
-            let target = behind.clamp(56.0, WORLD_W - 56.0);
-            enemy.home_x = target;
-            enemy.rect.x = target - enemy.rect.w / 2.0;
+            // A 回响 volley is the afterimage cutting, not a second blink:
+            // the body stays where it landed.
+            if !echo {
+                let behind = px + if px < WORLD_W * 0.5 { 132.0 } else { -132.0 };
+                let target = behind.clamp(56.0, WORLD_W - 56.0);
+                enemy.home_x = target;
+                enemy.rect.x = target - enemy.rect.w / 2.0;
+            }
             for k in -1..=1 {
                 let angle = base + k as f32 * 0.34;
                 spawns.push((cx, cy, angle.cos() * 312.0, angle.sin() * 312.0));
@@ -2280,9 +2411,11 @@ fn boss_release(
                 let angle = k as f32 / count as f32 * TAU;
                 spawns.push((cx, cy, angle.cos() * 120.0, angle.sin() * 120.0));
             }
-            summons.push((EnemyKind::Maw, (cx - 90.0).clamp(30.0, WORLD_W - 30.0)));
-            if rage {
-                summons.push((EnemyKind::Drone, (cx + 90.0).clamp(30.0, WORLD_W - 30.0)));
+            if !echo {
+                summons.push((EnemyKind::Maw, (cx - 90.0).clamp(30.0, WORLD_W - 30.0)));
+                if rage {
+                    summons.push((EnemyKind::Drone, (cx + 90.0).clamp(30.0, WORLD_W - 30.0)));
+                }
             }
         }
         // 雨幕: rain from above.  Columns bracket the player, so the safe gap
@@ -2474,6 +2607,13 @@ pub const BOSS_BREAK_TIME: f32 = 1.15;
 /// Grace after the roar, so the second half does not open with a pattern
 /// landing on the frame the boss comes back.
 pub const BOSS_BREAK_RECOVER: f32 = 0.85;
+/// The finale's weather, one omen per run.  Every omen is applied inside
+/// `boss_step`, so the five scripts stay the documented five moves; an omen
+/// changes the shape of the asking, never the vocabulary.
+pub const OMEN_SWIFT: f32 = 0.72;
+pub const OMEN_ECHO_DELAY: f32 = 0.26;
+pub const OMEN_SWARM_FIRST: f32 = 6.0;
+pub const OMEN_SWARM_PERIOD: f32 = 8.0;
 /// A boss pays like six rooms: it is the run's payday before the wheel spins.
 const BOSS_COINS: u32 = ROOM_COINS * 6;
 /// Loot magnetism: pulls within this radius at this speed (px/s).
@@ -2936,6 +3076,10 @@ pub struct Game {
     /// Which boss the finale draws, and which of the 233 palettes it wears.
     pub boss: BossKind,
     pub boss_variant: u32,
+    /// The run's weather on that finale.  Dealt with the plan, so the shelter
+    /// board, the route footer and the arrival toast can all name it before
+    /// the last door opens.
+    pub boss_omen: BossOmen,
     /// Resolved kind per slot.  A fork starts on its first option and is
     /// overwritten when the player picks one at the gate.
     pub route: [NodeKind; NODE_COUNT],
@@ -3042,6 +3186,7 @@ impl Game {
             node_kind: NodeKind::Combat,
             boss: BossKind::Bell,
             boss_variant: 0,
+            boss_omen: BossOmen::Swift,
             route: initial_route(),
             route_chosen: [false; NODE_COUNT],
             room_variants: [0; NODE_COUNT],
@@ -3426,15 +3571,18 @@ impl Game {
         let mut enemy = Enemy::new_boss(kind, WORLD_W * 0.66, self.boss_variant);
         enemy.spawn_fx = 0.9;
         enemy.fire_timer = 1.6;
+        enemy.omen_clock = OMEN_SWARM_FIRST;
         self.enemies.push(enemy);
         self.shake = self.shake.max(7.0);
+        // The door teaches the omen the way it teaches the palette: name the
+        // rule, then let the fight speak for itself.
         self.toast = format!(
-            "首领 · {}   样式 {:03}/{}",
+            "首领 · {}   预兆 {} · {}",
             kind.label(),
-            self.boss_variant + 1,
-            BOSS_VARIANT_COUNT
+            self.boss_omen.label(),
+            self.boss_omen.note()
         );
-        self.toast_timer = 3.0;
+        self.toast_timer = 3.4;
     }
 
     /// The boss on the field, if one is still standing.  The gauge reads from
@@ -3695,6 +3843,11 @@ impl Game {
                 self.route_options[slot] = def.options;
             }
         }
+        // The finale's weather is dealt last on purpose: adding an omen (or
+        // one more of them later) must not reshuffle the route a player has
+        // already learned to read.
+        self.boss_omen = BossOmen::ALL
+            [(self.next_rand() * BossOmen::ALL.len() as f32) as usize % BossOmen::ALL.len()];
         self.run_planned = true;
     }
 
@@ -4736,6 +4889,9 @@ impl Game {
 
     fn update_enemies(&mut self, dt: f32) {
         let player = self.player.clone();
+        // Copied out before the loop: the enemies are borrowed mutably below,
+        // and the omen is a small enum, not state the fight rewrites.
+        let omen = self.boss_omen;
         let mut spawns: Vec<(f32, f32, f32, f32)> = Vec::new();
         let mut summons: Vec<(EnemyKind, f32)> = Vec::new();
         let mut breaks: Vec<(f32, f32)> = Vec::new();
@@ -4754,7 +4910,7 @@ impl Game {
 
             if let Some(boss) = enemy.boss {
                 let was_broken = enemy.boss_broken;
-                boss_step(enemy, boss, &player, dt, &mut spawns, &mut summons);
+                boss_step(enemy, boss, &player, dt, omen, &mut spawns, &mut summons);
                 if enemy.boss_broken && !was_broken {
                     // The roar: report it, and call the two bodies that keep
                     // the floor busy while the field is being cleared.
@@ -6910,6 +7066,9 @@ mod tests {
     fn boss_game() -> Game {
         let mut game = Game::new(SaveData::default());
         game.start_run();
+        // Pin the script: the omen tests measure cadence, and 霜刃 teleports
+        // the anchor around, which would drown the numbers they assert on.
+        game.boss = BossKind::Bell;
         game.route[NODE_COUNT - 1] = NodeKind::Boss;
         game.load_node(NODE_COUNT - 1);
         game.enemies.retain(|enemy| enemy.is_boss());
@@ -6982,6 +7141,147 @@ mod tests {
             "the second half opens with the grace window, got {}",
             game.enemies[0].fire_timer
         );
+    }
+
+    fn boss_with(omen: BossOmen) -> Game {
+        let mut game = boss_game();
+        game.boss_omen = omen;
+        game
+    }
+
+    /// Walk the boss up to the release of its first pattern.
+    fn first_volley(game: &mut Game) {
+        game.enemies[0].fire_timer = 0.01;
+        game.update_enemies(0.02);
+        game.update_enemies(1.0);
+    }
+
+    fn hostile_shots(game: &Game) -> usize {
+        game.bullets
+            .iter()
+            .filter(|bullet| bullet.active && !bullet.friendly)
+            .count()
+    }
+
+    #[test]
+    fn every_omen_is_dealt_with_the_plan_and_survives_the_start() {
+        let mut game = Game::new(SaveData::default());
+        let mut seen = [false; BossOmen::ALL.len()];
+        for _ in 0..200 {
+            game.plan_run();
+            let planned = game.boss_omen;
+            game.start_run();
+            assert_eq!(game.boss_omen, planned, "the plan is what the run walks");
+            let slot = BossOmen::ALL.iter().position(|omen| *omen == planned);
+            seen[slot.expect("a dealt omen is always in the table")] = true;
+        }
+        assert!(
+            seen.iter().all(|&hit| hit),
+            "all four omens have to come up: {seen:?}"
+        );
+    }
+
+    #[test]
+    fn the_boss_door_names_the_omen_it_will_play() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.route[NODE_COUNT - 1] = NodeKind::Boss;
+        game.load_node(NODE_COUNT - 1);
+        assert!(
+            game.toast.contains(game.boss_omen.label()),
+            "the door has to say which omen is on: {}",
+            game.toast
+        );
+        assert!(game.toast.contains(game.boss_omen.note()));
+    }
+
+    #[test]
+    fn swift_omen_brings_the_pattern_around_sooner() {
+        let mut game = boss_with(BossOmen::Swift);
+        first_volley(&mut game);
+        let swift = game.enemies[0].fire_timer;
+        assert!(
+            (swift - 1.75 * OMEN_SWIFT).abs() < 0.02,
+            "the gap has to shrink by the omen factor, got {swift}"
+        );
+
+        let mut plain = boss_with(BossOmen::Roam);
+        first_volley(&mut plain);
+        assert!(
+            swift < plain.enemies[0].fire_timer - 0.2,
+            "swift {} is not faster than plain {}",
+            swift,
+            plain.enemies[0].fire_timer
+        );
+    }
+
+    #[test]
+    fn echo_omen_owes_a_second_volley() {
+        let mut game = boss_with(BossOmen::Echo);
+        first_volley(&mut game);
+        let first = hostile_shots(&game);
+        assert!(first > 0);
+        assert!(
+            (game.enemies[0].boss_timer - OMEN_ECHO_DELAY).abs() < 0.001,
+            "the second volley is queued, not simultaneous"
+        );
+
+        game.update_enemies(OMEN_ECHO_DELAY + 0.01);
+        let second = hostile_shots(&game);
+        assert!(
+            second > first,
+            "the same pattern lands twice: {first} then {second}"
+        );
+        assert!(!game.enemies[0].echo_wait, "one echo per pattern, not a loop");
+        assert!(
+            game.enemies[0].fire_timer > 0.0,
+            "the cycle only resumes after the echo"
+        );
+    }
+
+    #[test]
+    fn swarm_omen_walks_a_body_in_on_its_own_timer() {
+        let mut game = boss_with(BossOmen::Swarm);
+        assert_eq!(game.enemies.len(), 1);
+        game.update_enemies(OMEN_SWARM_FIRST - 0.2);
+        assert_eq!(game.enemies.len(), 1, "the first body is not instant");
+        game.update_enemies(0.3);
+        assert_eq!(
+            game.enemies.iter().filter(|enemy| !enemy.is_boss()).count(),
+            1
+        );
+        game.update_enemies(OMEN_SWARM_PERIOD + 0.1);
+        assert_eq!(
+            game.enemies.iter().filter(|enemy| !enemy.is_boss()).count(),
+            2,
+            "the clock is independent of the script"
+        );
+    }
+
+    #[test]
+    fn roam_omen_takes_the_anchor_away() {
+        let mut game = boss_with(BossOmen::Roam);
+        let anchor = game.enemies[0].home_x;
+        game.player.rect.x = 80.0;
+        for _ in 0..60 {
+            game.update_enemies(1.0 / 60.0);
+        }
+        assert!(
+            game.enemies[0].home_x < anchor - 20.0,
+            "the boss should walk after the player: {} from {}",
+            game.enemies[0].home_x,
+            anchor
+        );
+
+        // A boss without the omen keeps its patch no matter where the player
+        // stands; the omen has to be the only thing moving the anchor.
+        let mut still = boss_with(BossOmen::Swift);
+        let anchor = still.enemies[0].home_x;
+        still.player.rect.x = 80.0;
+        for _ in 0..60 {
+            still.update_enemies(1.0 / 60.0);
+        }
+        assert!((still.enemies[0].home_x - anchor).abs() < 1.0);
     }
 
     #[test]

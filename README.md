@@ -80,6 +80,13 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   the field of shots it had built up is wiped, two bodies walk in, the screen jolts, and the gauge
   turns from pink to hot with a 二阶段 label.  From then on it carries a cold aura and a pale ring
   on the floor, so the second half is a different body to read rather than the same one sped up.
+- The finale also carries one omen per run: the weather of the last fight, dealt with the plan and
+  printed on the shelter board and on the route footer beside the boss's name.  疾行 closes the gap
+  between patterns while leaving the wind-up tell at full length; 回响 lands every pattern a second
+  time a beat later; 群鸦 walks a body in every eight seconds whatever the script is doing; 游走
+  takes the boss off its anchor so it stalks the player at a standoff instead of swaying in place.
+  Omens touch neither the five scripts nor the palette, so the five fights stay learnable while the
+  last door still asks a different question each run.
 
 - Thirty-six weapons found as pickups, each with its own projectile silhouette: 脉冲手枪,
   霓虹霰弹, 穿甲长枪, 三联重炮, 紫电风暴, 裂地重炮, 幻光刃, 回旋环刃, 磁轨球, 相位光塔,

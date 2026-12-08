@@ -861,8 +861,23 @@ unsafe fn panel_map(game: &Game, x: f32, y: f32, w: f32) {
     // Boss preview: rolled on arrival at the shelter, so the board promises
     // the run it is about to hand over rather than the one just finished.
     text("终局", 82, (top + 44.0) as i32, 12, tint(MUTED, 195));
-    text(game.boss.label(), 118, (top + 44.0) as i32, 12, tint(BOSS, 225));
-    text("七格 · 三次分叉", 210, (top + 44.0) as i32, 12, tint(MUTED, 170));
+    text(game.boss.label(), 122, (top + 44.0) as i32, 12, tint(BOSS, 225));
+    // The omen belongs on this board: this is where supplies are bought, so
+    // the rule the last fight will play by has to be readable before the kit
+    // is chosen.
+    let (or_, og, ob) = game.boss_omen.color();
+    let omen_color = Color { r: or_, g: og, b: ob, a: 255 };
+    text("预兆", 170, (top + 44.0) as i32, 12, tint(MUTED, 175));
+    text(game.boss_omen.label(), 210, (top + 44.0) as i32, 12, omen_color);
+    let tail = "七格 · 三次分叉";
+    let tail_w = text_width(tail, 12) as i32;
+    text(
+        tail,
+        (x + w - 20.0) as i32 - tail_w,
+        (top + 44.0) as i32,
+        12,
+        tint(MUTED, 170),
+    );
 
     // Supplies waiting for this run.
     let kits = [
