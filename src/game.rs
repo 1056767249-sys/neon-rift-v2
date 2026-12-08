@@ -2218,6 +2218,55 @@ fn walk_speed(gap: f32, far: f32, near: f32) -> f32 {
     near + (far - near) * t
 }
 
+/// Aim assist: a player shot leans toward the nearest body ahead of it, at a
+/// fixed turning rate and only within reach.  Enough to redeem a near miss on
+/// a walking target; not enough to steer the shot for the player, and it never
+/// swings around to chase something behind the muzzle.
+fn bend_toward(bullet: &mut Bullet, targets: &[(f32, f32)], dt: f32) {
+    use std::f32::consts::{PI, TAU};
+    const REACH: f32 = 200.0;
+    /// Radians per second.  1.8 is about a 170 px turning radius at 300 px/s:
+    /// it forgives a near miss on a walker, but a shot fired into open air
+    /// still flies where the player pointed it.
+    const TURN: f32 = 1.8;
+    let speed = (bullet.vx * bullet.vx + bullet.vy * bullet.vy).sqrt();
+    if speed < 1.0 {
+        return;
+    }
+    let mut best: Option<(f32, f32, f32)> = None;
+    for &(tx, ty) in targets {
+        let dx = tx - bullet.x;
+        let dy = ty - bullet.y;
+        // Only bodies the shot is already heading toward.
+        if dx * bullet.vx + dy * bullet.vy <= 0.0 {
+            continue;
+        }
+        let d2 = dx * dx + dy * dy;
+        if d2 > REACH * REACH {
+            continue;
+        }
+        if best.map_or(true, |(best_d2, _, _)| d2 < best_d2) {
+            best = Some((d2, dx, dy));
+        }
+    }
+    let Some((_, dx, dy)) = best else {
+        return;
+    };
+    let current = bullet.vy.atan2(bullet.vx);
+    let wanted = dy.atan2(dx);
+    let mut diff = wanted - current;
+    while diff > PI {
+        diff -= TAU;
+    }
+    while diff < -PI {
+        diff += TAU;
+    }
+    // Ease into the turn instead of snapping the heading in one frame.
+    let turned = current + diff.clamp(-TURN * dt, TURN * dt);
+    bullet.vx = turned.cos() * speed;
+    bullet.vy = turned.sin() * speed;
+}
+
 /// Boss brain, one step.  Kept free of `&mut Game` so it can run inside the
 /// enemy loop: projectiles and summons are collected and applied afterwards,
 /// which is the same pattern the monsters use.
@@ -2664,6 +2713,12 @@ struct RoomDef {
 
 /// What lives and shoots in a painted theme.  Layout and loot come from the
 /// skeleton, so a theme only has to name its roster.
+///
+/// Each room owns its cast: two monsters, always the same two, in a fixed
+/// order.  A theme used to fall through to a four-kind default, which made the
+/// last painted room a soup of the whole bestiary and left the other six rooms
+/// feeling interchangeable.  The data room is the one deliberate exception —
+/// it is the room that steals frames from everywhere else, so it fields three.
 struct ThemeRoster {
     cast: &'static [EnemyKind],
     weapon_pool: &'static [WeaponKind],
@@ -2671,8 +2726,9 @@ struct ThemeRoster {
 
 fn theme_roster(theme: usize) -> ThemeRoster {
     match theme {
+        // 雨街: patrol craft over street cleaners.
         0 => ThemeRoster {
-            cast: &[EnemyKind::Drone, EnemyKind::Cleaner, EnemyKind::Orb],
+            cast: &[EnemyKind::Drone, EnemyKind::Cleaner],
             weapon_pool: &[
                 WeaponKind::Pulse,
                 WeaponKind::Trigger,
@@ -2682,13 +2738,9 @@ fn theme_roster(theme: usize) -> ThemeRoster {
                 WeaponKind::Rail,
             ],
         },
+        // 塌楼: brawlers and rollers in the rubble.
         1 => ThemeRoster {
-            cast: &[
-                EnemyKind::Orb,
-                EnemyKind::Mage,
-                EnemyKind::Cloud,
-                EnemyKind::Maw,
-            ],
+            cast: &[EnemyKind::Cleaner, EnemyKind::Orb],
             weapon_pool: &[
                 WeaponKind::Scatter,
                 WeaponKind::Grit,
@@ -2698,13 +2750,9 @@ fn theme_roster(theme: usize) -> ThemeRoster {
                 WeaponKind::Bead,
             ],
         },
+        // 灰烬: crawlers that roll out of the cinders.
         2 => ThemeRoster {
-            cast: &[
-                EnemyKind::Maw,
-                EnemyKind::Mage,
-                EnemyKind::Cleaner,
-                EnemyKind::Drone,
-            ],
+            cast: &[EnemyKind::Maw, EnemyKind::Orb],
             weapon_pool: &[
                 WeaponKind::Siege,
                 WeaponKind::Meteor,
@@ -2714,8 +2762,9 @@ fn theme_roster(theme: usize) -> ThemeRoster {
                 WeaponKind::Coil,
             ],
         },
+        // 冷雾: casters and their weather.
         3 => ThemeRoster {
-            cast: &[EnemyKind::Maw, EnemyKind::Mage, EnemyKind::Cloud],
+            cast: &[EnemyKind::Mage, EnemyKind::Cloud],
             weapon_pool: &[
                 WeaponKind::Edge,
                 WeaponKind::Tendril,
@@ -2725,8 +2774,9 @@ fn theme_roster(theme: usize) -> ThemeRoster {
                 WeaponKind::Arc,
             ],
         },
+        // 雷暴: the storm above, the drone below.
         4 => ThemeRoster {
-            cast: &[EnemyKind::Drone, EnemyKind::Cleaner, EnemyKind::Orb],
+            cast: &[EnemyKind::Cloud, EnemyKind::Drone],
             weapon_pool: &[
                 WeaponKind::Storm,
                 WeaponKind::Arc,
@@ -2736,8 +2786,10 @@ fn theme_roster(theme: usize) -> ThemeRoster {
                 WeaponKind::Beacon,
             ],
         },
+        // 数据区: the one mixed room — three kinds, because it is the room
+        // that copies everything else.
         5 => ThemeRoster {
-            cast: &[EnemyKind::Mage, EnemyKind::Cloud, EnemyKind::Maw],
+            cast: &[EnemyKind::Mage, EnemyKind::Cloud, EnemyKind::Drone],
             weapon_pool: &[
                 WeaponKind::Beacon,
                 WeaponKind::Ray,
@@ -2747,13 +2799,9 @@ fn theme_roster(theme: usize) -> ThemeRoster {
                 WeaponKind::Neutron,
             ],
         },
+        // 尘室: a slow, ground-only room.
         _ => ThemeRoster {
-            cast: &[
-                EnemyKind::Drone,
-                EnemyKind::Cleaner,
-                EnemyKind::Orb,
-                EnemyKind::Mage,
-            ],
+            cast: &[EnemyKind::Maw, EnemyKind::Cleaner],
             weapon_pool: &[
                 WeaponKind::Slug,
                 WeaponKind::Dart,
@@ -3734,29 +3782,31 @@ impl Game {
         let kinds = cast.len();
 
         for i in 0..WAVE_SIZE {
-            let kind = cast[(self.next_rand() * kinds as f32) as usize % kinds];
+            // Fixed line-up: the cast is dealt in order, so a room always
+            // fields the same bodies in the same slots.  The wave index only
+            // rotates the starting point, which keeps wave two from opening on
+            // the exact frame of wave one.
+            let kind = cast[(i + self.wave as usize) % kinds];
             let col = (i % WAVE_COLUMNS) as f32;
             let row = (i / WAVE_COLUMNS) as f32;
-            // Five columns now span the full 1280 px room instead of one
-            // viewport, so a wave has to be met by moving through the level,
-            // and no two bodies start within a dash of each other.
-            let mut x = 20.0
-                + col * ((WORLD_W - 60.0) / WAVE_COLUMNS as f32)
-                + self.next_rand() * 30.0;
+            let step = (WORLD_W - 60.0) / WAVE_COLUMNS as f32;
+            // Five columns span the full 1280 px room instead of one viewport,
+            // and the back row is offset by half a column: ten distinct stalls,
+            // no two bodies ever sharing a spot.
+            let mut x = 20.0 + col * step + if row > 0.0 { step * 0.5 } else { 0.0 };
             // Never open a wave right on top of the player.
             let pc = self.player.rect.x + self.player.rect.w / 2.0;
             if (x - pc).abs() < 90.0 {
                 x = if x < pc { (x - 150.0).max(20.0) } else { (x + 150.0).min(WORLD_W - 20.0) };
             }
             let floor = if kind.is_flying() {
-                286.0 + row * 78.0 + self.next_rand() * 18.0
+                286.0 + row * 78.0
             } else {
                 FLOOR_Y
             };
             let mut enemy = Enemy::new(kind, x, floor);
             enemy.phase = self.next_rand() * 8.0;
             enemy.fire_timer = 0.9 + self.next_rand() * 1.8;
-            enemy.dir = if self.next_rand() < 0.5 { -1.0 } else { 1.0 };
             enemy.spawn_fx = SPAWN_TIME;
             self.enemies.push(enemy);
         }
@@ -5020,7 +5070,7 @@ impl Game {
                         let by = enemy.rect.y + enemy.rect.h * 0.6;
                         let (dx, dy) = (pcx - bx, pcy - by);
                         let len = (dx * dx + dy * dy).sqrt().max(1.0);
-                        spawns.push((bx, by, dx / len * 250.0, dy / len * 250.0));
+                        spawns.push((bx, by, dx / len * 225.0, dy / len * 225.0));
                         enemy.fire_timer = 2.4;
                     }
                 }
@@ -5049,7 +5099,7 @@ impl Game {
                         let by = enemy.rect.y + enemy.rect.h * 0.45;
                         let (dx, dy) = (pcx - cx, pcy - by);
                         let len = (dx * dx + dy * dy).sqrt().max(1.0);
-                        spawns.push((cx, by, dx / len * 170.0, dy / len * 170.0));
+                        spawns.push((cx, by, dx / len * 152.0, dy / len * 152.0));
                         enemy.fire_timer = 2.9;
                     }
                 }
@@ -5073,7 +5123,7 @@ impl Game {
                         let base = (pcy - by).atan2(pcx - cx);
                         for k in -1..=1 {
                             let a = base + k as f32 * 0.26;
-                            spawns.push((cx, by, a.cos() * 190.0, a.sin() * 190.0));
+                            spawns.push((cx, by, a.cos() * 170.0, a.sin() * 170.0));
                         }
                         enemy.fire_timer = 3.6;
                     }
@@ -5111,7 +5161,7 @@ impl Game {
                         let base = (pcy - by).atan2(pcx - cx);
                         for k in -2..=2 {
                             let a = base + k as f32 * 0.18;
-                            spawns.push((cx, by, a.cos() * 210.0, a.sin() * 210.0));
+                            spawns.push((cx, by, a.cos() * 188.0, a.sin() * 188.0));
                         }
                         enemy.fire_timer = 3.4;
                     }
@@ -5168,9 +5218,26 @@ impl Game {
                 | WeaponKind::Ray
         );
 
+        // Player shots get a light aim assist: the bodies are copied out once
+        // per frame, because the bullet loop below borrows the pool mutably.
+        let aim_targets: Vec<(f32, f32)> = self
+            .enemies
+            .iter()
+            .filter(|enemy| enemy.hp > 0)
+            .map(|enemy| {
+                (
+                    enemy.rect.x + enemy.rect.w * 0.5,
+                    enemy.rect.y + enemy.rect.h * 0.5,
+                )
+            })
+            .collect();
+
         for bullet in &mut self.bullets {
             if !bullet.active {
                 continue;
+            }
+            if bullet.friendly {
+                bend_toward(bullet, &aim_targets, dt);
             }
             bullet.x += bullet.vx * dt;
             bullet.y += bullet.vy * dt;
@@ -5423,7 +5490,10 @@ impl Game {
             self.trial_hit_taken = true;
             self.shake = self.shake.max(9.0);
         }
-        self.player.invuln = 0.75;
+        // A little more breathing room after a hit: on a 640 px screen with a
+        // pack crowding in, 0.75 s could expire while the hero was still inside
+        // the same three bodies.
+        self.player.invuln = 0.95;
         self.player.hurt_time = 0.30;
         self.player.vx = -self.player.facing * 120.0;
         self.player.vy = -140.0;
@@ -6421,6 +6491,94 @@ mod tests {
             assert_eq!(game.wave, 1);
             assert_eq!(game.enemies.len(), WAVE_SIZE);
         }
+    }
+
+    #[test]
+    fn each_room_keeps_its_own_line_up() {
+        for theme in 0..crate::backgrounds::BG_COUNT {
+            let cast = theme_roster(theme).cast;
+            assert!(
+                cast.len() < EnemyKind::ALL.len(),
+                "theme {theme} fields the whole bestiary"
+            );
+            assert!(cast.len() <= 3, "theme {theme} fields {} kinds", cast.len());
+            // The same theme always answers with the same list: no dice roll.
+            assert_eq!(cast, theme_roster(theme).cast);
+        }
+    }
+
+    #[test]
+    fn a_wave_only_fields_its_own_room() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        let cast = room_def(game.room_index).cast;
+
+        game.enemies.clear();
+        game.wave = 0;
+        game.start_wave();
+        for enemy in &game.enemies {
+            assert!(
+                cast.contains(&enemy.kind),
+                "{} walked into a room it does not live in",
+                enemy.kind.label()
+            );
+        }
+        let first: Vec<EnemyKind> = game.enemies.iter().map(|enemy| enemy.kind).collect();
+
+        // Same wave, dealt again: same bodies in the same order.
+        game.enemies.clear();
+        game.wave = 0;
+        game.start_wave();
+        let second: Vec<EnemyKind> = game.enemies.iter().map(|enemy| enemy.kind).collect();
+        assert_eq!(first, second, "a wave must deal the same line-up every time");
+
+        // Ten slots, ten distinct stalls.
+        for (index, one) in game.enemies.iter().enumerate() {
+            for other in game.enemies.iter().skip(index + 1) {
+                let apart = (one.rect.x - other.rect.x).abs() > 1.0
+                    || (one.rect.y - other.rect.y).abs() > 1.0;
+                assert!(apart, "two bodies spawned on the same spot");
+            }
+        }
+    }
+
+    #[test]
+    fn player_shots_bend_toward_a_body_ahead() {
+        let mut shot = Bullet {
+            active: true,
+            x: 100.0,
+            y: 200.0,
+            vx: 300.0,
+            vy: 0.0,
+            life: 1.0,
+            friendly: true,
+            damage: 1,
+            style: 0,
+            pierce: 0,
+        };
+        // A body ahead and above: the heading leans up, the speed holds.
+        bend_toward(&mut shot, &[(200.0, 260.0)], 1.0 / 60.0);
+        assert!(shot.vy > 0.0, "the shot did not lean toward the body");
+        assert!(
+            (shot.vx.hypot(shot.vy) - 300.0).abs() < 0.01,
+            "aim assist changed the shot's speed"
+        );
+
+        // A body behind the muzzle is ignored: no shot turns around.
+        let mut behind = Bullet {
+            active: true,
+            x: 100.0,
+            y: 200.0,
+            vx: 300.0,
+            vy: 0.0,
+            life: 1.0,
+            friendly: true,
+            damage: 1,
+            style: 0,
+            pierce: 0,
+        };
+        bend_toward(&mut behind, &[(-40.0, 200.0)], 1.0 / 60.0);
+        assert!(behind.vx > 0.0 && behind.vy.abs() < 0.01);
     }
 
     #[test]

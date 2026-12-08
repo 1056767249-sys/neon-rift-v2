@@ -73,6 +73,13 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
 - Combat nodes roll 2–5 waves of 10 monsters and close with one violet elite; the elite node is
   three elites plus a short escort. 风险节点 strips the shield on entry, folds one elite into each
   of its two waves, and pays double coins plus a free 增幅 on clear.
+- Every painted room owns its cast: two monsters, always the same two, in the same ten stalls
+  (five columns, the back row offset by half a column).  The data room is the deliberate exception
+  at three.  A wave no longer rolls its bodies from the whole bestiary, so a room reads as its own
+  encounter instead of a reshuffled soup.
+- Player shots carry a light aim assist: a shot bends toward the nearest body ahead within 200 px at
+  1.8 rad/s (about a 170 px turning radius at 300 px/s) without changing speed, and never turns
+  around for something behind the muzzle.  It redeems a near miss, it does not aim for you.
 - Monsters walk instead of teleporting: one continuous pace ramp from a brisk 104 px/s across a long
   gap down to a 26 px/s approach within reach, a stand-off ring so a pack surrounds the hero rather
   than stacking on them, and every body turns to face the hero on every frame.  Nothing opens fire
