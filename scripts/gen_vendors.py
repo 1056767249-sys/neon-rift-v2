@@ -174,7 +174,16 @@ def mask(cv, center, k, tone, edge=None, vents=True):
     cv.dot(cx, cy + 12.4 * k, 1.8 * k, METAL[0])
 
 
-def visor_bar(cv, f, k, lens, clamp=None, halo=None):
+def mix(a, b, t):
+    """Blend two tones, `t` of the way from `a` to `b`.  Takes RGB or RGBA."""
+    if len(a) == 3:
+        a = (*a, 255)
+    if len(b) == 3:
+        b = (*b, 255)
+    return tuple(int(round(a[i] + (b[i] - a[i]) * t)) for i in range(4))
+
+
+def visor_bar(cv, f, k, lens, clamp=None, halo=None, beat=0, scan=None):
     """One horizontal lens band across both eyes.
 
     All six keepers wear the same silhouette — a single wide strip with a dark
@@ -182,13 +191,26 @@ def visor_bar(cv, f, k, lens, clamp=None, halo=None):
     as one crew kitting out of the same crate; only the lens colour changes.
     The band also covers the rig's two big round eyes, which at 0.55 scale are
     what made these faces look like frogs.
+
+    It is the only part of a keeper that moves without a joint, so it carries
+    the "powered" beat: a lit glint travels the glass while the body holds its
+    pose.  The glint is deliberately chunky — at the 0.55 scale the hub draws
+    these at, a one-pixel highlight lands between screen pixels and reads as a
+    glitch rather than a sweep.  `scan` picks the travel: "ltr", "rtl", "ping"
+    (two stops, steady for the rest of the loop) or None for a keeper whose
+    glass should sit still.
     """
     half, top, bot = 11.4 * k, 3.6 * k, -3.8 * k
     # A shallow arc on both edges: a flat rectangle reads as a sticker, a band
     # that bulges in the middle reads as a lens wrapped round the face.
     bow = 1.0 * k
+    # The glass keeps its tone: a band that brightens for half of a four-frame
+    # loop strobes at 1.5 Hz and reads as a fault, not as a scan.  Only the halo
+    # behind it breathes, and only the glint travels.
+    lit = beat % 4 in (1, 2)
+    glass = lens[1]
     if halo:
-        cv.dot(*f.pt(0.0, 0.0), 7.0 * k, halo)
+        cv.dot(*f.pt(0.0, 0.0), 7.0 * k * (1.28 if lit else 1.0), halo)
     outline = [(top, -half), (top + bow, 0.0), (top, half),
                (bot, half), (bot + bow, 0.0), (bot, -half)]
     # Shell, one unit proud of the glass on every side.
@@ -196,7 +218,7 @@ def visor_bar(cv, f, k, lens, clamp=None, halo=None):
              (top + 1.1 * k, half + 0.9 * k), (bot - 1.1 * k, half + 0.9 * k),
              (bot + bow - 1.1 * k, 0.0), (bot - 1.1 * k, -half - 0.9 * k)]
     cv.poly([f.pt(u, v) for u, v in shell], METAL[0])
-    cv.poly([f.pt(u, v) for u, v in outline], lens[1], None)
+    cv.poly([f.pt(u, v) for u, v in outline], glass, None)
     # Scan line on the glass, shade underneath: the two strokes that say
     # "lit lens" instead of "painted stripe".
     cv.line(f.pt(top - 0.9 * k, -half + 1.2 * k), f.pt(top + bow - 0.5 * k, 0.0), 0.9 * k, lens[2],
@@ -207,6 +229,27 @@ def visor_bar(cv, f, k, lens, clamp=None, halo=None):
             round_caps=False)
     cv.line(f.pt(bot + bow + 0.3 * k, 0.0), f.pt(bot + 1.1 * k, half - 1.0 * k), 1.0 * k, lens[0],
             round_caps=False)
+    # The travelling glint: four stops across the glass, two and a half pixels
+    # wide, so it survives being drawn at half size.
+    if scan:
+        inset = 3.6 * k
+        span = (half - inset) * 2.0
+        i = beat % 4
+        if scan == "rtl":
+            t = (3 - i) / 3.0
+        elif scan == "ping":
+            t = {1: 0.32, 2: 0.68}.get(i)
+        else:
+            t = i / 3.0
+        if t is not None:
+            v = -half + inset + span * t
+            # Dimmer at the ends, brighter mid-glass: a glint arriving and
+            # leaving, rather than a white block sliding along the strip.  It
+            # whitens the glass instead of using the palette highlight, which
+            # for most lenses is already pure white and reads as a hole.
+            glow = mix(glass, (255, 255, 255, 255), 0.18 + 0.42 * math.sin(math.pi * t))
+            cv.line(f.pt(bot + 1.3 * k, v), f.pt(top - 1.5 * k, v), 2.6 * k, glow,
+                    round_caps=False)
     # Clamped ends, so the strip reads as equipment and not a stripe of paint.
     c = clamp or METAL[1]
     for side in (-1, 1):
@@ -218,16 +261,16 @@ def visor_bar(cv, f, k, lens, clamp=None, halo=None):
 def head_goggles(cv, b, s, center, f, k):
     """Guide: survey goggles, filter mask under them."""
     mask(cv, center, k, CANVAS[0], CANVAS[2])
-    visor_bar(cv, f, k, LENS, clamp=ORANGE[1])
+    visor_bar(cv, f, k, LENS, clamp=ORANGE[1], beat=s.beat, scan="ltr")
 
 
 def head_monocle(cv, b, s, center, f, k):
     """Archivist: green read-out visor and a data plug at the temple."""
     px, py = f.pt(-0.8 * k, -12.4 * k)
     cv.capsule((px, py), (px + 0.6 * k, py + 5.0 * k), 1.0 * k, METAL)
-    cv.dot(px + 0.6 * k, py + 5.4 * k, 1.2 * k, TOXIC[1])
+    cv.dot(px + 0.6 * k, py + 5.4 * k, 1.2 * k, TOXIC[1] if s.beat % 4 in (1, 2) else TOXIC[0])
     mask(cv, center, k, ASH[0], ASH[2], vents=False)
-    visor_bar(cv, f, k, TOXIC, clamp=METAL[2])
+    visor_bar(cv, f, k, TOXIC, clamp=METAL[2], beat=s.beat, scan="ping")
 
 
 def head_shadow(cv, b, s, center, f, k):
@@ -237,7 +280,8 @@ def head_shadow(cv, b, s, center, f, k):
              (cx + 9.0 * k, cy + 12.0 * k), (cx, cy + 15.0 * k),
              (cx - 9.0 * k, cy + 12.0 * k)], (14, 8, 22, 255))
     cv.line((cx - 10.4 * k, cy - 2.4 * k), (cx + 10.4 * k, cy - 2.4 * k), 1.0 * k, PLUM[2])
-    visor_bar(cv, f, k, MAGENTA, clamp=PLUM[2], halo=(217, 59, 255, 52))
+    # The halo breathes and the glint hesitates: an ember, not a scanner.
+    visor_bar(cv, f, k, MAGENTA, clamp=PLUM[2], halo=(217, 59, 255, 52), beat=s.beat, scan="ping")
 
 
 def head_beard(cv, b, s, center, f, k):
@@ -248,7 +292,9 @@ def head_beard(cv, b, s, center, f, k):
              (cx - 7.4 * k, cy + 14.6 * k)], CANVAS[0])
     cv.poly([(cx - 5.0 * k, cy + 13.4 * k), (cx + 5.0 * k, cy + 13.4 * k),
              (cx + 2.6 * k, cy + 15.4 * k), (cx - 2.6 * k, cy + 15.4 * k)], CANVAS[1], None)
-    visor_bar(cv, f, k, ORANGE, clamp=CANVAS[1])
+    # The supplier's glass sits still: he is the calm one, and one steady band
+    # among five moving ones is what keeps the row from reading as a light show.
+    visor_bar(cv, f, k, ORANGE, clamp=CANVAS[1], beat=s.beat)
     # Brows heavy over the goggles, pipe clamped in the teeth.
     cv.poly([(cx - 11.0 * k, cy + 4.6 * k), (cx + 11.0 * k, cy + 4.6 * k),
              (cx + 10.6 * k, cy + 6.2 * k), (cx - 10.6 * k, cy + 6.2 * k)], CANVAS[0])
@@ -264,7 +310,10 @@ def head_hoodlamp(cv, b, s, center, f, k):
     cv.dot(lx + 3.2 * k, ly + 0.8 * k, 1.5 * k, CYAN[1])
     cv.dot(lx + 3.2 * k, ly + 0.8 * k, 3.6 * k, (56, 212, 224, 55))
     mask(cv, center, k, ASH[0], CYAN[1], vents=False)
-    visor_bar(cv, f, k, (VIOLET[1], VIOLET[2], (242, 228, 255)), clamp=METAL[1])
+    # Read-out runs right to left, like a log scrolling back.
+    # The palette tuple straight: filling with the highlight tone made the band
+    # the palest of the six, and a glint has nowhere to go on near-white glass.
+    visor_bar(cv, f, k, VIOLET, clamp=METAL[1], beat=s.beat, scan="rtl")
     for k2 in range(3):
         cv.line((cx - 5.0 * k, cy + 7.6 * k + k2 * 1.4 * k), (cx + 5.0 * k, cy + 7.6 * k + k2 * 1.4 * k),
                 0.5 * k, ASH[2], round_caps=False)
@@ -273,12 +322,13 @@ def head_hoodlamp(cv, b, s, center, f, k):
 def head_earcup(cv, b, s, center, f, k):
     """Tinker: ear cup, whip antenna, grease across the cheek."""
     cx, cy = center
-    visor_bar(cv, f, k, YELLOW, clamp=METAL[2])
+    visor_bar(cv, f, k, YELLOW, clamp=METAL[2], beat=s.beat, scan="ltr")
     for side in (-1, 1):
         cv.ellipse(cx + side * 12.2 * k, cy + 1.6 * k, 2.6 * k, 3.2 * k, METAL[1])
         cv.dot(cx + side * 12.2 * k, cy + 1.6 * k, 1.0 * k, YELLOW[1])
     cv.capsule((cx + 10.4 * k, cy - 9.0 * k), (cx + 12.8 * k, cy - 16.0 * k), 0.7 * k, METAL)
-    cv.dot(cx + 13.0 * k, cy - 16.4 * k, 1.2 * k, ORANGE[1])
+    cv.dot(cx + 13.0 * k, cy - 16.4 * k, 1.2 * k,
+           ORANGE[1] if s.beat % 4 == 2 else ORANGE[0])
     cv.poly([(cx - 8.0 * k, cy + 5.4 * k), (cx + 2.0 * k, cy + 5.8 * k),
              (cx + 1.0 * k, cy + 8.4 * k), (cx - 8.0 * k, cy + 8.0 * k)], CANVAS[0], None)
     cv.dot(cx + 5.0 * k, cy + 6.8 * k, 1.2 * k, CANVAS[1])
@@ -524,7 +574,10 @@ def build_frames(spec):
     }
     for name, poses in tracks.items():
         start = len(frames)
-        for pose in poses:
+        for i, pose in enumerate(poses):
+            # Frame-locked beat for the head_extra: the visor's own animation
+            # is driven from here, so it loops with the pose and never drifts.
+            s.beat = i
             img = compose(b, s, pose, weapon="hold")
             if spec["cloth"]:
                 draw_cloth(img, b, s, pose, spec["cloth"])

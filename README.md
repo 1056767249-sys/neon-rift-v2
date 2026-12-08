@@ -17,10 +17,13 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   plug at the temple, the hooded firekeeper holding a talent shard, the supplier behind a supply tin,
   the scribe with a field terminal and the tinker with a wrench.  All six wear the same horizontal
   visor strip — one dark shell, a lit scan line, clamped ends — so they read as one crew out of one
-  crate; only the lens colour changes, cyan / green / magenta / amber / violet / yellow.  They are
-  built by `scripts/gen_vendors.py` with the same rig as the cast — chibi proportions, fat outline,
-  two or three tones per material, cyan rim light — so a vendor reads as the same art as the hero
-  standing across from them.  Each one idles while the hero is elsewhere, and bows once — hand to
+  crate; only the lens colour changes, cyan / green / magenta / amber / violet / yellow.  The glass
+  is also where each keeper's light lives: one glint travels it, left to right on the guide, right
+  to left on the scribe's running log, two stops and a pause on the archivist and the firekeeper
+  (whose halo breathes behind the band), and not at all on the supplier, so a single steady band
+  keeps the row from turning into a light show.  They are built by `scripts/gen_vendors.py` with the
+  same rig as the cast — chibi proportions, fat outline, two or three tones per material, cyan rim
+  light — so a vendor reads as the same art as the hero standing across from them.  Each one idles while the hero is elsewhere, and bows once — hand to
   chest, weight forward, head down — when the hero walks up to their counter, then settles back into
   the idle loop; the footer names who you are talking to.
 - Seven character sheets, all usable from the roster terminal, each animated from its own pose track.

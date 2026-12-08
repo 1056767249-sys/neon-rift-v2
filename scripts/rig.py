@@ -306,6 +306,10 @@ class Style:
     # of white poking out from under the band.
     eyes: bool = True
     hair_style: str = "bob"
+    # Index of the frame inside its own loop.  A head_extra that carries a light
+    # (a visor band, a lamp) reads it to drive an effect without touching the
+    # pose: the joints stay where the track put them and only the glass moves.
+    beat: int = 0
     head_extra: callable = None
     body_extra: callable = None
     back_extra: callable = None
