@@ -10,7 +10,7 @@ It opens on a skippable boot cut-scene, hands over to a three-row title, and dro
 - Talents spend echoes on vitality, damage and dash cooldown, five tiers each. The shop sells one-run supplies: shield battery, spare magazine and field ration.
 - In combat, use the D-pad to move and aim, A to jump, B to fire, and Down+B to slide.
 - Press X for an EMP burst that clears nearby bullets and deals 1 damage to nearby enemies, briefly interrupting their fire.
-- Each room is two viewports wide and the camera follows the hero. Clear every enemy to unlock the exit gate at the far right, then walk to it and press A to advance; the slim bar under the route readout shows your window, position and gate.
+- Each room is two viewports wide and the camera follows the hero. Clear every enemy to unlock the exit gate at the far right, then walk to it and press A to advance; a full-width bar above the action row shows your visible window, the hero, the gate, and one red mark per hostile still off screen.
 - Pick up weapon icons along the way to switch between any of the thirty-six guns.
 - Route forks are chosen at the gate: take a safe 增幅, or trade your shield for a risk payout.
 - Die or beat the boss to bank echoes and return to the shelter; the save is written after every settlement.
@@ -26,7 +26,8 @@ It opens on a skippable boot cut-scene, hands over to a three-row title, and dro
 - Three screens before the first shot: the boot sequence, the title, and the shelter - a camp with a tarp roof, strung lamps, a fire and crates, where each stall carries its own sign, icon and accent colour. Each counter has a keeper, and the keeper is the option: a route guide with a rolled map, an archivist with a clipboard and a data plug at the temple, a hooded firekeeper holding a talent shard, a supplier behind a supply tin, a scribe with a field terminal and a tinker with a wrench. All six wear the same horizontal visor strip - one shell, a lit scan line, clamped ends - so they read as one crew out of one crate; only the lens colour changes, and a glint travels the glass at the keeper's own pace - left to right on the guide, right to left on the scribe's log, two stops and a pause on the archivist and the firekeeper, not at all on the supplier. They are drawn with the same rig as the cast, idle while the hero is away, and bow once — hand to chest, head down — when the hero walks up to the counter, and the footer names who you are talking to.
 - Settings cover effect density, screen shake, moving weather and a 60/120/144/240 target frame rate; shake and weather apply in combat too.
 - A fully Chinese interface drawn from an embedded 16px glyph atlas, with hand-cut pixel sprites from the concept sheets.
-- Hit feedback, health bars, and a corner HUD.
+- One panel language runs through the whole game: a cut top-right corner, a two-tone top rule, a lit left spine and a hairline edge. The three HUD blocks, the build strip, the boss banner and the three action blocks all sit on one 8 / 202 / 9 column grid, so they cannot drift apart; a selection is three nested outlines that lift the card off the plate instead of brightening its fill, which keeps the unselected cards flat and the eye on the one you are reading. The four choice overlays share one masthead, one card width and one button baseline.
+- Hit feedback, segmented health, and three status panels; the boss gauge spans the middle and right columns and marks half health with a lit tick.
 - Permanent upgrades saved under `GIZLET_SAVE_DIR`, with automatic v1 save migration.
 - Pooled bullets and lightweight particles.
 - Gizlet button mapping through `gizlet-device-input`.

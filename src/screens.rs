@@ -15,6 +15,7 @@ use crate::palette::{
     tint, BG, BOSS, CYAN, DARK, GREEN, GRID, MAGENTA, MUTED, ORANGE, PANEL, RED, TEXT, YELLOW,
 };
 use crate::vendor_frames::VENDOR_NAMES;
+use crate::widgets;
 use crate::{
     assets, draw_player, draw_screen_fx, draw_vendor, fill_circle, fill_rect, line, node_color,
     outline_rect, text, text_centered, text_width, vignette,
@@ -271,37 +272,41 @@ pub unsafe fn draw_title(game: &Game) {
     for (ox, oy) in [(-2, 0), (2, 0), (0, -2), (0, 2)] {
         text("霓虹裂隙", 62 + ox, 88 + bob as i32 + oy, 24, tint(DARK, 200));
     }
-    text("霓虹裂隙", 59, 88 + bob as i32, 24, tint(MAGENTA, 150));
-    text("霓虹裂隙", 65, 88 + bob as i32, 24, tint(CYAN, 150));
+    text("霓虹裂隙", 60, 88 + bob as i32, 24, tint(MAGENTA, 150));
+    text("霓虹裂隙", 64, 88 + bob as i32, 24, tint(CYAN, 150));
     text("霓虹裂隙", 62, 88 + bob as i32, 24, TEXT);
     spaced("NEON RIFT", 64.0, 132, 12, tint(CYAN, 220), 3.0);
     text("残响协议 · 第七次溢出", 64, 154, 12, tint(MUTED, 215));
     fill_rect(64.0, 178.0, 190.0, 2.0, tint(MAGENTA, 190));
     fill_rect(64.0, 178.0, 58.0, 2.0, CYAN);
 
+    // 菜单三行用和面板同一套切角块：标题页是玩家见到的第一块 UI，
+    // 它得先把"这个游戏的面板长什么样"交代清楚。
     let rows = ["开始游戏", "存档", "设置"];
     for (i, label) in rows.iter().enumerate() {
-        let y = 250 + i as i32 * 44;
+        let y = 248 + i as i32 * 42;
         let on = game.title_cursor == i;
         if on {
-            fill_rect(54.0, y as f32 - 8.0, 214.0, 32.0, tint(CYAN, 22));
-            fill_rect(54.0, y as f32 - 8.0, 3.0, 32.0, CYAN);
+            widgets::slab(56.0, y as f32 - 8.0, 216.0, 32.0, tint(CYAN, 28));
+            widgets::outline_slab(56.0, y as f32 - 8.0, 216.0, 32.0, tint(CYAN, 190));
+            fill_rect(56.0, y as f32 - 8.0, 216.0 - widgets::CUT, 2.0, CYAN);
+            fill_rect(56.0, y as f32 - 8.0, 2.0, 32.0, tint(CYAN, 130));
             raylib_sys::DrawTriangle(
                 Vector2 { x: 40.0, y: y as f32 + 8.0 },
                 Vector2 { x: 40.0, y: y as f32 - 2.0 },
-                Vector2 { x: 48.0, y: y as f32 + 3.0 },
+                Vector2 { x: 50.0, y: y as f32 + 3.0 },
                 YELLOW,
             );
         }
         text(
             label,
-            66,
+            70,
             y,
             14,
-            if on { YELLOW } else { tint(TEXT, 210) },
+            if on { YELLOW } else { tint(TEXT, 205) },
         );
         if on {
-            text("›", 244, y, 14, tint(CYAN, 220));
+            text("›", 248, y, 14, tint(CYAN, 230));
         }
     }
 
@@ -330,7 +335,8 @@ pub unsafe fn draw_title(game: &Game) {
         12,
         tint(MUTED, 225),
     );
-    text("63 房 · 36 枪 · 60 增幅", 424, 446, 12, tint(MUTED, 190));
+    // 右侧那组内容常驻不变量，右对齐到版心，不让它看起来像第三列数据的延续。
+    text("63 房 · 36 枪 · 60 增幅", 424, 446, 12, tint(MUTED, 185));
 
     draw_title_hero(game);
 
@@ -568,6 +574,10 @@ unsafe fn draw_stall_back(
         tint(DARK, 214)
     };
     fill_rect(cx - 40.0, top, 80.0, 84.0, board);
+    if selected {
+        // 底色也压一点 accent：六块背板并排时，1 px 描边不够抢眼。
+        fill_rect(cx - 40.0, top, 80.0, 84.0, tint(accent, 20));
+    }
     outline_rect(
         cx - 40.0,
         top,
@@ -586,24 +596,31 @@ unsafe fn draw_stall_back(
         index,
         if selected { accent } else { tint(accent, 165) },
     );
-    text_centered(tag, cx, 258, 12, tint(MUTED, 200));
-
-    // Hanging sign.
-    let sign_y = 236.0;
-    fill_rect(cx - 34.0, sign_y, 68.0, 20.0, tint(DARK, 238));
+    // 招牌：名字和职能挤在同一块牌上。分开放的话，中间那行职能会
+    // 飘在半空，既不属于牌子也不属于背板。
+    let sign_y = 230.0;
+    fill_rect(cx - 34.0, sign_y, 68.0, 38.0, tint(DARK, 242));
     outline_rect(
         cx - 34.0,
         sign_y,
         68.0,
-        20.0,
-        tint(accent, if selected { 230 } else { 90 }),
+        38.0,
+        tint(accent, if selected { 235 } else { 95 }),
     );
+    fill_rect(cx - 34.0, sign_y, 68.0, 2.0, tint(accent, if selected { 245 } else { 115 }));
     text_centered(
         name,
         cx,
-        sign_y as i32 + 3,
+        (sign_y + 6.0) as i32,
         12,
-        if selected { YELLOW } else { tint(TEXT, 210) },
+        if selected { YELLOW } else { tint(TEXT, 225) },
+    );
+    text_centered(
+        tag,
+        cx,
+        (sign_y + 23.0) as i32,
+        12,
+        tint(accent, if selected { 215 } else { 145 }),
     );
 
     // Lamp over the sign: steady when idle, breathing when focused.
@@ -720,67 +737,78 @@ unsafe fn draw_stall_icon(cx: f32, cy: f32, index: usize, c: Color) {
 }
 
 unsafe fn draw_hub_top(game: &Game) {
-    fill_rect(0.0, 0.0, 640.0, 52.0, tint(DARK, 232));
-    fill_rect(0.0, 52.0, 640.0, 1.0, tint(CYAN, 110));
-    fill_rect(0.0, 0.0, 3.0, 52.0, MAGENTA);
+    widgets::slab(0.0, 0.0, 640.0, 54.0, tint(DARK, 240));
+    fill_rect(0.0, 54.0, 640.0, 1.0, tint(CYAN, 120));
+    fill_rect(0.0, 0.0, 3.0, 54.0, MAGENTA);
 
-    text("灾民临时聚集地", 14, 9, 14, CYAN);
-    text("SHELTER 07 · 裂隙前最后一站", 14, 31, 12, tint(MUTED, 205));
-    text("←/→ 走动", 306, 20, 12, tint(MUTED, 170));
+    text("灾民临时聚集地", 14, 8, 14, CYAN);
+    text("SHELTER 07 · 裂隙前最后一站", 14, 30, 12, tint(MUTED, 210));
 
-    let rows = [
-        ("残响", format!("{}", game.save.echoes), GREEN),
-        ("轮次", format!("{}", game.save.runs), tint(MUTED, 225)),
+    // 右侧三列：标签和值都右对齐到各自的列尾，三个数字成一条竖线，
+    // 而不是三串长短不一的字。
+    let cols = [
+        (
+            "残响",
+            format!("{}", game.save.echoes),
+            GREEN,
+            500.0,
+        ),
+        (
+            "轮次",
+            format!("{}", game.save.runs),
+            tint(MUTED, 230),
+            566.0,
+        ),
         (
             "最佳",
             format!("{}/{}", game.save.best_room, crate::game::MAX_ROOMS_PER_RUN),
-            tint(MUTED, 225),
+            tint(MUTED, 230),
+            628.0,
         ),
     ];
-    for (i, (label, value, color)) in rows.iter().enumerate() {
-        let x = 430 + i as i32 * 70;
-        text(label, x, 10, 12, tint(MUTED, 180));
-        text(value, x, 28, 12, *color);
+    for (label, value, color, right) in cols {
+        widgets::text_right(label, right, 10.0, 12, tint(MUTED, 185));
+        widgets::text_right(&value, right, 28.0, 12, color);
     }
 }
 
 unsafe fn draw_hub_footer(game: &Game) {
-    fill_rect(0.0, 448.0, 640.0, 32.0, tint(DARK, 226));
-    fill_rect(0.0, 448.0, 640.0, 1.0, tint(GRID, 200));
+    widgets::slab(0.0, 448.0, 640.0, 32.0, tint(DARK, 232));
+    fill_rect(0.0, 448.0, 640.0, 1.0, tint(GRID, 210));
     // The counter is a conversation, not a button: name the person you are
-    // standing in front of.
-    text(
-        &format!("A 与{}交谈    P 回到标题", VENDOR_NAMES[game.hub_focus]),
-        16,
-        458,
-        12,
-        tint(MUTED, 220),
-    );
+    // standing in front of, then put the other two keys after it in a
+    // quieter colour so the eye lands on the name first.
+    let talk = format!("与{}交谈", VENDOR_NAMES[game.hub_focus]);
+    let w = widgets::key_hint(16.0, 459.0, "A", &talk, CYAN);
+    let w2 = widgets::key_hint(16.0 + w + 14.0, 459.0, "←/→", "换摊位", tint(MUTED, 205));
+    widgets::key_hint(16.0 + w + w2 + 28.0, 459.0, "P", "回到标题", tint(MUTED, 205));
+
     let kits = game.save.kit_shield + game.save.kit_coins + game.save.kit_health;
-    text(
+    widgets::text_right(
         &format!("待命补给 {} 件", kits),
-        486,
-        458,
+        624.0,
+        459.0,
         12,
-        if kits > 0 { tint(GREEN, 220) } else { tint(MUTED, 170) },
+        if kits > 0 { tint(GREEN, 225) } else { tint(MUTED, 175) },
     );
 }
 
 // -------------------------------------------------------------- panels ----
 
 unsafe fn draw_panel(game: &Game) {
-    fill_rect(0.0, 0.0, 640.0, 480.0, tint(DARK, 200));
+    fill_rect(0.0, 0.0, 640.0, 480.0, tint(DARK, 206));
 
-    let (x, y, w, h) = (64.0_f32, 52.0_f32, 512.0_f32, 376.0_f32);
-    fill_rect(x, y, w, h, tint(PANEL, 250));
-    outline_rect(x, y, w, h, tint(CYAN, 170));
-    fill_rect(x, y, w, 2.0, CYAN);
-    fill_rect(x, y, 3.0, h, tint(MAGENTA, 130));
-    fill_rect(x + 3.0, y + 52.0, w - 3.0, 1.0, tint(GRID, 220));
-
-    text(game.panel.title(), 82, 64, 14, CYAN);
-    text(game.panel.subtitle(), 82, 86, 12, tint(MUTED, 205));
-    text("P 返回", 508, 66, 12, tint(MUTED, 170));
+    let (x, y, w, h) = (52.0_f32, 44.0_f32, 536.0_f32, 392.0_f32);
+    widgets::plate(x, y, w, h, CYAN, 254);
+    widgets::masthead(x, y + 12.0, w, game.panel.title(), game.panel.subtitle(), CYAN);
+    let back = "P 返回";
+    text(
+        back,
+        (x + w - 20.0 - text_width(back, 12)) as i32,
+        (y + 14.0) as i32,
+        12,
+        tint(MUTED, 190),
+    );
 
     match game.panel {
         Panel::Map => panel_map(game, x, y, w),
@@ -795,10 +823,17 @@ unsafe fn draw_panel(game: &Game) {
     // Toast and the footer rule sit last so nothing can cover them.
     if game.toast_timer > 0.0 {
         let a = (game.toast_timer.min(0.35) / 0.35 * 235.0) as u8;
-        text_centered(&game.toast, x + w * 0.5, (y + h - 52.0) as i32, 12, tint(YELLOW, a));
+        text_centered(&game.toast, x + w * 0.5, (y + h - 56.0) as i32, 12, tint(YELLOW, a));
     }
-    fill_rect(x + 16.0, y + h - 34.0, w - 32.0, 1.0, tint(GRID, 190));
-    text(panel_hint(game), (x + 18.0) as i32, (y + h - 26.0) as i32, 12, tint(MUTED, 185));
+    fill_rect(x + 24.0, y + h - 34.0, w - 48.0, 1.0, tint(GRID, 205));
+    fill_rect(x + 24.0, y + h - 34.0, 72.0, 1.0, tint(CYAN, 150));
+    text(
+        panel_hint(game),
+        (x + 26.0) as i32,
+        (y + h - 26.0) as i32,
+        12,
+        tint(MUTED, 200),
+    );
 }
 
 fn panel_hint(game: &Game) -> &'static str {
@@ -819,65 +854,63 @@ fn short_node(kind: crate::game::NodeKind) -> String {
 }
 
 unsafe fn panel_map(game: &Game, x: f32, y: f32, w: f32) {
-    // The chain of seven slots.
-    let top = y + 118.0;
+    // 七格链整条居中：左右边距相等，最后一个格子的标签才不会贴到面板边。
+    let top = y + 108.0;
     let step = 62.0;
-    let start = x + 52.0;
+    let span = step * (NODE_COUNT - 1) as f32 + 18.0;
+    let start = x + (w - span) * 0.5 + 9.0;
     for i in 0..NODE_COUNT {
         let cx = start + i as f32 * step;
         let kind = game.route[i];
         let c = node_color(kind);
         if i > 0 {
             let px = start + (i - 1) as f32 * step;
-            line(px + 9.0, top, cx - 9.0, top, tint(GRID, 235));
+            line(px + 10.0, top, cx - 10.0, top, tint(GRID, 240));
         }
         if i == 0 {
-            // Start marker.
-            fill_rect(cx - 1.0, top - 5.0, 2.0, 10.0, tint(TEXT, 200));
+            fill_rect(cx - 1.0, top - 6.0, 2.0, 12.0, tint(TEXT, 210));
         }
-        fill_circle(cx, top, 9.0, tint(DARK, 240));
-        outline_rect(cx - 9.0, top - 9.0, 18.0, 18.0, tint(c, 210));
+        fill_circle(cx, top, 10.0, tint(DARK, 245));
         fill_circle(cx, top, 4.0, c);
-        text_centered(&short_node(kind), cx, (top + 15.0) as i32, 12, tint(c, 220));
-        text_centered(&format!("{}", i + 1), cx, (top - 30.0) as i32, 12, tint(MUTED, 150));
-        // Fork badge: two cards, so the board shows where the route splits.
+        raylib_sys::DrawCircleLines(cx as i32, top as i32, 9.0, tint(c, 220));
+        text_centered(&short_node(kind), cx, (top + 16.0) as i32, 12, tint(c, 225));
+        text_centered(&format!("{}", i + 1), cx, (top - 30.0) as i32, 12, tint(MUTED, 160));
+        // 分叉标记：两个去处，所以画一个 Y。
         if game.route_options[i][0] != game.route_options[i][1] {
-            // A little Y over the node: this is where the route splits.
-            line(cx, top - 12.0, cx - 5.0, top - 21.0, tint(MAGENTA, 210));
-            line(cx, top - 12.0, cx + 5.0, top - 21.0, tint(MAGENTA, 210));
-            fill_circle(cx - 5.0, top - 22.0, 1.5, tint(MAGENTA, 230));
-            fill_circle(cx + 5.0, top - 22.0, 1.5, tint(MAGENTA, 230));
+            line(cx, top - 12.0, cx - 5.0, top - 22.0, tint(MAGENTA, 215));
+            line(cx, top - 12.0, cx + 5.0, top - 22.0, tint(MAGENTA, 215));
+            fill_circle(cx - 5.0, top - 23.0, 1.5, tint(MAGENTA, 235));
+            fill_circle(cx + 5.0, top - 23.0, 1.5, tint(MAGENTA, 235));
         }
     }
 
-    text(
-        &format!("最佳 {}/{}", game.save.best_room, crate::game::MAX_ROOMS_PER_RUN),
-        (x + w - 96.0) as i32,
-        (y + 70.0) as i32,
-        12,
-        GREEN,
-    );
+    // 终局预告做成一条横幅：这一局最后一道门后面站着谁，是出发前最该
+    // 读到的一句话，所以它占一整行，而不是缩在角落。
+    let band_y = top + 42.0;
+    let (bx, bw) = (x + 22.0, w - 44.0);
+    widgets::slab(bx, band_y, bw, 32.0, tint(DARK, 190));
+    widgets::outline_slab(bx, band_y, bw, 32.0, tint(BOSS, 90));
+    fill_rect(bx, band_y, bw - widgets::CUT, 2.0, tint(BOSS, 170));
 
-    // Boss preview: rolled on arrival at the shelter, so the board promises
-    // the run it is about to hand over rather than the one just finished.
-    text("终局", 82, (top + 44.0) as i32, 12, tint(MUTED, 195));
-    text(game.boss.label(), 122, (top + 44.0) as i32, 12, tint(BOSS, 225));
-    // The omen belongs on this board: this is where supplies are bought, so
-    // the rule the last fight will play by has to be readable before the kit
-    // is chosen.
+    text("终局", (bx + 12.0) as i32, (band_y + 10.0) as i32, 12, tint(MUTED, 205));
+    text(
+        game.boss.label(),
+        (bx + 52.0) as i32,
+        (band_y + 10.0) as i32,
+        12,
+        tint(BOSS, 235),
+    );
     let (or_, og, ob) = game.boss_omen.color();
     let omen_color = Color { r: or_, g: og, b: ob, a: 255 };
-    text("预兆", 170, (top + 44.0) as i32, 12, tint(MUTED, 175));
-    text(game.boss_omen.label(), 210, (top + 44.0) as i32, 12, omen_color);
-    let tail = "七格 · 三次分叉";
-    let tail_w = text_width(tail, 12) as i32;
+    text("预兆", (bx + 112.0) as i32, (band_y + 10.0) as i32, 12, tint(MUTED, 190));
     text(
-        tail,
-        (x + w - 20.0) as i32 - tail_w,
-        (top + 44.0) as i32,
+        game.boss_omen.label(),
+        (bx + 152.0) as i32,
+        (band_y + 10.0) as i32,
         12,
-        tint(MUTED, 170),
+        omen_color,
     );
+
 
     // Supplies waiting for this run.
     let kits = [
@@ -885,104 +918,114 @@ unsafe fn panel_map(game: &Game, x: f32, y: f32, w: f32) {
         ("弹药", game.save.kit_coins),
         ("口粮", game.save.kit_health),
     ];
+    let cell_w = (bw - 24.0) / 3.0;
     for (i, (label, stock)) in kits.iter().enumerate() {
-        let bx = x + 20.0 + i as f32 * 158.0;
-        let by = top + 66.0;
-        fill_rect(bx, by, 148.0, 40.0, tint(DARK, 130));
-        outline_rect(bx, by, 148.0, 40.0, tint(GRID, 200));
-        text(label, (bx + 10.0) as i32, (by + 6.0) as i32, 12, tint(MUTED, 205));
-        text(
+        let kx = bx + i as f32 * (cell_w + 12.0);
+        let ky = band_y + 44.0;
+        widgets::slab(kx, ky, cell_w, 48.0, tint(DARK, 150));
+        widgets::outline_slab(kx, ky, cell_w, 48.0, tint(GRID, 205));
+        text(label, (kx + 12.0) as i32, (ky + 8.0) as i32, 12, tint(MUTED, 210));
+        widgets::text_right(
             &format!("+{}", stock),
-            (bx + 10.0) as i32,
-            (by + 21.0) as i32,
-            14,
+            kx + cell_w - 12.0,
+            ky + 24.0,
+            12,
             if *stock > 0 { GREEN } else { tint(MUTED, 150) },
         );
         if *stock == 0 {
-            text("未装", (bx + 104.0) as i32, (by + 13.0) as i32, 12, tint(MUTED, 140));
+            text("未装", (kx + 12.0) as i32, (ky + 24.0) as i32, 12, tint(MUTED, 145));
         }
     }
 
     // The only action on this board.
-    let cy = top + 116.0;
-    fill_rect(x + 20.0, cy, w - 40.0, 30.0, tint(CYAN, 22));
-    outline_rect(x + 20.0, cy, w - 40.0, 30.0, tint(CYAN, 200));
-    text_centered("A 出发 · 进入裂隙", x + w * 0.5, (cy + 8.0) as i32, 14, YELLOW);
+    let by = band_y + 106.0;
+    widgets::button(bx, by, bw, 40.0, CYAN, "A 出发 · 进入裂隙", true);
 }
 
 unsafe fn panel_roster(game: &Game, x: f32, y: f32, w: f32) {
     // Preview: the actual character sheet, so the pick is not a text claim.
-    let stage = x + 106.0;
-    fill_rect(x + 20.0, y + 66.0, 172.0, 158.0, tint(DARK, 140));
-    outline_rect(x + 20.0, y + 66.0, 172.0, 158.0, tint(GRID, 200));
-    fill_circle(stage, y + 212.0, 40.0, tint(CYAN, 18));
-    fill_rect(x + 40.0, y + 216.0, 132.0, 2.0, tint(CYAN, 80));
+    let card_x = x + 22.0;
+    let card_y = y + 76.0;
+    let card_w = 184.0;
+    let card_h = 150.0;
+    widgets::slab(card_x, card_y, card_w, card_h, tint(DARK, 160));
+    widgets::outline_slab(card_x, card_y, card_w, card_h, tint(GRID, 205));
+    fill_rect(card_x, card_y, card_w - widgets::CUT, 2.0, tint(CYAN, 150));
+
+    let stage = card_x + card_w * 0.5;
+    let floor = card_y + card_h - 22.0;
+    fill_circle(stage, floor, 42.0, tint(CYAN, 16));
+    fill_circle(stage, floor, 26.0, tint(CYAN, 22));
+    fill_rect(stage - 62.0, floor, 124.0, 2.0, tint(CYAN, 80));
     let mut p = game::Player::default();
     p.rect.x = stage - p.rect.w * 0.5;
-    p.rect.y = y + 214.0 - p.rect.h;
+    p.rect.y = floor - p.rect.h;
     p.facing = 1.0;
     p.on_ground = true;
     p.anim = game.time * 1.2;
     draw_player(&p, game.hero);
-    text_centered(HERO_NAMES[game.hero], stage, (y + 76.0) as i32, 14, CYAN);
+
+    text_centered(HERO_NAMES[game.hero], stage, (card_y + 10.0) as i32, 12, CYAN);
     text_centered(
         &format!("CH-{:03}", game.hero + 1),
         stage,
-        (y + 232.0) as i32,
+        (card_y + card_h + 6.0) as i32,
         12,
-        tint(MUTED, 170),
+        tint(MUTED, 180),
     );
 
     // Stats are the run's real numbers, upgrading included.
     let stats = [
         ("生命上限", format!("{}", game.player.max_hp)),
         ("伤害", format!("{}", game.player.damage)),
-        (
-            "闪避冷却",
-            format!("{:.2}s", game.player.dash_cd_max),
-        ),
+        ("闪避冷却", format!("{:.2}s", game.player.dash_cd_max)),
         ("护盾", format!("{}", game.player.shield_cap)),
     ];
+    let sx = card_x + card_w + 22.0;
+    let sw = x + w - 22.0 - sx;
     for (i, (label, value)) in stats.iter().enumerate() {
-        let ry = y + 84.0 + i as f32 * 30.0;
-        text(label, (x + 214.0) as i32, ry as i32, 12, tint(MUTED, 205));
-        let vw = text_width(value, 12);
-        text(value, (x + w - 24.0 - vw) as i32, ry as i32, 12, TEXT);
-        fill_rect(x + 214.0, ry + 18.0, w - 238.0, 1.0, tint(GRID, 170));
+        widgets::stat_row(sx, y + 84.0 + i as f32 * 34.0, sw, label, value, TEXT);
     }
     text(
         "体型只影响外观，属性来自天赋与补给",
-        (x + 214.0) as i32,
-        (y + 214.0) as i32,
+        sx as i32,
+        (y + 232.0) as i32,
         12,
-        tint(MUTED, 165),
-    );
-
-    text(
-        "出发后仍可在裂隙里叠加增幅、换枪",
-        (x + 24.0) as i32,
-        (y + 300.0) as i32,
-        12,
-        tint(MUTED, 180),
+        tint(MUTED, 175),
     );
 
     // Seven name chips along the bottom.
+    let chip_w = 64.0;
+    let chip_gap = 4.0;
+    let row_w = HERO_NAMES.len() as f32 * chip_w + (HERO_NAMES.len() as f32 - 1.0) * chip_gap;
+    let first = x + (w - row_w) * 0.5;
     for (i, name) in HERO_NAMES.iter().enumerate() {
-        let bw = 62.0;
-        let bx = x + 22.0 + i as f32 * (bw + 4.0);
-        let by = y + 250.0;
+        let bx = first + i as f32 * (chip_w + chip_gap);
+        let by = y + 312.0;
         let on = i == game.hero;
-        fill_rect(bx, by, bw, 24.0, if on { tint(CYAN, 30) } else { tint(DARK, 150) });
-        outline_rect(bx, by, bw, 24.0, if on { CYAN } else { tint(GRID, 200) });
-        text_centered(name, bx + bw * 0.5, (by + 5.0) as i32, 12, if on { YELLOW } else { tint(TEXT, 200) });
+        if on {
+            widgets::slab(bx, by, chip_w, 26.0, tint(CYAN, 32));
+            widgets::outline_slab(bx, by, chip_w, 26.0, CYAN);
+            fill_rect(bx, by, chip_w - widgets::CUT, 2.0, CYAN);
+        } else {
+            widgets::slab(bx, by, chip_w, 26.0, tint(DARK, 160));
+            widgets::outline_slab(bx, by, chip_w, 26.0, tint(GRID, 200));
+        }
+        text_centered(
+            name,
+            bx + chip_w * 0.5,
+            (by + 7.0) as i32,
+            12,
+            if on { YELLOW } else { tint(TEXT, 205) },
+        );
     }
 }
 
 unsafe fn panel_talents(game: &Game, x: f32, y: f32, w: f32) {
-    text(
+    widgets::text_right(
         &format!("残响 {}", game.save.echoes),
-        (x + w - 92.0) as i32,
-        (y + 70.0) as i32,
+        x + w - 24.0,
+        y + 80.0,
         12,
         GREEN,
     );
@@ -992,112 +1035,112 @@ unsafe fn panel_talents(game: &Game, x: f32, y: f32, w: f32) {
         (StationChoice::Dash, "闪避冷却", "每级 -8% 冷却，五级封顶"),
     ];
     for (i, (choice, name, desc)) in rows.iter().enumerate() {
-        let ry = y + 104.0 + i as f32 * 62.0;
+        let ry = y + 100.0 + i as f32 * 64.0;
         let on = game.panel_cursor == i;
-        fill_rect(x + 20.0, ry, w - 40.0, 54.0, if on { tint(CYAN, 24) } else { tint(DARK, 130) });
         if on {
-            fill_rect(x + 20.0, ry, 3.0, 54.0, CYAN);
+            widgets::slab(x + 22.0, ry, w - 44.0, 56.0, tint(CYAN, 26));
+            widgets::outline_slab(x + 22.0, ry, w - 44.0, 56.0, tint(CYAN, 210));
+            fill_rect(x + 22.0, ry, w - 44.0 - widgets::CUT, 2.0, CYAN);
+            fill_rect(x + 22.0, ry + 2.0, 2.0, 52.0, tint(CYAN, 120));
+        } else {
+            widgets::slab(x + 22.0, ry, w - 44.0, 56.0, tint(DARK, 150));
+            widgets::outline_slab(x + 22.0, ry, w - 44.0, 56.0, tint(GRID, 195));
         }
-        outline_rect(
-            x + 20.0,
-            ry,
-            w - 40.0,
-            54.0,
-            if on { tint(CYAN, 200) } else { tint(GRID, 180) },
-        );
-        text(name, (x + 34.0) as i32, (ry + 8.0) as i32, 14, if on { YELLOW } else { TEXT });
-        text(desc, (x + 34.0) as i32, (ry + 30.0) as i32, 12, tint(MUTED, 195));
+        text(name, (x + 38.0) as i32, (ry + 9.0) as i32, 12, if on { YELLOW } else { TEXT });
+        text(desc, (x + 38.0) as i32, (ry + 31.0) as i32, 12, tint(MUTED, 200));
 
         let level = game.upgrade_level(*choice);
         for k in 0..5u32 {
-            let bx = x + 300.0 + k as f32 * 15.0;
+            let bx = x + 320.0 + k as f32 * 16.0;
             let filled = k < level;
-            fill_rect(bx, ry + 16.0, 11.0, 8.0, if filled { CYAN } else { tint(GRID, 210) });
-            if filled {
-                fill_rect(bx, ry + 16.0, 11.0, 1.0, tint(TEXT, 150));
-            }
+            widgets::meter(
+                bx,
+                ry + 26.0,
+                12.0,
+                8.0,
+                if filled { 1.0 } else { 0.0 },
+                CYAN,
+                tint(GRID, 220),
+            );
         }
         let cost = game.station_cost(*choice);
         let (label, color) = if cost == u32::MAX {
-            ("已满".to_string(), tint(MUTED, 180))
+            ("已满".to_string(), tint(MUTED, 185))
         } else if game.save.echoes >= cost {
             (format!("{} 残响", cost), GREEN)
         } else {
-            (format!("{} 残响", cost), tint(RED, 215))
+            (format!("{} 残响", cost), tint(RED, 220))
         };
-        let cw = text_width(&label, 12);
-        text(&label, (x + w - 26.0 - cw) as i32, (ry + 30.0) as i32, 12, color);
+        widgets::text_right(&label, x + w - 40.0, ry + 9.0, 12, color);
     }
     text(
         "永久生效，死亡也不会退回",
-        (x + 22.0) as i32,
-        (y + 300.0) as i32,
+        (x + 24.0) as i32,
+        (y + 316.0) as i32,
         12,
-        tint(MUTED, 165),
+        tint(MUTED, 170),
     );
 }
 
 unsafe fn panel_market(game: &Game, x: f32, y: f32, w: f32) {
-    text(
+    widgets::text_right(
         &format!("残响 {}", game.save.echoes),
-        (x + w - 92.0) as i32,
-        (y + 70.0) as i32,
+        x + w - 24.0,
+        y + 80.0,
         12,
         GREEN,
     );
     for i in 0..KIT_COUNT {
-        let ry = y + 104.0 + i as f32 * 58.0;
+        let ry = y + 100.0 + i as f32 * 62.0;
         let on = game.panel_cursor == i;
-        fill_rect(x + 20.0, ry, w - 40.0, 50.0, if on { tint(ORANGE, 22) } else { tint(DARK, 130) });
         if on {
-            fill_rect(x + 20.0, ry, 3.0, 50.0, ORANGE);
+            widgets::slab(x + 22.0, ry, w - 44.0, 54.0, tint(ORANGE, 24));
+            widgets::outline_slab(x + 22.0, ry, w - 44.0, 54.0, tint(ORANGE, 210));
+            fill_rect(x + 22.0, ry, w - 44.0 - widgets::CUT, 2.0, ORANGE);
+            fill_rect(x + 22.0, ry + 2.0, 2.0, 50.0, tint(ORANGE, 120));
+        } else {
+            widgets::slab(x + 22.0, ry, w - 44.0, 54.0, tint(DARK, 150));
+            widgets::outline_slab(x + 22.0, ry, w - 44.0, 54.0, tint(GRID, 195));
         }
-        outline_rect(
-            x + 20.0,
-            ry,
-            w - 40.0,
-            50.0,
-            if on { tint(ORANGE, 200) } else { tint(GRID, 180) },
-        );
         text(
             game::kit_name(i),
-            (x + 34.0) as i32,
-            (ry + 7.0) as i32,
-            14,
+            (x + 38.0) as i32,
+            (ry + 8.0) as i32,
+            12,
             if on { YELLOW } else { TEXT },
         );
         text(
             game::kit_effect(i),
-            (x + 34.0) as i32,
-            (ry + 28.0) as i32,
+            (x + 38.0) as i32,
+            (ry + 30.0) as i32,
             12,
-            tint(MUTED, 195),
+            tint(MUTED, 200),
         );
+
         let stock = game.kit_stock(i);
-        text(
+        widgets::text_right(
             &format!("持有 {}/{}", stock, KIT_STOCK_MAX),
-            (x + w - 190.0) as i32,
-            (ry + 7.0) as i32,
+            x + w - 40.0,
+            ry + 8.0,
             12,
-            if stock > 0 { tint(GREEN, 220) } else { tint(MUTED, 160) },
+            if stock > 0 { tint(GREEN, 225) } else { tint(MUTED, 175) },
         );
         let cost = game::kit_cost(i);
         let (label, color) = if stock >= KIT_STOCK_MAX {
-            ("已装满".to_string(), tint(MUTED, 180))
+            ("已装满".to_string(), tint(MUTED, 185))
         } else if game.save.echoes >= cost {
             (format!("{} 残响", cost), GREEN)
         } else {
-            (format!("{} 残响", cost), tint(RED, 215))
+            (format!("{} 残响", cost), tint(RED, 220))
         };
-        let cw = text_width(&label, 12);
-        text(&label, (x + w - 26.0 - cw) as i32, (ry + 28.0) as i32, 12, color);
+        widgets::text_right(&label, x + w - 40.0, ry + 30.0, 12, color);
     }
     text(
         "补给在出发时生效，一轮用完",
-        (x + 22.0) as i32,
-        (y + 288.0) as i32,
+        (x + 24.0) as i32,
+        (y + 310.0) as i32,
         12,
-        tint(MUTED, 165),
+        tint(MUTED, 170),
     );
 }
 
@@ -1121,12 +1164,10 @@ unsafe fn panel_save(game: &Game, x: f32, y: f32, w: f32) {
             },
         ),
     ];
+    let lx = x + 28.0;
+    let lw = w - 56.0;
     for (i, (label, value)) in rows.iter().enumerate() {
-        let ry = y + 74.0 + i as f32 * 23.0;
-        text(label, (x + 30.0) as i32, ry as i32, 12, tint(MUTED, 200));
-        let vw = text_width(value, 12);
-        text(value, (x + w - 30.0 - vw) as i32, ry as i32, 12, TEXT);
-        fill_rect(x + 30.0, ry + 17.0, w - 60.0, 1.0, tint(GRID, 150));
+        widgets::stat_row(lx, y + 78.0 + i as f32 * 24.0, lw, label, value, TEXT);
     }
 
     // Two actions, the second one destructive and two-step.  The label
@@ -1139,35 +1180,29 @@ unsafe fn panel_save(game: &Game, x: f32, y: f32, w: f32) {
     };
     let actions = [back, "清除进度"];
     for (i, label) in actions.iter().enumerate() {
-        let ry = y + 254.0 + i as f32 * 36.0;
+        let by = y + 266.0 + i as f32 * 40.0;
         let on = game.panel_cursor == i;
         let danger = i == 1;
         let accent = if danger { RED } else { CYAN };
-        fill_rect(
-            x + 30.0,
-            ry,
-            w - 60.0,
-            30.0,
-            if on { tint(accent, 26) } else { tint(DARK, 140) },
-        );
-        outline_rect(
-            x + 30.0,
-            ry,
-            w - 60.0,
-            30.0,
-            if on { tint(accent, 220) } else { tint(GRID, 190) },
-        );
+        if on {
+            widgets::slab(x + 28.0, by, w - 56.0, 34.0, tint(accent, 28));
+            widgets::outline_slab(x + 28.0, by, w - 56.0, 34.0, tint(accent, 225));
+            fill_rect(x + 28.0, by, w - 56.0 - widgets::CUT, 2.0, accent);
+        } else {
+            widgets::slab(x + 28.0, by, w - 56.0, 34.0, tint(DARK, 160));
+            widgets::outline_slab(x + 28.0, by, w - 56.0, 34.0, tint(GRID, 200));
+        }
         let text_color = if on {
             if danger { tint(RED, 255) } else { YELLOW }
         } else {
-            tint(TEXT, 205)
+            tint(TEXT, 210)
         };
         let shown = if danger && on && game.panel_armed {
             "再按一次确认清除"
         } else {
             label
         };
-        text(shown, (x + 44.0) as i32, (ry + 9.0) as i32, 12, text_color);
+        text(shown, (x + 42.0) as i32, (by + 11.0) as i32, 12, text_color);
     }
 }
 
@@ -1195,22 +1230,19 @@ unsafe fn panel_options(game: &Game, x: f32, y: f32, w: f32) {
         ),
     ];
     for (i, (label, value, desc)) in rows.iter().enumerate() {
-        let ry = y + 100.0 + i as f32 * 54.0;
+        let ry = y + 94.0 + i as f32 * 60.0;
         let on = game.panel_cursor == i;
-        fill_rect(x + 20.0, ry, w - 40.0, 46.0, if on { tint(CYAN, 22) } else { tint(DARK, 130) });
         if on {
-            fill_rect(x + 20.0, ry, 3.0, 46.0, CYAN);
+            widgets::slab(x + 22.0, ry, w - 44.0, 52.0, tint(CYAN, 24));
+            widgets::outline_slab(x + 22.0, ry, w - 44.0, 52.0, tint(CYAN, 205));
+            fill_rect(x + 22.0, ry, w - 44.0 - widgets::CUT, 2.0, CYAN);
+            fill_rect(x + 22.0, ry + 2.0, 2.0, 48.0, tint(CYAN, 120));
+        } else {
+            widgets::slab(x + 22.0, ry, w - 44.0, 52.0, tint(DARK, 150));
+            widgets::outline_slab(x + 22.0, ry, w - 44.0, 52.0, tint(GRID, 195));
         }
-        outline_rect(
-            x + 20.0,
-            ry,
-            w - 40.0,
-            46.0,
-            if on { tint(CYAN, 195) } else { tint(GRID, 175) },
-        );
-        text(label, (x + 34.0) as i32, (ry + 7.0) as i32, 14, if on { YELLOW } else { TEXT });
-        text(desc, (x + 34.0) as i32, (ry + 27.0) as i32, 12, tint(MUTED, 190));
-        let vw = text_width(value, 14);
-        text(value, (x + w - 34.0 - vw) as i32, (ry + 8.0) as i32, 14, CYAN);
+        text(label, (x + 38.0) as i32, (ry + 8.0) as i32, 12, if on { YELLOW } else { TEXT });
+        text(desc, (x + 38.0) as i32, (ry + 29.0) as i32, 12, tint(MUTED, 195));
+        widgets::text_right(value, x + w - 40.0, ry + 8.0, 12, CYAN);
     }
 }

@@ -40,8 +40,8 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   its ledges into the far half inside their own tier and puts a connector across the seam at every
   height it uses, so a two-tier room is climbable on both sides.  Floor loot rides the ledge it
   belongs to and the three guns sit one per third of the world.  The camera follows the hero, the
-  painted backdrop scrolls at quarter speed, and a slim bar under the route readout shows the
-  visible window, the hero and the distant exit.
+  painted backdrop scrolls at quarter speed, and a full-width bar above the action row shows the
+  visible window, the hero, the exit and every hostile still standing off screen.
 - Each room owns a material, and each platform picks a shape from it: 霓虹街道 gets neon steel
   slabs, crates and grates, 崩塌晶格 gets crystal rings, pillars and slabs, 熔核圣坛 gets slag
   slabs, grates and pillars, and so on for bone, rusted steel, data and concrete. The shapes are
@@ -52,6 +52,14 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   in the same spot on the right wall, so the route reads the same but the place tells you where
   you are.
 - The whole UI is Chinese, drawn from an embedded 16px glyph atlas so it renders without system fonts.
+- Every plate in the game is drawn through one shared chrome in `src/widgets.rs`: a cut top-right
+  corner, a two-tone top rule, a lit left spine and a hairline edge.  The three HUD blocks, the
+  build strip, the boss banner and the three action blocks sit on one fixed column grid
+  (8 / 202 wide / 9 gap), the draw starts from the cell rather than from a hand-placed x, and a
+  selection is three nested outlines that pull the card off the plate instead of a brighter fill —
+  so the card you are on reads at a glance while the unselected ones stay flat.  The four choice
+  overlays (增幅 / 武器房 / 补给站 / 路线) share the same masthead, the same 160 px card and the same
+  button band, and the six shelter terminals share the same 24 px title with a lit rule under it.
 - A run is a seven-slot route with three forks.  Each fork deals two of twelve node types from
   its own pool, so a run can visit 武器房, 奖励房, 试炼房, 事件房, 诅咒房 or 藏宝房 instead of the
   usual 增幅/风险/补给.  The fork is picked at the gate, and the route bar shows both dealt cards

@@ -13,6 +13,7 @@ mod sprites;
 mod ui;
 mod ui_atlas;
 mod vendor_frames;
+mod widgets;
 
 use game::{
     gate_rect, BoonFamily, BoonKind, BossKind, BossOmen, Enemy, EnemyKind, Game, InputState,
@@ -52,7 +53,11 @@ pub(crate) unsafe fn assets() -> &'static Assets {
 }
 
 fn text_scale(size: i32) -> f32 {
-    if size >= 20 {
+    // 三档：12/14/16 走原尺寸，20-28 走双倍（标题），32 以上走三倍。
+    // 三倍档只给结算评级用 —— 那是全游戏唯一需要"一眼看到"的单字。
+    if size >= 32 {
+        3.0
+    } else if size >= 20 {
         2.0
     } else {
         1.0
@@ -233,6 +238,10 @@ unsafe fn draw_drop(drop: &game::Drop) {
 
 /// One cell per point of a discrete resource, so "two hits left" is readable
 /// at a glance instead of estimated from a fill ratio.
+/// Segmented health: one cell per hit point, so a 5 HP hero reads as five
+/// steps rather than a continuous smear.  Each lit cell gets a one-pixel
+/// highlight along the top, which is what makes the bar look lit rather
+/// than painted on.
 unsafe fn seg_bar(x: f32, y: f32, w: f32, h: f32, count: i32, max: i32, fill: Color, back: Color) {
     let n = max.max(1);
     let gap = if n > 6 { 1.0 } else { 2.0 };
@@ -242,17 +251,28 @@ unsafe fn seg_bar(x: f32, y: f32, w: f32, h: f32, count: i32, max: i32, fill: Co
         fill_rect(cx, y, cell, h, back);
         if i < count {
             fill_rect(cx, y, cell, h, fill);
+            if h >= 6.0 {
+                fill_rect(cx, y, cell, 1.0, tint(TEXT, 70));
+            }
         }
     }
 }
 
-/// Frame with a lit top edge and a colour tab on the left: one shared look for
-/// every HUD block, so the corners never drift apart.
-unsafe fn hud_panel(x: f32, y: f32, w: f32, h: f32, accent: Color) {
-    fill_rect(x, y, w, h, tint(PANEL, 240));
-    outline_rect(x, y, w, h, tint(GRID, 230));
-    fill_rect(x, y, w, 1.0, tint(accent, 120));
-    fill_rect(x, y, 3.0, h, tint(accent, 90));
+// ------------------------------------------------------------ hud grid ----
+
+/// 顶部三块等宽等距：8..210 / 219..421 / 430..632，左右边距都是 8，
+/// 中间两道缝各 9 px。底部操作条、增幅条、首领血条全部从这个栅格推
+/// 出来，所以三组面板永远对得上，不会出现 62 / 72 这种说不清的间距。
+const HUD_W: f32 = 202.0;
+const HUD_H: f32 = 76.0;
+const HUD_Y: f32 = 8.0;
+const HUD_GAP: f32 = 9.0;
+/// 底部操作条的顶边：与三块面板同宽同列。
+const BAR_Y: f32 = 428.0;
+const BAR_H: f32 = 48.0;
+
+fn hud_x(slot: usize) -> f32 {
+    8.0 + slot as f32 * (HUD_W + HUD_GAP)
 }
 
 /// Per-room accent.  HUD blocks, floor trim and platform edges all read from
@@ -281,41 +301,48 @@ pub(crate) fn node_color(kind: NodeKind) -> Color {
 
 /// One cell per route slot.  Cleared slots are solid, the slot the run stands
 /// on fills with its own progress, and an unresolved fork is split down the
-/// middle so both destinations show before the pick is made.
+/// middle so both destinations show before the pick is made.  Slots still
+/// ahead are drawn as frames only: what has happened is solid, what is only
+/// promised is an outline.
 unsafe fn route_bar(x: f32, y: f32, w: f32, h: f32, game: &Game, progress: f32) {
     let n = NODE_COUNT as f32;
     let gap = 2.0;
     let cell = (w - gap * (n - 1.0)) / n;
     for i in 0..NODE_COUNT {
         let cx = x + i as f32 * (cell + gap);
-        fill_rect(cx, y, cell, h, DARK);
         let slot = game::ROUTE_SLOTS[i];
         let color = node_color(game.route[i]);
+        fill_rect(cx, y, cell, h, tint(DARK, 245));
         if i < game.node_index {
-            fill_rect(cx, y, cell, h, tint(color, 205));
+            fill_rect(cx, y, cell, h, tint(color, 215));
         } else if i == game.node_index {
-            // Dim bed keeps the cell readable when the wave has barely started.
-            fill_rect(cx, y, cell, h, tint(color, 85));
-            fill_rect(cx, y, (cell * progress.clamp(0.0, 1.0)).max(2.0), h, tint(color, 215));
-            fill_rect(cx, y + h + 1.0, cell, 1.0, tint(TEXT, 205));
+            fill_rect(cx, y, cell, h, tint(color, 70));
+            let fw = (cell * progress.clamp(0.0, 1.0)).max(2.0);
+            fill_rect(cx, y, fw, h, tint(color, 230));
+            fill_rect(cx, y + h + 1.0, cell, 1.0, tint(TEXT, 215));
         } else if slot.is_fork() && !game.route_chosen[i] {
-            let half = cell / 2.0;
-            fill_rect(cx, y, half, h, tint(node_color(slot.options[0]), 175));
-            fill_rect(cx + half, y, half, h, tint(node_color(slot.options[1]), 175));
-            fill_rect(cx + half - 1.0, y, 1.0, h, tint(DARK, 220));
+            let half = cell * 0.5;
+            fill_rect(cx, y, half, h, tint(node_color(slot.options[0]), 160));
+            fill_rect(cx + half, y, half, h, tint(node_color(slot.options[1]), 160));
+            fill_rect(cx + half - 1.0, y, 1.0, h, tint(DARK, 240));
         } else {
-            fill_rect(cx, y, cell, h, tint(color, 170));
+            fill_rect(cx, y, cell, 1.0, tint(color, 155));
+            fill_rect(cx, y + h - 1.0, cell, 1.0, tint(color, 155));
+            fill_rect(cx, y, 1.0, h, tint(color, 155));
+            fill_rect(cx + cell - 1.0, y, 1.0, h, tint(color, 155));
         }
     }
 }
 
 /// Build readout: one charge bar per owned boon, in table order so the strip
-/// never reshuffles as the run grows.
+/// never reshuffles as the run grows.  Each cell fills from the bottom, so a
+/// build that is nearly finished reads as eight nearly-full columns.
 unsafe fn boon_strip(game: &Game) {
-    fill_rect(8.0, 70.0, 152.0, 20.0, tint(PANEL, 240));
-    outline_rect(8.0, 70.0, 152.0, 20.0, tint(GRID, 210));
-    fill_rect(8.0, 70.0, 3.0, 20.0, tint(MAGENTA, 90));
-    text("增幅", 14, 76, 12, MUTED);
+    let (x, y, w, h) = (8.0, 80.0, HUD_W, 24.0);
+    widgets::plate(x, y, w, h, MAGENTA, 240);
+    text("增幅", (x + 9.0) as i32, (y + 6.0) as i32, 12, tint(MUTED, 235));
+    // 一条竖线分开标签和格子，格子的起点从此不随字数变化。
+    fill_rect(x + 42.0, y + 5.0, 1.0, h - 10.0, tint(GRID, 220));
     let owned: Vec<(BoonKind, u32)> = BoonKind::ALL
         .iter()
         .copied()
@@ -323,31 +350,38 @@ unsafe fn boon_strip(game: &Game) {
         .filter(|(_, level)| *level > 0)
         .collect();
     if owned.is_empty() {
-        text("尚未装配", 48, 76, 12, tint(MUTED, 170));
+        text("尚未装配", (x + 50.0) as i32, (y + 6.0) as i32, 12, tint(MUTED, 175));
         return;
     }
-    // The strip is 152 px wide: seven pips plus an overflow count.  The
-    // sixty-card pool means a late build can own far more than seven, so
-    // showing them all would run off the HUD.
-    for (i, (kind, level)) in owned.iter().take(7).enumerate() {
+    // 八格：11 px 方块、4 px 间隔，正好铺满 202 宽的面板。六十张卡的池子
+    // 意味着后期拥有的远不止八张，所以多出来的只报数，不挤格子。
+    for (i, (kind, level)) in owned.iter().take(8).enumerate() {
         let (r, g, b) = kind.color();
         let color = Color { r, g, b, a: 255 };
-        // Debug scenes and tests can push a card past its cap; keep the pip
+        // Debug scenes and tests can push a card past its cap; keep the cell
         // inside its box even then.
         let frac = (*level as f32 / kind.max() as f32).min(1.0);
-        let slot = 48.0 + i as f32 * 13.0;
-        fill_rect(slot, 74.0, 11.0, 11.0, tint(DARK, 235));
-        fill_rect(slot, 85.0 - 11.0 * frac, 11.0, 11.0 * frac, tint(color, 205));
-        outline_rect(slot, 74.0, 11.0, 11.0, tint(color, 110));
+        let slot = x + 50.0 + i as f32 * 15.0;
+        fill_rect(slot, y + 5.0, 11.0, 14.0, tint(DARK, 245));
+        fill_rect(slot, y + 19.0 - 14.0 * frac, 11.0, 14.0 * frac, tint(color, 215));
+        fill_rect(slot, y + 19.0 - 14.0 * frac, 11.0, 1.0, tint(TEXT, 90));
+        outline_rect(slot, y + 5.0, 11.0, 14.0, tint(color, 115));
     }
-    if owned.len() > 7 {
-        text(&format!("+{}", owned.len() - 7), 140, 76, 10, tint(MUTED, 200));
+    if owned.len() > 8 {
+        text(
+            &format!("+{}", owned.len() - 8),
+            (x + 50.0 + 8.0 * 15.0) as i32,
+            (y + 6.0) as i32,
+            12,
+            tint(MUTED, 215),
+        );
     }
 }
 
-/// Boss gauge.  Sits in the strip under the three top panels, so it is read
-/// like a status line and never covers the arena.  Half-health is marked
-/// because that is where the boss stops waiting between patterns.
+/// Boss gauge.  Sits in the strip under the three top panels and spans the
+/// middle and right columns as one banner — a boss is not a room detail, so
+/// it gets more than one panel's width.  Half-health is marked with a lit
+/// tick because that is where the second phase starts.
 unsafe fn draw_boss_gauge(game: &Game) {
     let Some(enemy) = game.boss_enemy() else {
         return;
@@ -355,40 +389,45 @@ unsafe fn draw_boss_gauge(game: &Game) {
     let Some(kind) = enemy.boss else {
         return;
     };
-    // Starts to the right of the 增幅 strip, which owns x 8..160.
-    let (x, y, w) = (168.0, 70.0, 380.0);
+    let (x, y, w, h) = (hud_x(1), 88.0, HUD_W * 2.0 + HUD_GAP, 32.0);
     // The second half is a different fight, so it gets a different reading:
     // the pink chrome turns hot and the label says which half this is.
     let phase = if enemy.boss_broken { ORANGE } else { BOSS };
-    fill_rect(x, y, w, 28.0, tint(DARK, 218));
-    outline_rect(x, y, w, 28.0, tint(phase, 165));
-    fill_rect(x, y, w, 1.0, tint(phase, 215));
+    widgets::plate(x, y, w, h, phase, 246);
 
     let name = format!("首领 · {}", kind.label());
-    text(&name, x as i32 + 8, 74, 12, phase);
+    text(&name, (x + 9.0) as i32, (y + 6.0) as i32, 12, phase);
     if enemy.boss_broken {
         let nw = text_width(&name, 12);
-        text("二阶段", (x + 14.0 + nw) as i32, 74, 12, tint(ORANGE, 235));
+        text("二阶段", (x + 15.0 + nw) as i32, (y + 6.0) as i32, 12, tint(ORANGE, 240));
     }
     let tag = format!("样式 {:03}/{}", enemy.boss_variant + 1, BOSS_VARIANT_COUNT);
-    let tw = text_width(&tag, 12) as i32;
-    text(&tag, (x + w) as i32 - tw - 8, 74, 12, tint(MUTED, 215));
+    widgets::text_right(&tag, x + w - 9.0, y + 6.0, 12, tint(MUTED, 220));
     // The omen sits beside the palette tag: both answer "which fight is this",
     // and both were already named at the shelter, so the player arrives with
     // the words the gauge repeats.
     let (or_, og, ob) = game.boss_omen.color();
     let omen_color = Color { r: or_, g: og, b: ob, a: 255 };
     let omen = game.boss_omen.label();
-    let ow = text_width(omen, 12) as i32;
-    text(omen, (x + w) as i32 - tw - ow - 26, 74, 12, omen_color);
+    let ow = text_width(omen, 12);
+    let tw = text_width(&tag, 12);
+    text(
+        omen,
+        (x + w - 9.0 - tw - 14.0 - ow) as i32,
+        (y + 6.0) as i32,
+        12,
+        omen_color,
+    );
+    fill_rect(x + w - 9.0 - tw - 7.0, y + 8.0, 1.0, 11.0, tint(GRID, 240));
 
-    let bar_x = x + 8.0;
+    // 血条两侧各缩 12 px：贴着边框画会和边框糊成一条，不像血条像下沿。
+    let bar_x = x + 12.0;
     let bar_y = y + 19.0;
-    let bar_w = w - 16.0;
-    fill_rect(bar_x, bar_y, bar_w, 7.0, tint(BG, 245));
+    let bar_w = w - 24.0;
+    fill_rect(bar_x, bar_y, bar_w, 9.0, tint(BG, 250));
     let frac = (enemy.hp as f32 / enemy.max_hp.max(1) as f32).clamp(0.0, 1.0);
     if frac > 0.0 {
-        fill_rect(bar_x, bar_y, bar_w * frac, 7.0, phase);
+        fill_rect(bar_x, bar_y, bar_w * frac, 9.0, phase);
         // 血量越低越亮，读起来像在升温
         let hot = 1.0 - frac;
         fill_rect(
@@ -399,20 +438,36 @@ unsafe fn draw_boss_gauge(game: &Game) {
             tint(TEXT, (60.0 + 150.0 * hot) as u8),
         );
     }
-    fill_rect(bar_x + bar_w * 0.5, bar_y - 1.0, 1.0, 9.0, tint(TEXT, 110));
+    for k in 1..4 {
+        fill_rect(bar_x + bar_w * 0.25 * k as f32, bar_y + 6.0, 1.0, 3.0, tint(DARK, 210));
+    }
+    // 半血门槛：一根亮竖线，二阶段从这里开始。
+    fill_rect(bar_x + bar_w * 0.5 - 1.0, bar_y - 2.0, 2.0, 12.0, tint(TEXT, 160));
 }
 
 /// A slim strip inside the centre panel: the lit window is the visible half
 /// of the room, the yellow tick is the hero and the right tick is the exit.
 /// Without it a player who never scrolls would not know the room continues.
+/// Hostiles show up as one-pixel marks, so "there is something off screen"
+/// is readable without leaving the HUD.
 unsafe fn world_bar(x: f32, y: f32, w: f32, h: f32, game: &Game) {
-    fill_rect(x, y, w, h, tint(DARK, 210));
-    outline_rect(x, y, w, h, tint(GRID, 210));
+    fill_rect(x, y, w, h, tint(DARK, 245));
+    fill_rect(x, y, w, 1.0, tint(GRID, 235));
+    fill_rect(x, y + h - 1.0, w, 1.0, tint(GRID, 235));
     let view_w = w * SCREEN_W as f32 / WORLD_W;
     let view_x = x + (game.camera_x / WORLD_W) * w;
-    fill_rect(view_x, y, view_w, h, tint(CYAN, 150));
-    fill_rect(view_x, y, 1.0, h, tint(CYAN, 230));
-    fill_rect(view_x + view_w - 1.0, y, 1.0, h, tint(CYAN, 230));
+    fill_rect(view_x, y + 1.0, view_w, h - 2.0, tint(CYAN, 42));
+    fill_rect(view_x, y, 1.0, h, tint(CYAN, 200));
+    fill_rect(view_x + view_w - 1.0, y, 1.0, h, tint(CYAN, 200));
+
+    for enemy in &game.enemies {
+        if enemy.hp <= 0 {
+            continue;
+        }
+        let ex = x + (enemy.rect.x / WORLD_W) * w;
+        let c = if enemy.elite { tint(MAGENTA, 235) } else { tint(RED, 205) };
+        fill_rect(ex, y + 1.0, 1.0, h - 2.0, c);
+    }
 
     let px = x + ((game.player.rect.x + game.player.rect.w * 0.5) / WORLD_W) * w;
     fill_rect(px - 1.0, y - 2.0, 2.0, h + 4.0, YELLOW);
@@ -428,81 +483,97 @@ unsafe fn world_bar(x: f32, y: f32, w: f32, h: f32, game: &Game) {
 }
 
 unsafe fn draw_hud(game: &Game) {
-    // ---------- 左上：生命 / 护盾 ----------
-    hud_panel(8.0, 8.0, 152.0, 58.0, CYAN);
-    text("生命", 16, 12, 12, MUTED);
     let hp = game.player.hp.max(0);
     let max_hp = game.player.max_hp.max(1);
     let hp_color = if hp * 100 / max_hp < 35 { RED } else { GREEN };
-    seg_bar(16.0, 26.0, 136.0, 9.0, hp, max_hp, hp_color, DARK);
-    let hp_text = format!("{}/{}", hp, max_hp);
-    let w = text_width(&hp_text, 12);
-    text(&hp_text, 136 - w as i32, 12, 12, tint(hp_color, 220));
-
-    // 护盾：按上限缩放，Aegis 会把刻度变多
     let cap = game.player.shield_cap.max(1);
-    text("护盾", 16, 42, 12, MUTED);
-    fill_rect(16.0, 56.0, 136.0, 5.0, DARK);
     let shield = game.player.shield.max(0);
-    if shield > 0 {
-        let fill_w = 136.0 * (shield.min(cap) as f32 / cap as f32);
-        fill_rect(16.0, 56.0, fill_w, 5.0, CYAN);
-    }
+
+    // ---------- 左上：生命 / 护盾 ----------
+    let left = hud_x(0);
+    widgets::plate(left, HUD_Y, HUD_W, HUD_H, CYAN, 246);
+    text("生命", (left + 9.0) as i32, 15, 12, tint(MUTED, 240));
+    widgets::text_right(
+        &format!("{}/{}", hp, max_hp),
+        left + HUD_W - 9.0,
+        15.0,
+        12,
+        hp_color,
+    );
+    seg_bar(left + 9.0, 31.0, HUD_W - 18.0, 10.0, hp, max_hp, hp_color, tint(DARK, 248));
+    text("护盾", (left + 9.0) as i32, 49, 12, tint(MUTED, 240));
+    widgets::text_right(
+        &format!("{}/{}", shield, cap),
+        left + HUD_W - 9.0,
+        49.0,
+        12,
+        if shield > 0 { tint(CYAN, 235) } else { tint(MUTED, 185) },
+    );
+    widgets::meter(
+        left + 9.0,
+        65.0,
+        HUD_W - 18.0,
+        5.0,
+        shield as f32 / cap as f32,
+        CYAN,
+        tint(DARK, 248),
+    );
+    // 分格：Aegis 会把上限抬高，格子跟着变多，所以"上限涨了"是看得见的。
     for i in 1..cap {
-        fill_rect(16.0 + 136.0 * i as f32 / cap as f32, 56.0, 1.0, 5.0, tint(DARK, 190));
+        fill_rect(
+            left + 9.0 + (HUD_W - 18.0) * i as f32 / cap as f32,
+            65.0,
+            1.0,
+            5.0,
+            tint(DARK, 205),
+        );
     }
-    let shield_text = format!("{}/{}", shield, cap);
-    let sw = text_width(&shield_text, 12);
-    text(&shield_text, 152 - sw as i32, 42, 12, tint(CYAN, 205));
 
-    boon_strip(game);
-
-    // ---------- 中上：节点 / 波次 / 进度 ----------
+    // ---------- 中上：节点 / 波次 / 路线 ----------
+    let mid = hud_x(1);
     let remaining = game.enemies.iter().filter(|enemy| enemy.hp > 0).count();
     let boss_alive = game.boss_enemy().is_some();
-    hud_panel(232.0, 8.0, 176.0, 58.0, room_accent(game));
+    widgets::plate(mid, HUD_Y, HUD_W, HUD_H, room_accent(game), 246);
+
     let node_label = format!(
-        "节点 {}/{}  {}",
+        "节点 {}/{} · {}",
         game.node_index + 1,
         NODE_COUNT,
         game.node_kind.label()
     );
-    text_centered(&node_label, 320.0, 12, 12, TEXT);
+    text_centered(&node_label, mid + HUD_W * 0.5, 13, 12, TEXT);
 
-    // Elites carry an affix, and the line is where the player can read the
-    // names: the mark above the body says "something is different", this says
-    // what.  Empty when nothing elite is alive, so normal waves stay short.
-    let marks = game::squad_marks(&game.enemies);
-    let marks = if marks.is_empty() {
-        String::new()
-    } else {
-        format!(" · {}", marks)
-    };
     let (line, line_color) = if game.gate_open {
         ("出口已开启".to_string(), GREEN)
     } else {
         match game.node_kind {
             NodeKind::Combat | NodeKind::Risk => (
-                format!("第 {}/{} 波   剩余 {}{}", game.wave, game.wave_total, remaining, marks),
-                if remaining == 0 { GREEN } else { MUTED },
+                format!("第 {}/{} 波 · 剩余 {}", game.wave, game.wave_total, remaining),
+                if remaining == 0 { GREEN } else { tint(MUTED, 235) },
             ),
             NodeKind::Elite => (
                 format!(
-                    "精英 ×{}   剩余 {}{}",
+                    "精英 ×{} · 剩余 {}",
                     game.enemies.iter().filter(|e| e.elite).count(),
-                    remaining,
-                    marks
+                    remaining
                 ),
-                if remaining == 0 { GREEN } else { MUTED },
+                if remaining == 0 { GREEN } else { tint(RED, 235) },
             ),
             NodeKind::Boss => (
-                format!("首领 {}   剩余 {}", game.boss.label(), remaining),
+                format!("首领 {} · 剩余 {}", game.boss.label(), remaining),
                 if remaining == 0 { GREEN } else { BOSS },
             ),
-            _ => ("读档中".to_string(), MUTED),
+            _ => ("读档中".to_string(), tint(MUTED, 220)),
         }
     };
-    text_centered(&line, 320.0, 30, 12, line_color);
+    text_centered(&line, mid + HUD_W * 0.5, 31, 12, line_color);
+
+    // 精英词缀单独一行。拼在波次后面会把整行挤出面板，而这行是玩家
+    // 唯一能读到"紫色身体带着哪三条词缀"的地方。
+    let marks = game::squad_marks(&game.enemies);
+    if !marks.is_empty() {
+        text_centered(&marks, mid + HUD_W * 0.5, 47, 12, tint(YELLOW, 240));
+    }
 
     // 进度：节点路线 + 当前节点内的完成度
     let progress = if game.node_kind.is_combat() {
@@ -521,23 +592,39 @@ unsafe fn draw_hud(game: &Game) {
     } else {
         1.0
     };
-    route_bar(244.0, 46.0, 152.0, 4.0, game, progress);
-    world_bar(244.0, 57.0, 152.0, 4.0, game);
+    // 路线条贴着面板底：它是这一局的骨架，压在最下沿，读完上面三行才
+    // 落到它身上。
+    route_bar(mid + 9.0, 69.0, HUD_W - 18.0, 4.0, game, progress);
 
     // ---------- 右上：残响 / 数据币 / 击杀 ----------
-    hud_panel(470.0, 8.0, 162.0, 58.0, ORANGE);
-    text("残响", 478, 12, 12, MUTED);
-    let total = format!("总计 {}", game.save.echoes);
-    let tw = text_width(&total, 12);
-    text(&total, 624 - tw as i32, 12, 12, tint(MUTED, 210));
-    let run_echo = format!("+{}", game.pending_echoes());
-    text(&run_echo, 478, 28, 14, GREEN);
-    let purse = format!("数据币 {}", game.coins);
-    let pw = text_width(&purse, 12);
-    text(&purse, 624 - pw as i32, 28, 12, ORANGE);
-    text("击杀", 478, 46, 12, MUTED);
-    let kills = game.kills.to_string();
-    text(&kills, 624 - text_width(&kills, 12) as i32, 46, 12, TEXT);
+    let right = hud_x(2);
+    widgets::plate(right, HUD_Y, HUD_W, HUD_H, ORANGE, 246);
+    text("残响", (right + 9.0) as i32, 15, 12, tint(MUTED, 240));
+    widgets::text_right(
+        &format!("总计 {}", game.save.echoes),
+        right + HUD_W - 9.0,
+        15.0,
+        12,
+        tint(MUTED, 220),
+    );
+    text(
+        &format!("+{}", game.pending_echoes()),
+        (right + 9.0) as i32,
+        33,
+        12,
+        GREEN,
+    );
+    widgets::text_right(
+        &format!("数据币 {}", game.coins),
+        right + HUD_W - 9.0,
+        33.0,
+        12,
+        ORANGE,
+    );
+    text("击杀", (right + 9.0) as i32, 52, 12, tint(MUTED, 240));
+    widgets::text_right(&game.kills.to_string(), right + HUD_W - 9.0, 52.0, 12, TEXT);
+
+    boon_strip(game);
 
     if boss_alive {
         draw_boss_gauge(game);
@@ -556,49 +643,90 @@ unsafe fn draw_hud(game: &Game) {
         };
         let size = 14 + (heat * 6.0) as i32;
         let label = format!("连击 ×{}", game.combo);
-        text_centered(&label, 320.0, 74, size, tint(color, 235));
+        text_centered(&label, 320.0, 124, size, tint(color, 240));
         // 连击剩余时间
-        let left = game.combo_timer / 1.8;
-        fill_rect(280.0, 94.0, 80.0, 2.0, tint(DARK, 160));
-        fill_rect(280.0, 94.0, 80.0 * left, 2.0, tint(color, 190));
+        let left_t = game.combo_timer / 1.8;
+        fill_rect(280.0, 146.0, 80.0, 2.0, tint(DARK, 200));
+        fill_rect(280.0, 146.0, 80.0 * left_t, 2.0, tint(color, 200));
     }
 
+    // ---------- 房间雷达：一条横贯屏幕的剖面 ----------
+    // 视野窗、主角、出口、屏幕外还有几只敌人都在这条上。它不挂在任何一块
+    // 面板里，因为它描述的是场地，而三块面板描述的是「我」。
+    world_bar(8.0, 419.0, 624.0, 6.0, game);
+
     // ---------- 底部操作条 ----------
-    fill_rect(8.0, 436.0, 624.0, 40.0, tint(PANEL, 242));
-    outline_rect(8.0, 436.0, 624.0, 40.0, tint(GRID, 220));
-    fill_rect(8.0, 436.0, 624.0, 1.0, tint(CYAN, 110));
-    fill_rect(210.0, 440.0, 1.0, 32.0, tint(GRID, 210));
-    fill_rect(430.0, 440.0, 1.0, 32.0, tint(GRID, 210));
+    widgets::plate(8.0, BAR_Y, HUD_W, BAR_H, CYAN, 246);
+    widgets::plate(hud_x(1), BAR_Y, HUD_W, BAR_H, CYAN, 246);
+    widgets::plate(hud_x(2), BAR_Y, HUD_W, BAR_H, ORANGE, 246);
 
     // 技能
     let emp_ready = game.player.skill_cd <= 0.0;
-    let emp_name = if emp_ready {
-        "电磁脉冲".to_string()
+    widgets::key_hint(
+        16.0,
+        438.0,
+        "X",
+        "电磁脉冲",
+        if emp_ready { CYAN } else { tint(CYAN, 150) },
+    );
+    let emp_state = if emp_ready {
+        "就绪".to_string()
     } else {
-        format!("电磁脉冲 {:.1}s", game.player.skill_cd)
+        format!("{:.1}s", game.player.skill_cd)
     };
-    text(&emp_name, 16, 440, 12, if emp_ready { CYAN } else { MUTED });
-    fill_rect(16.0, 456.0, 186.0, 3.0, DARK);
-    let emp_fill = 1.0 - (game.player.skill_cd / 12.0).clamp(0.0, 1.0);
-    fill_rect(16.0, 456.0, 186.0 * emp_fill, 3.0, if emp_ready { CYAN } else { tint(CYAN, 90) });
-    text("[X] 释放", 16, 462, 12, tint(MUTED, 210));
+    widgets::text_right(
+        &emp_state,
+        8.0 + HUD_W - 9.0,
+        438.0,
+        12,
+        if emp_ready { GREEN } else { tint(MUTED, 215) },
+    );
+    widgets::meter(
+        16.0,
+        461.0,
+        HUD_W - 16.0,
+        5.0,
+        1.0 - (game.player.skill_cd / 12.0).clamp(0.0, 1.0),
+        if emp_ready { CYAN } else { tint(CYAN, 90) },
+        tint(DARK, 248),
+    );
 
     // 冲刺
     let dash_ready = game.player.dash_cd <= 0.0;
-    let dash_name = if dash_ready {
-        "闪避".to_string()
+    let dash_x = hud_x(1) + 8.0;
+    widgets::key_hint(
+        dash_x,
+        438.0,
+        "↓+B",
+        "闪避",
+        if dash_ready { CYAN } else { tint(CYAN, 150) },
+    );
+    let dash_state = if dash_ready {
+        "就绪".to_string()
     } else {
-        format!("闪避 {:.1}s", game.player.dash_cd)
+        format!("{:.1}s", game.player.dash_cd)
     };
-    text(&dash_name, 220, 440, 12, if dash_ready { CYAN } else { MUTED });
-    fill_rect(220.0, 456.0, 200.0, 3.0, DARK);
+    widgets::text_right(
+        &dash_state,
+        hud_x(1) + HUD_W - 9.0,
+        438.0,
+        12,
+        if dash_ready { GREEN } else { tint(MUTED, 215) },
+    );
     let dash_max = game.player.dash_cd_max.max(0.001);
-    let dash_fill = 1.0 - (game.player.dash_cd / dash_max).clamp(0.0, 1.0);
-    fill_rect(220.0, 456.0, 200.0 * dash_fill, 3.0, if dash_ready { CYAN } else { tint(CYAN, 90) });
-    text("[↓+B] 冲刺", 220, 462, 12, tint(MUTED, 210));
+    widgets::meter(
+        dash_x,
+        461.0,
+        HUD_W - 16.0,
+        5.0,
+        1.0 - (game.player.dash_cd / dash_max).clamp(0.0, 1.0),
+        if dash_ready { CYAN } else { tint(CYAN, 90) },
+        tint(DARK, 248),
+    );
 
     // 武器：把增幅折算进显示伤害，HUD 与实际出伤一致
-    sprites::draw_item_icon(&assets().sprites, game.weapon, 436.0, 439.0, 26.0);
+    let wx = hud_x(2) + 8.0;
+    sprites::draw_item_icon(&assets().sprites, game.weapon, wx, 434.0, 24.0);
     let (ar, ag, ab) = game.weapon.accent();
     text(
         &format!(
@@ -608,29 +736,28 @@ unsafe fn draw_hud(game: &Game) {
                 + game.weapon.damage_bonus()
                 + game.boon_family(BoonFamily::Power).round() as i32
         ),
-        476,
-        441,
+        (wx + 40.0) as i32,
+        436,
         12,
         Color { r: ar, g: ag, b: ab, a: 255 },
     );
-    text("[B] 射击   [A] 跳跃", 476, 461, 12, tint(MUTED, 200));
+    widgets::key_hint(wx, 458.0, "B", "射击", tint(CYAN, 215));
+    widgets::key_hint(wx + 64.0, 458.0, "A", "跳跃", tint(CYAN, 215));
 
     if game.gate_open {
         let near_gate = game.player.rect.x + game.player.rect.w > gate_rect().x - 72.0;
         let label = if near_gate { "按 A 进入出口" } else { "出口已开启 >" };
-        let w = text_width(label, 12) + 16.0;
-        let x = 320.0 - w / 2.0;
-        fill_rect(x, 400.0, w, 22.0, tint(DARK, 210));
-        outline_rect(x, 400.0, w, 22.0, tint(CYAN, 120));
-        text_centered(label, 320.0, 405, 12, if near_gate { YELLOW } else { CYAN });
+        widgets::banner(320.0, 396.0, label, if near_gate { YELLOW } else { CYAN });
     }
     if game.toast_timer > 0.0 {
-        let w = text_width(&game.toast, 12) + 24.0;
+        let w = text_width(&game.toast, 12) + 28.0;
         let x = 320.0 - w / 2.0;
         let fade = (game.toast_timer * 3.0).min(1.0);
-        fill_rect(x, 104.0, w, 22.0, tint(DARK, (200.0 * fade) as u8));
-        outline_rect(x, 104.0, w, 22.0, tint(YELLOW, (140.0 * fade) as u8));
-        text_centered(&game.toast, 320.0, 109, 12, YELLOW);
+        let a = |v: f32| (v * fade) as u8;
+        widgets::slab(x, 104.0, w, 22.0, tint(DARK, a(218.0)));
+        widgets::outline_slab(x, 104.0, w, 22.0, tint(YELLOW, a(155.0)));
+        fill_rect(x, 104.0, w - widgets::CUT, 2.0, tint(YELLOW, a(180.0)));
+        text_centered(&game.toast, 320.0, 109, 12, tint(YELLOW, a(255.0)));
     }
 }
 
@@ -884,137 +1011,188 @@ unsafe fn boon_sigil(cx: f32, cy: f32, kind: BoonKind, color: Color) {
 
 /// The build choice.  Cards are wide enough for one 12 px rule line plus one
 /// flavour line, and the level pips show what a second copy buys.
+/// The build choice.  Cards are wide enough for one 12 px rule line plus one
+/// flavour line, and the level pips show what a second copy buys.
 unsafe fn draw_boon_choice(game: &Game) {
     draw_world(game);
-    fill_rect(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32, tint(DARK, 172));
+    fill_rect(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32, tint(DARK, 182));
 
-    fill_rect(56.0, 62.0, 528.0, 356.0, tint(BG, 242));
-    outline_rect(56.0, 62.0, 528.0, 356.0, CYAN);
-    fill_rect(56.0, 62.0, 528.0, 2.0, tint(CYAN, 200));
-    fill_rect(56.0, 62.0, 3.0, 356.0, tint(MAGENTA, 110));
-
-    text_centered("裂隙增幅", 320.0, 74, 24, CYAN);
-    text_centered("选一项装进本轮构筑，同类可叠加", 320.0, 104, 12, tint(MUTED, 210));
+    let (px, pw) = (44.0, 552.0);
+    widgets::plate(px, 44.0, pw, 392.0, CYAN, 252);
+    widgets::masthead(px, 55.0, pw, "裂隙增幅", "选一项装进本轮构筑，同类可叠加", CYAN);
 
     let offered = game.boon_choices.len().max(1) as f32;
-    let row_width = offered * 168.0 - 16.0;
-    let first_x = 320.0 - row_width / 2.0;
+    let gap = 16.0;
+    let cw = 160.0;
+    let row_w = offered * cw + (offered - 1.0) * gap;
+    let first_x = 320.0 - row_w / 2.0;
+    let card_y = 130.0;
+    let card_h = 238.0;
+
     for (index, kind) in game.boon_choices.iter().enumerate() {
         let selected = index == game.boon_cursor;
-        let x = first_x + index as f32 * 168.0;
-        let y = 130.0;
-        let w = 152.0;
-        let h = 218.0;
+        let x = first_x + index as f32 * (cw + gap);
         let (r, g, b) = kind.color();
         let color = Color { r, g, b, a: 255 };
         let level = game.boon(*kind);
 
-        fill_rect(x, y, w, h, tint(PANEL, if selected { 255 } else { 228 }));
-        outline_rect(x, y, w, h, if selected { color } else { tint(GRID, 220) });
-        if selected {
-            fill_rect(x, y, w, 2.0, tint(color, 230));
-            fill_rect(x, y + h - 3.0, w, 3.0, tint(color, 130));
-        }
+        widgets::card(x, card_y, cw, card_h, color, selected);
 
-        boon_sigil(x + w / 2.0, y + 44.0, *kind, color);
-        text_centered(kind.label(), x + w / 2.0, (y + 74.0) as i32, 14, color);
+        boon_sigil(x + cw * 0.5, card_y + 52.0, *kind, color);
+        text_centered(kind.label(), x + cw * 0.5, (card_y + 86.0) as i32, 12, color);
 
         // 等级：当前 → 下一级，下面再用方块标出上限
         let next = (level + 1).min(kind.max());
         let lv_text = format!("Lv {} → {}", level, next);
-        text_centered(&lv_text, x + w / 2.0, (y + 96.0) as i32, 12, tint(MUTED, 220));
+        text_centered(&lv_text, x + cw * 0.5, (card_y + 106.0) as i32, 12, tint(MUTED, 225));
         let max = kind.max();
         let pip = 7.0;
         let total = max as f32 * (pip + 2.0) - 2.0;
         for k in 0..max {
-            let px = x + w / 2.0 - total / 2.0 + k as f32 * (pip + 2.0);
+            let px_ = x + cw * 0.5 - total / 2.0 + k as f32 * (pip + 2.0);
             let filled = k < level;
             let now = k == level;
             fill_rect(
-                px,
-                y + 114.0,
+                px_,
+                card_y + 124.0,
                 pip,
                 5.0,
                 if filled {
                     color
                 } else if now {
-                    tint(color, 120)
+                    // 下一级用"暗填充 + 亮顶边"表示：它还不是你的，但这
+                    // 一格已经被这次选择预定了。
+                    tint(color, 80)
                 } else {
-                    tint(MUTED, 110)
+                    tint(MUTED, 85)
                 },
             );
+            if now && !filled {
+                fill_rect(px_, card_y + 124.0, pip, 1.0, tint(color, 220));
+            }
         }
 
-        fill_rect(x + 18.0, y + 132.0, w - 36.0, 1.0, tint(GRID, 190));
-        text_centered(kind.detail(), x + w / 2.0, (y + 146.0) as i32, 12, TEXT);
-        text_centered(kind.flavour(), x + w / 2.0, (y + 166.0) as i32, 12, tint(MUTED, 185));
+        fill_rect(x + 18.0, card_y + 142.0, cw - 36.0, 1.0, tint(GRID, 200));
+        text_centered(kind.detail(), x + cw * 0.5, (card_y + 152.0) as i32, 12, TEXT);
+        text_centered(kind.flavour(), x + cw * 0.5, (card_y + 170.0) as i32, 12, tint(MUTED, 190));
 
+        // 卡片底部永远留一条按钮带：选中的那张才写下按键，别的留空，
+        // 这样三张卡的内容区高度一致，切换选择时文字不会跳。
         if selected {
-            fill_rect(x + 24.0, y + h - 32.0, w - 48.0, 1.0, tint(color, 90));
-            text_centered("A 装入", x + w / 2.0, (y + h - 22.0) as i32, 12, YELLOW);
+            fill_rect(x + 18.0, card_y + 202.0, cw - 36.0, 1.0, tint(color, 80));
+            text_centered("A 装入", x + cw * 0.5, (card_y + 212.0) as i32, 12, YELLOW);
         }
     }
 
-    text_centered("←/→ 选择    A 确认", 320.0, 386, 12, tint(MUTED, 225));
+    text_centered("←/→ 选择    A 确认", 320.0, 400, 12, tint(MUTED, 225));
 }
 
 /// The 武器房 overlay: same three-card frame as 增幅, but each card is a gun
 /// with its own colour and projectile style.
+/// The 武器房 overlay: same three-card frame as 增幅, but each card is a gun
+/// with its own colour and projectile style.
 unsafe fn draw_weapon_choice(game: &Game) {
     draw_world(game);
-    fill_rect(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32, tint(DARK, 172));
-    fill_rect(56.0, 62.0, 528.0, 356.0, tint(BG, 242));
-    outline_rect(56.0, 62.0, 528.0, 356.0, CYAN);
-    fill_rect(56.0, 62.0, 528.0, 2.0, tint(CYAN, 200));
-    fill_rect(56.0, 62.0, 3.0, 356.0, tint(MAGENTA, 110));
-    text_centered("武器房", 320.0, 74, 24, CYAN);
-    text_centered("三把枪里选一把，替换当前武器", 320.0, 104, 12, tint(MUTED, 210));
+    fill_rect(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32, tint(DARK, 182));
+
+    let (px, pw) = (44.0, 552.0);
+    widgets::plate(px, 44.0, pw, 392.0, CYAN, 252);
+    widgets::masthead(px, 55.0, pw, "武器房", "三把枪里选一把，替换当前武器", CYAN);
+
+    let gap = 16.0;
+    let cw = 160.0;
+    let row_w = 3.0 * cw + 2.0 * gap;
+    let first_x = 320.0 - row_w / 2.0;
+    let card_y = 130.0;
+    let card_h = 238.0;
 
     for (index, kind) in game.weapon_choices.iter().enumerate() {
         let selected = index == game.weapon_cursor;
-        let x = 92.0 + index as f32 * 168.0;
-        let y = 130.0;
-        let w = 152.0;
-        let h = 218.0;
+        let x = first_x + index as f32 * (cw + gap);
         let (r, g, b) = kind.accent();
         let color = Color { r, g, b, a: 255 };
-        fill_rect(x, y, w, h, tint(PANEL, if selected { 255 } else { 228 }));
-        outline_rect(x, y, w, h, if selected { color } else { tint(GRID, 220) });
-        if selected {
-            fill_rect(x, y, w, 2.0, tint(color, 230));
-            fill_rect(x, y + h - 3.0, w, 3.0, tint(color, 130));
-        }
-        fill_circle(x + w * 0.5, y + 60.0, 32.0, tint(color, 28));
+
+        widgets::card(x, card_y, cw, card_h, color, selected);
+
+        fill_circle(x + cw * 0.5, card_y + 52.0, 30.0, tint(color, 30));
         sprites::draw_item_icon(
             &assets().sprites,
             *kind,
-            x + w * 0.5 - 24.0,
-            y + 36.0,
-            48.0,
+            x + cw * 0.5 - 22.0,
+            card_y + 30.0,
+            44.0,
         );
-        text_centered(kind.label(), x + w * 0.5, (y + 108.0) as i32, 14, color);
-        fill_rect(x + 18.0, y + 128.0, w - 36.0, 1.0, tint(GRID, 190));
+        text_centered(kind.label(), x + cw * 0.5, (card_y + 86.0) as i32, 12, color);
+        fill_rect(x + 18.0, card_y + 104.0, cw - 36.0, 1.0, tint(GRID, 200));
+
+        // 两行参数直接和手里的枪比：比现在强就是绿的，弱就压暗。
+        // 三选一的价值就是"换不换"，所以这个比较必须写在卡上。
         let spec = kind.spec();
+        let cur = game.weapon.spec();
         let rate = (1.0 / spec.cooldown.max(0.01)).round() as i32;
+        let cur_rate = (1.0 / cur.cooldown.max(0.01)).round() as i32;
+        let dmg = spec.damage + 1;
+        let cur_dmg = cur.damage + 1;
+        let better = |now: i32, before: i32| {
+            if now > before {
+                GREEN
+            } else if now < before {
+                tint(MUTED, 205)
+            } else {
+                TEXT
+            }
+        };
         text_centered(
-            &format!("伤 {} · 射速 {}", spec.damage + 1, rate),
-            x + w * 0.5,
-            (y + 148.0) as i32,
-            10,
-            TEXT,
+            &format!("伤害 {}", dmg),
+            x + cw * 0.5,
+            (card_y + 116.0) as i32,
+            12,
+            better(dmg, cur_dmg),
+        );
+        text_centered(
+            &format!("射速 {}", rate),
+            x + cw * 0.5,
+            (card_y + 136.0) as i32,
+            12,
+            better(rate, cur_rate),
         );
         text_centered(
             if spec.offsets.len() > 1 { "多弹道齐射" } else { "单发直射" },
-            x + w * 0.5,
-            (y + 168.0) as i32,
+            x + cw * 0.5,
+            (card_y + 158.0) as i32,
             12,
-            tint(MUTED, 185),
+            tint(MUTED, 195),
         );
+
         if selected {
-            text_centered("A 换装", x + w * 0.5, (y + h - 22.0) as i32, 12, YELLOW);
+            fill_rect(x + 18.0, card_y + 202.0, cw - 36.0, 1.0, tint(color, 80));
+            text_centered("A 换装", x + cw * 0.5, (card_y + 212.0) as i32, 12, YELLOW);
         }
     }
-    text_centered("←/→ 选择    A 确认", 320.0, 386, 12, tint(MUTED, 225));
+
+    // 参照物：现在手里那把。卡片上的绿/灰就是相对它算的。
+    let cur = game.weapon.spec();
+    let cur_rate = (1.0 / cur.cooldown.max(0.01)).round() as i32;
+    text(
+        &format!(
+            "现用 {} · 伤害 {} · 射速 {}",
+            game.weapon.label(),
+            cur.damage + 1,
+            cur_rate
+        ),
+        64,
+        400,
+        12,
+        tint(MUTED, 205),
+    );
+    let hint = "←/→ 选择    A 确认";
+    text(
+        &hint,
+        (576.0 - text_width(hint, 12)) as i32,
+        400,
+        12,
+        tint(MUTED, 225),
+    );
 }
 
 unsafe fn shop_icon(cx: f32, cy: f32, item: game::ShopItem, color: Color) {
@@ -1048,88 +1226,95 @@ unsafe fn shop_icon(cx: f32, cy: f32, item: game::ShopItem, color: Color) {
 
 unsafe fn draw_shop(game: &Game) {
     draw_world(game);
-    fill_rect(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32, tint(DARK, 198));
+    fill_rect(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32, tint(DARK, 190));
 
-    fill_rect(52.0, 58.0, 536.0, 360.0, tint(BG, 246));
-    outline_rect(52.0, 58.0, 536.0, 360.0, GREEN);
-    fill_rect(52.0, 58.0, 536.0, 2.0, tint(GREEN, 200));
-    fill_rect(52.0, 58.0, 3.0, 360.0, tint(MAGENTA, 110));
+    let (px, pw) = (44.0, 552.0);
+    widgets::plate(px, 44.0, pw, 392.0, GREEN, 252);
+    widgets::masthead(px, 55.0, pw, "残响补给站", "站台的最后一台售货机还亮着", GREEN);
+    // 钱包挂在标题右上：买东西的时候它必须一直在视野里。
+    widgets::text_right(&format!("数据币 {}", game.coins), px + pw - 22.0, 66.0, 12, ORANGE);
 
-    text_centered("残响补给站", 320.0, 70, 24, GREEN);
-    text_centered("站台的最后一台售货机还亮着", 320.0, 100, 12, tint(MUTED, 200));
-    let purse = format!("数据币 {}", game.coins);
-    let pw = text_width(&purse, 12);
-    text(&purse, 572 - pw as i32, 74, 12, ORANGE);
+    let row_h = 46.0;
+    let row_gap = 6.0;
+    let top = 132.0;
+    let left = px + 20.0;
+    let rw = pw - 40.0;
 
     for (index, entry) in game.shop.iter().enumerate() {
-        let y = 122.0 + index as f32 * 46.0;
+        let y = top + index as f32 * (row_h + row_gap);
         let selected = index == game.shop_cursor;
-        fill_rect(
-            68.0,
-            y,
-            504.0,
-            40.0,
-            if selected {
-                tint(GREEN, 22)
-            } else {
-                tint(DARK, 120)
-            },
-        );
+        let affordable = game.coins >= entry.item.price();
+        let accent = if entry.sold {
+            tint(MUTED, 130)
+        } else if affordable {
+            GREEN
+        } else {
+            RED
+        };
+
         if selected {
-            fill_rect(68.0, y, 3.0, 40.0, GREEN);
-            fill_rect(569.0, y, 3.0, 40.0, tint(GREEN, 120));
+            widgets::slab(left, y, rw, row_h, tint(GREEN, 26));
+            widgets::outline_slab(left, y, rw, row_h, tint(GREEN, 215));
+            fill_rect(left, y, rw - widgets::CUT, 2.0, GREEN);
+            fill_rect(left, y + 2.0, 2.0, row_h - 4.0, tint(GREEN, 120));
+        } else {
+            widgets::slab(left, y, rw, row_h, tint(PANEL, 212));
+            widgets::outline_slab(left, y, rw, row_h, tint(GRID, 205));
         }
 
-        let affordable = game.coins >= entry.item.price();
-        let tint_color = if entry.sold {
-            tint(MUTED, 150)
-        } else if affordable {
-            TEXT
-        } else {
-            tint(RED, 210)
-        };
-        shop_icon(
-            92.0,
-            y + 20.0,
-            entry.item,
-            if entry.sold { tint(MUTED, 140) } else { GREEN },
+        // 图标住在一块小方牌里，牌子的颜色就是「买不买得起」。
+        fill_rect(left + 12.0, y + 9.0, 28.0, 28.0, tint(DARK, 205));
+        outline_rect(left + 12.0, y + 9.0, 28.0, 28.0, tint(accent, 140));
+        shop_icon(left + 26.0, y + 23.0, entry.item, accent);
+
+        text(
+            entry.item.label(),
+            (left + 50.0) as i32,
+            (y + 7.0) as i32,
+            12,
+            if entry.sold {
+                tint(MUTED, 150)
+            } else if selected {
+                YELLOW
+            } else {
+                TEXT
+            },
         );
-        text(entry.item.label(), 116, y as i32 + 8, 12, tint_color);
-        text(entry.item.detail(), 116, y as i32 + 24, 12, tint(MUTED, 200));
+        text(
+            entry.item.detail(),
+            (left + 50.0) as i32,
+            (y + 25.0) as i32,
+            12,
+            tint(MUTED, 200),
+        );
 
         if entry.sold {
-            text("已售出", 460, y as i32 + 8, 12, tint(MUTED, 170));
+            widgets::text_right("已售出", left + rw - 14.0, y + 15.0, 12, tint(MUTED, 175));
         } else {
             let price = format!("{} 币", entry.item.price());
-            let w = text_width(&price, 12);
-            text(
+            widgets::text_right(
                 &price,
-                552 - w as i32,
-                y as i32 + 12,
+                left + rw - 14.0,
+                y + 16.0,
                 12,
-                if affordable { ORANGE } else { tint(RED, 200) },
+                if affordable { ORANGE } else { tint(RED, 205) },
             );
         }
     }
 
-    // 离开行
-    let y = 122.0 + game.shop.len() as f32 * 46.0;
-    fill_rect(68.0, y - 3.0, 504.0, 1.0, tint(GRID, 170));
-    let selected = game.shop_cursor >= game.shop.len();
-    fill_rect(
-        68.0,
+    // 离开行。它和商品行同宽同高，但用按钮样式，因为它是"走人"不是"挑选"。
+    let y = top + game.shop.len() as f32 * (row_h + row_gap) + 6.0;
+    widgets::button(
+        left,
         y,
-        504.0,
-        40.0,
-        if selected { tint(CYAN, 20) } else { tint(DARK, 100) },
+        rw,
+        row_h,
+        CYAN,
+        "离开商店",
+        game.shop_cursor >= game.shop.len(),
     );
-    if selected {
-        fill_rect(68.0, y, 3.0, 40.0, CYAN);
-    }
-    outline_rect(68.0, y, 504.0, 40.0, tint(if selected { CYAN } else { GRID }, 160));
-    text("离开商店", 116, y as i32 + 8, 12, if selected { YELLOW } else { TEXT });
-    text("出口已开启", 116, y as i32 + 24, 12, tint(MUTED, 195));
-    text_centered("A 购买    B 离开", 320.0, 378, 12, tint(MUTED, 225));
+
+    text_centered("↑/↓ 选择    A 购买    B 离开", 320.0, 400, 12, tint(MUTED, 225));
 }
 
 
@@ -1320,74 +1505,94 @@ unsafe fn draw_route(game: &Game) {
     draw_world(game);
     fill_rect(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32, tint(DARK, 196));
 
-    fill_rect(56.0, 50.0, 528.0, 346.0, tint(BG, 246));
-    outline_rect(56.0, 50.0, 528.0, 346.0, CYAN);
-    fill_rect(56.0, 50.0, 528.0, 2.0, tint(CYAN, 200));
-    fill_rect(56.0, 50.0, 3.0, 346.0, tint(MAGENTA, 110));
-
-    text_centered("选择路线", 320.0, 60, 24, CYAN);
-    text_centered("裂隙分叉 · 走哪条，这一轮就是哪种形状", 320.0, 100, 12, tint(MUTED, 205));
+    let (px, pw) = (44.0, 552.0);
+    widgets::plate(px, 44.0, pw, 392.0, CYAN, 252);
+    widgets::masthead(px, 55.0, pw, "选择路线", "裂隙分叉 · 走哪条，这一轮就是哪种形状", CYAN);
 
     let next = (game.node_index + 1).min(NODE_COUNT - 1);
+    let cw = 216.0;
+    let card_y = 124.0;
+    let card_h = 236.0;
 
     for index in 0..2 {
         let kind = game.route_options[next][index];
         let color = node_color(kind);
         let selected = index == game.route_cursor;
         let x = 92.0 + index as f32 * 240.0;
-        let y = 124.0;
-        let w = 216.0;
-        let h = 204.0;
         let (detail, perks, tag) = route_copy(kind);
 
-        fill_rect(x, y, w, h, tint(PANEL, if selected { 255 } else { 226 }));
-        outline_rect(x, y, w, h, if selected { color } else { tint(GRID, 220) });
-        if selected {
-            fill_rect(x, y, w, 3.0, tint(color, 230));
-            fill_rect(x, y + h - 3.0, w, 3.0, tint(color, 120));
-        }
+        widgets::card(x, card_y, cw, card_h, color, selected);
 
-        route_icon(x + w / 2.0, y + 44.0, kind, color);
-
+        // 标签芯片放左上：右上角被切掉了，那里只能留空。
         let tag_w = text_width(tag, 12) + 12.0;
-        let tag_x = x + w - tag_w - 10.0;
-        fill_rect(tag_x, y + 10.0, tag_w, 18.0, tint(color, 30));
-        outline_rect(tag_x, y + 10.0, tag_w, 18.0, tint(color, 110));
-        text(tag, (tag_x + 6.0) as i32, (y + 13.0) as i32, 12, color);
+        fill_rect(x + 10.0, card_y + 10.0, tag_w, 18.0, tint(color, 34));
+        outline_rect(x + 10.0, card_y + 10.0, tag_w, 18.0, tint(color, 120));
+        text(tag, (x + 16.0) as i32, (card_y + 13.0) as i32, 12, color);
 
-        text_centered(kind.label(), x + w / 2.0, (y + 70.0) as i32, 16, color);
+        route_icon(x + cw * 0.5, card_y + 48.0, kind, color);
+        text_centered(kind.label(), x + cw * 0.5, (card_y + 80.0) as i32, 12, color);
+        fill_rect(x + 18.0, card_y + 100.0, cw - 36.0, 1.0, tint(GRID, 200));
+
         if kind == NodeKind::Elite {
             // 悬赏：精英节点的三个词缀在开局就抽定了。卡片把这一局会遇到的
             // 三道题写在门口，玩家可以带着构筑去挑，而不是进门才被告知。
-            // 这一块比别的卡片多两行，所以省掉分隔线换回行距。
-            text("本局悬赏", (x + 20.0) as i32, (y + 100.0) as i32, 12, tint(MUTED, 195));
-            for (index, affix) in game.elite_marks.iter().enumerate() {
-                let ly = y + 118.0 + index as f32 * 18.0;
+            text("本局悬赏", (x + 16.0) as i32, (card_y + 110.0) as i32, 12, tint(MUTED, 210));
+            for (i, affix) in game.elite_marks.iter().enumerate() {
+                let ly = card_y + 130.0 + i as f32 * 20.0;
                 let (r, g, b) = affix.color();
                 let mark = Color { r, g, b, a: 255 };
-                fill_rect(x + 20.0, ly + 4.0, 5.0, 5.0, mark);
-                text(affix.label(), (x + 32.0) as i32, ly as i32, 12, mark);
-                text(affix.note(), (x + 70.0) as i32, ly as i32, 12, tint(MUTED, 235));
+                fill_rect(x + 16.0, ly + 4.0, 5.0, 5.0, mark);
+                text(affix.label(), (x + 28.0) as i32, ly as i32, 12, mark);
+                text(affix.note(), (x + 66.0) as i32, ly as i32, 12, tint(MUTED, 235));
             }
         } else {
-            fill_rect(x + 20.0, y + 96.0, w - 40.0, 1.0, tint(GRID, 190));
-            text_centered(detail, x + w / 2.0, (y + 106.0) as i32, 12, TEXT);
+            text_centered(detail, x + cw * 0.5, (card_y + 110.0) as i32, 12, TEXT);
             for (i, line) in perks.iter().enumerate() {
-                let ly = (y + 128.0 + i as f32 * 18.0) as i32;
-                fill_rect(x + 26.0, (ly + 7) as f32, 4.0, 4.0, tint(color, 200));
-                text(line, x as i32 + 38, ly, 12, tint(MUTED, 225));
+                let ly = (card_y + 136.0 + i as f32 * 22.0) as i32;
+                fill_rect(x + 22.0, (ly + 7) as f32, 4.0, 4.0, tint(color, 210));
+                text(line, (x + 34.0) as i32, ly, 12, tint(MUTED, 230));
             }
         }
 
+        // 卡片底部按钮带：两张卡永远在同一基线上，切换时不会跳。
+        let band = card_y + card_h - 34.0;
+        fill_rect(x + 18.0, band, cw - 36.0, 1.0, tint(color, if selected { 90 } else { 40 }));
         if selected {
-            // 悬赏卡片写到第三行已经到底了，再压一条线就成了下划线，所以
-            // 只留按钮不画线；两张卡片的按钮仍在同一基线上。
-            if kind != NodeKind::Elite {
-                fill_rect(x + 30.0, y + h - 36.0, w - 60.0, 1.0, tint(color, 90));
-            }
-            text_centered("A 进入", x + w / 2.0, (y + h - 28.0) as i32, 12, YELLOW);
+            text_centered("A 进入", x + cw * 0.5, (band + 10.0) as i32, 12, YELLOW);
         }
     }
+
+    // 出发前的简报条：终点是谁、这局攒了什么、按什么出发。三件事一行读完。
+    let foot_y = 370.0;
+    let (fx, fw) = (px + 20.0, pw - 40.0);
+    widgets::slab(fx, foot_y, fw, 48.0, tint(DARK, 190));
+    widgets::outline_slab(fx, foot_y, fw, 48.0, tint(GRID, 210));
+
+    let (br, bg, bb) = sprites::boss_accent(game.boss_variant);
+    let boss_color = Color { r: br, g: bg, b: bb, a: 255 };
+    // 菱形而不是方块：方块在这个界面里已经被节点格子占用了，菱形读起来
+    // 是「标记」，不会被误认成又一个节点。
+    raylib_sys::DrawPoly(Vec2 { x: fx + 16.0, y: foot_y + 15.0 }, 4, 4.6, 0.0, boss_color);
+    let boss_line = format!("终点 · 首领 {}", game.boss.label());
+    text(&boss_line, (fx + 28.0) as i32, (foot_y + 9.0) as i32, 12, boss_color);
+    // 预兆 is part of the promise, not a surprise: the last fork is chosen
+    // with this line in view.
+    let (or_, og, ob) = game.boss_omen.color();
+    let omen_color = Color { r: or_, g: og, b: ob, a: 255 };
+    let ox = fx + 28.0 + text_width(&boss_line, 12) + 12.0;
+    text("·", ox as i32, (foot_y + 9.0) as i32, 12, tint(MUTED, 200));
+    text(game.boss_omen.label(), (ox + 10.0) as i32, (foot_y + 9.0) as i32, 12, omen_color);
+
+    // 按键提示和终点同行右对齐：第二行留给数字，两行各占一侧，
+    // 否则"击杀 68"会和"←/→ 选择"挤成一句。
+    let hint = "←/→ 选择    A 确认";
+    text(
+        &hint,
+        (fx + fw - 14.0 - text_width(hint, 12)) as i32,
+        (foot_y + 9.0) as i32,
+        12,
+        tint(MUTED, 235),
+    );
 
     let summary = format!(
         "当前构筑  增幅 {} 层 · 数据币 {} · 击杀 {}",
@@ -1395,46 +1600,34 @@ unsafe fn draw_route(game: &Game) {
         game.coins,
         game.kills
     );
-    text_centered(&summary, 320.0, 342, 12, tint(MUTED, 215));
-    // 终点在开局就定了，所以这里把首领的名字和它这一版的配色一起报出来：
-    // 最后一道门后面站着谁，从第一次分叉起就不是秘密。
-    let (br, bg, bb) = sprites::boss_accent(game.boss_variant);
-    let boss_color = Color { r: br, g: bg, b: bb, a: 255 };
-    // 菱形而不是方块：方块在这个界面里已经被节点格子占用了，菱形读起来
-    // 是“标记”，不会被误认成又一个节点。
-    raylib_sys::DrawPoly(Vec2 { x: 95.0, y: 372.0 }, 4, 4.6, 0.0, boss_color);
-    let boss_line = format!("终点 · 首领 {}", game.boss.label());
-    text(&boss_line, 108, 366, 12, boss_color);
-    // 预兆 is part of the promise, not a surprise: the last fork is chosen
-    // with this line in view.
-    let (or_, og, ob) = game.boss_omen.color();
-    let omen_color = Color { r: or_, g: og, b: ob, a: 255 };
-    let ox = 108 + text_width(&boss_line, 12) as i32 + 14;
-    text("·", ox, 366, 12, tint(MUTED, 200));
-    text(game.boss_omen.label(), ox + 12, 366, 12, omen_color);
-    let hint = "←/→ 选择    A 确认";
-    let hint_w = text_width(hint, 12);
-    text(hint, 548 - hint_w as i32, 366, 12, tint(MUTED, 225));
+    text(&summary, (fx + 28.0) as i32, (foot_y + 28.0) as i32, 12, tint(MUTED, 220));
 }
 
 unsafe fn draw_settlement(game: &Game) {
     draw_world(game);
-    fill_rect(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32, tint(DARK, 182));
+    fill_rect(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32, tint(DARK, 184));
 
     let accent = if game.cleared { CYAN } else { MAGENTA };
-    fill_rect(70.0, 64.0, 500.0, 352.0, tint(BG, 246));
-    outline_rect(70.0, 64.0, 500.0, 352.0, accent);
-    fill_rect(70.0, 64.0, 500.0, 2.0, tint(accent, 190));
-    fill_rect(70.0, 64.0, 3.0, 352.0, tint(MAGENTA, 110));
+    let (px, py, pw, ph) = (56.0, 48.0, 528.0, 384.0);
+    widgets::plate(px, py, pw, ph, accent, 252);
 
     if game.cleared {
-        text_centered("裂隙已通关", 320.0, 78, 24, CYAN);
+        text_centered("裂隙已通关", 320.0, 62, 24, CYAN);
     } else {
-        text_centered("信号中断", 320.0, 78, 24, MAGENTA);
+        text_centered("信号中断", 320.0, 62, 24, MAGENTA);
     }
-    fill_rect(150.0, 110.0, 340.0, 1.0, tint(GRID, 200));
+    text_centered(
+        if game.cleared { "这一轮走到最后一道门后面" } else { "这一轮的记录留在下面的表里" },
+        320.0,
+        98,
+        12,
+        tint(MUTED, 210),
+    );
+    fill_rect(px + 24.0, 120.0, pw - 48.0, 1.0, tint(accent, 70));
+    fill_rect(px + 24.0, 120.0, 88.0, 1.0, tint(accent, 210));
 
-    // 评级：左侧一块方牌，字母越大越靠上
+    // 评级：左侧一块方牌，字母越大越靠上。牌外再加一圈描边，把它从
+    // 明细表里单独提出来 —— 结算页只有一个是"结论"，其余都是"账"。
     let rank = game.rank();
     let rank_color = match rank {
         "S" => YELLOW,
@@ -1442,13 +1635,15 @@ unsafe fn draw_settlement(game: &Game) {
         "B" => GREEN,
         _ => MUTED,
     };
-    fill_rect(98.0, 128.0, 96.0, 96.0, tint(DARK, 220));
-    outline_rect(98.0, 128.0, 96.0, 96.0, tint(rank_color, 200));
-    fill_rect(98.0, 128.0, 96.0, 2.0, tint(rank_color, 220));
-    text_centered(rank, 146.0, 138, 40, rank_color);
-    text_centered("评级", 146.0, 200, 12, tint(MUTED, 210));
+    let (rx, ry, rs) = (px + 24.0, 138.0, 108.0);
+    widgets::outline_slab(rx - 3.0, ry - 3.0, rs + 6.0, rs + 6.0, tint(rank_color, 40));
+    widgets::slab(rx, ry, rs, rs, tint(DARK, 225));
+    widgets::outline_slab(rx, ry, rs, rs, tint(rank_color, 210));
+    fill_rect(rx, ry, rs - widgets::CUT, 3.0, rank_color);
+    text_centered(rank, rx + rs * 0.5, (ry + 24.0) as i32, 32, rank_color);
+    text_centered("评级", rx + rs * 0.5, (ry + 84.0) as i32, 12, tint(MUTED, 220));
 
-    // 明细：构筑与货币也进结算，方便判断这一轮是被什么推着走的
+    // 明细：构筑与货币也进结算，方便判断这一轮是被什么推着的
     let rows = [
         ("战斗", format!("{} 场", game.rooms_cleared)),
         ("击杀", game.kills.to_string()),
@@ -1459,31 +1654,38 @@ unsafe fn draw_settlement(game: &Game) {
         ("残响", format!("+{}", game.echoes_gained)),
         ("已存", game.save.echoes.to_string()),
     ];
+    let lx = px + 152.0;
+    let lw = pw - 152.0 - 24.0;
     for (i, (label, value)) in rows.iter().enumerate() {
-        let y = 128 + i as i32 * 27;
-        text(label, 228, y, 12, tint(MUTED, 220));
+        let y = 138.0 + i as f32 * 26.0;
         let color = match *label {
             "残响" => GREEN,
             "数据币" => ORANGE,
             "受伤" if game.no_hit => YELLOW,
             _ => TEXT,
         };
-        let w = text_width(value, 12);
-        text(value, 546 - w as i32, y, 12, color);
-        fill_rect(228.0, (y + 17) as f32, 320.0, 1.0, tint(GRID, 105));
+        widgets::stat_row(lx, y, lw, label, value, color);
     }
 
-    text_centered("按 A 返回残响站", 320.0, 376, 12, ORANGE);
+    widgets::button(
+        px + 24.0,
+        py + ph - 56.0,
+        pw - 48.0,
+        30.0,
+        ORANGE,
+        "A 返回残响站",
+        true,
+    );
 }
 
 unsafe fn draw_paused(game: &Game) {
     draw_world(game);
-    fill_rect(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32, tint(DARK, 178));
-    fill_rect(140.0, 108.0, 360.0, 272.0, tint(BG, 248));
-    outline_rect(140.0, 108.0, 360.0, 272.0, CYAN);
-    fill_rect(140.0, 108.0, 360.0, 2.0, tint(CYAN, 190));
-    text_centered("已暂停", 320.0, 122, 24, CYAN);
-    fill_rect(200.0, 154.0, 240.0, 1.0, tint(GRID, 200));
+    fill_rect(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32, tint(DARK, 182));
+    let (px, py, pw, ph) = (148.0, 72.0, 344.0, 336.0);
+    widgets::plate(px, py, pw, ph, CYAN, 252);
+    text_centered("已暂停", 320.0, (py + 14.0) as i32, 24, CYAN);
+    fill_rect(px + 24.0, py + 62.0, pw - 48.0, 1.0, tint(CYAN, 70));
+    fill_rect(px + 24.0, py + 62.0, 88.0, 1.0, tint(CYAN, 210));
 
     let rows = [
         (
@@ -1508,16 +1710,16 @@ unsafe fn draw_paused(game: &Game) {
         ("数据币", game.coins.to_string()),
         ("粒子", if game.save.fx_lite { "精简" } else { "完整" }.to_string()),
     ];
+    let lx = px + 22.0;
+    let lw = pw - 44.0;
     for (i, (label, value)) in rows.iter().enumerate() {
-        let y = 166 + i as i32 * 23;
-        text(label, 178, y, 12, tint(MUTED, 220));
-        let w = text_width(value, 12);
-        text(value, 462 - w as i32, y, 12, TEXT);
+        widgets::stat_row(lx, py + 76.0 + i as f32 * 23.0, lw, label, value, TEXT);
     }
 
-    text_centered("按 P 继续", 320.0, 336, 12, YELLOW);
-    text_centered("Y / F 切换粒子密度", 320.0, 356, 12, tint(CYAN, 220));
-    text_centered("关闭窗口返回启动器", 320.0, 374, 12, tint(MUTED, 210));
+    let hint_y = py + ph - 56.0;
+    text_centered("按 P 继续", 320.0, hint_y as i32, 12, YELLOW);
+    text_centered("Y / F 切换粒子密度", 320.0, (hint_y + 18.0) as i32, 12, tint(CYAN, 220));
+    text_centered("关闭窗口返回启动器", 320.0, (hint_y + 36.0) as i32, 12, tint(MUTED, 210));
 }
 
 fn read_input(input: &mut Input, time: f64) -> InputState {
@@ -2384,6 +2586,8 @@ fn main() {
                 game.rooms_cleared = 1;
                 game.boons[BoonKind::Power.index()] = 2;
                 game.boons[BoonKind::Rapid.index()] = 1;
+                // 钉死节点类型：这条路线是抽的，截图不能靠运气。
+                game.route[1] = NodeKind::Boon;
                 game.load_node(1);
                 game.toast.clear();
                 game.toast_timer = 0.0;
@@ -2392,7 +2596,8 @@ fn main() {
             }
             "weaponroom" => {
                 game.start_run();
-                game.load_node(1);
+                // 先改节点类型再进门：调两次 load_node 会把三选一抽两遍，
+                // 截图上就会出现三把一样的枪。
                 game.route[1] = game::NodeKind::Weapon;
                 game.load_node(1);
                 game.toast.clear();
@@ -2404,6 +2609,7 @@ fn main() {
                 game.coins = 26;
                 game.coins_earned = 41;
                 game.boons[BoonKind::Power.index()] = 1;
+                game.route[3] = NodeKind::Shop;
                 game.load_node(3);
                 game.shop_cursor = 2;
                 game.player.hp = 4;
