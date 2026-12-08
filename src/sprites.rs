@@ -12,13 +12,14 @@ use crate::actor_frames::{
 use crate::boss_frames::BOSS_COUNT;
 use crate::vendor_frames::{VENDOR_COUNT, VENDORS};
 use crate::game::{
-    BossKind, Drop, DropKind, Enemy, EnemyKind, Pickup, Player, WeaponKind, BOSS_DEATH_TIME,
-    BOSS_POSE_TIME,
+    BossKind, Drop, DropKind, EliteAffix, Enemy, EnemyKind, Pickup, Player, WeaponKind,
+    BOSS_DEATH_TIME, BOSS_POSE_TIME,
 };
 use raylib_sys::{
-    Color, DrawCircle, DrawEllipse, DrawRectangle, DrawRectangleLines, DrawTexturePro, ImageFormat,
-    LoadImageFromMemory, LoadTextureFromImage, PixelFormat, Rectangle, SetTextureFilter, Texture2D,
-    TextureFilter, UnloadImage, UnloadTexture, Vector2,
+    Color, DrawCircle, DrawCircleLines, DrawEllipse, DrawLineEx, DrawPoly, DrawRectangle,
+    DrawRectangleLines, DrawTexturePro, ImageFormat, LoadImageFromMemory, LoadTextureFromImage,
+    PixelFormat, Rectangle, SetTextureFilter, Texture2D, TextureFilter, UnloadImage,
+    UnloadTexture, Vector2,
 };
 use raylib_sys::{rlDrawRenderBatchActive, rlSetTexture};
 use std::cell::Cell;
@@ -487,6 +488,101 @@ pub unsafe fn draw_player(bank: &SpriteBank, player: &Player, hero: usize) {
     }
 }
 
+/// A mark above an elite saying which affix it carries.
+///
+/// Four silhouettes, one per affix, so "what do I have to do here" is answered
+/// by the body before the first shot lands: a ring that tightens as its cells
+/// are shot away, a pair of bodies, a diamond that calls, a spiked core that
+/// will burst.  Each one sits on a dark backing, because these are drawn over
+/// neon at 10 px and an unoutlined shape on a purple elite is invisible.
+unsafe fn draw_affix_mark(center: f32, y: f32, enemy: &Enemy) {
+    let backing = Color {
+        r: 10,
+        g: 6,
+        b: 18,
+        a: 210,
+    };
+    let Some(affix) = enemy.affix else {
+        // An elite with no affix only exists in debug scenes; keep the plain
+        // violet pip so those still read as elite.
+        DrawCircle(
+            center as c_int,
+            y as c_int,
+            3.0,
+            Color {
+                r: 226,
+                g: 168,
+                b: 255,
+                a: 235,
+            },
+        );
+        return;
+    };
+    let (r, g, b) = affix.color();
+    let color = Color { r, g, b, a: 255 };
+    match affix {
+        EliteAffix::Aegis => {
+            // The ring grows upward as cells remain, so it never sits on the
+            // health bar directly under it.
+            let cells = enemy.affix_guard.max(0) as f32;
+            let ring_y = y - cells * 1.2;
+            let radius = 1.8 + cells * 1.2;
+            DrawCircle(center as c_int, ring_y as c_int, radius + 1.2, backing);
+            DrawCircleLines(center as c_int, ring_y as c_int, radius, color);
+            DrawCircle(center as c_int, ring_y as c_int, 1.3, color);
+        }
+        EliteAffix::Split => {
+            // Two bodies on a rail, not two floating dots: a bare pair reads as
+            // a second set of eyes above the monster's own.
+            DrawLineEx(
+                Vector2 { x: center - 5.6, y },
+                Vector2 { x: center + 5.6, y },
+                5.0,
+                backing,
+            );
+            DrawLineEx(
+                Vector2 { x: center - 5.6, y },
+                Vector2 { x: center + 5.6, y },
+                2.2,
+                color,
+            );
+            for side in [-1.0f32, 1.0] {
+                DrawCircle((center + side * 5.6) as c_int, y as c_int, 3.4, backing);
+                DrawCircle((center + side * 5.6) as c_int, y as c_int, 2.3, color);
+            }
+        }
+        EliteAffix::Caller => {
+            // A diamond, drawn as a polygon: `DrawTriangle` culls a clockwise
+            // pair, and half a diamond is worse than none.
+            DrawPoly(
+                Vector2 { x: center, y },
+                4,
+                6.4,
+                0.0,
+                backing,
+            );
+            DrawPoly(Vector2 { x: center, y }, 4, 5.0, 0.0, color);
+            DrawCircle(center as c_int, y as c_int, 1.4, backing);
+        }
+        EliteAffix::Burst => {
+            for k in 0..4 {
+                let angle = k as f32 * std::f32::consts::FRAC_PI_2 + std::f32::consts::FRAC_PI_4;
+                let inner = Vector2 {
+                    x: center + angle.cos() * 1.4,
+                    y: y + angle.sin() * 1.4,
+                };
+                let outer = Vector2 {
+                    x: center + angle.cos() * 5.6,
+                    y: y + angle.sin() * 5.6,
+                };
+                DrawLineEx(inner, outer, 3.4, backing);
+                DrawLineEx(inner, outer, 1.6, color);
+            }
+            DrawCircle(center as c_int, y as c_int, 1.5, color);
+        }
+    }
+}
+
 pub unsafe fn draw_enemy(bank: &SpriteBank, enemy: &Enemy) {
     if let Some(boss) = enemy.boss {
         draw_boss(bank, enemy, boss);
@@ -585,18 +681,8 @@ pub unsafe fn draw_enemy(bank: &SpriteBank, enemy: &Enemy) {
     }
 
     if enemy.elite {
-        // A violet crown pip so elites stay readable at a glance.
-        DrawCircle(
-            center as c_int,
-            (enemy.rect.y - 9.0) as c_int,
-            3.0,
-            Color {
-                r: 226,
-                g: 168,
-                b: 255,
-                a: 235,
-            },
-        );
+        // High enough to clear the health bar drawn five pixels below it.
+        draw_affix_mark(center, enemy.rect.y - 11.0, enemy);
     }
 
     if enemy.hp < enemy.max_hp {

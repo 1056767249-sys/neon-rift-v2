@@ -454,16 +454,30 @@ unsafe fn draw_hud(game: &Game) {
     );
     text_centered(&node_label, 320.0, 12, 12, TEXT);
 
+    // Elites carry an affix, and the line is where the player can read the
+    // names: the mark above the body says "something is different", this says
+    // what.  Empty when nothing elite is alive, so normal waves stay short.
+    let marks = game::squad_marks(&game.enemies);
+    let marks = if marks.is_empty() {
+        String::new()
+    } else {
+        format!(" · {}", marks)
+    };
     let (line, line_color) = if game.gate_open {
         ("出口已开启".to_string(), GREEN)
     } else {
         match game.node_kind {
             NodeKind::Combat | NodeKind::Risk => (
-                format!("第 {}/{} 波   剩余 {}", game.wave, game.wave_total, remaining),
+                format!("第 {}/{} 波   剩余 {}{}", game.wave, game.wave_total, remaining, marks),
                 if remaining == 0 { GREEN } else { MUTED },
             ),
             NodeKind::Elite => (
-                format!("精英 ×{}   剩余 {}", game.enemies.iter().filter(|e| e.elite).count(), remaining),
+                format!(
+                    "精英 ×{}   剩余 {}{}",
+                    game.enemies.iter().filter(|e| e.elite).count(),
+                    remaining,
+                    marks
+                ),
                 if remaining == 0 { GREEN } else { MUTED },
             ),
             NodeKind::Boss => (
@@ -2270,15 +2284,45 @@ fn main() {
                 game.player.rect.y = 424.0 - game.player.rect.h;
             }
             "elite" => {
-                // Climax node: three violet elites plus escort, fresh arrivals.
+                // Climax node: three affixed elites plus a short escort.  Loads
+                // a real elite slot rather than the boss, so the still shows the
+                // arrival toast and the marks as a player first meets them.
                 game.start_run();
                 game.rooms_cleared = 2;
                 game.boons[BoonKind::Power.index()] = 2;
                 game.boons[BoonKind::Split.index()] = 1;
                 game.coins = 34;
-                game.load_node(NODE_COUNT - 1);
+                for i in 0..NODE_COUNT {
+                    game.route[i] = game::NodeKind::Combat;
+                }
+                game.route[3] = game::NodeKind::Elite;
+                game.load_node(3);
+                game.player.hp = 4;
                 game.player.rect.x = 300.0;
                 game.player.rect.y = 424.0 - game.player.rect.h;
+            }
+            "affix" => {
+                // One elite per affix, side by side, for checking the tells and
+                // the HUD names without waiting for a lucky wave roll.
+                game.start_run();
+                game.enemies.clear();
+                let kinds = [
+                    EnemyKind::Cleaner,
+                    EnemyKind::Orb,
+                    EnemyKind::Mage,
+                    EnemyKind::Maw,
+                ];
+                for (i, affix) in game::EliteAffix::ALL.iter().enumerate() {
+                    let mut enemy = Enemy::new(kinds[i], 90.0 + i as f32 * 150.0, 424.0);
+                    enemy.make_elite(*affix);
+                    enemy.spawn_fx = 0.0;
+                    enemy.fire_timer = 9.0;
+                    game.enemies.push(enemy);
+                }
+                game.player.rect.x = 330.0;
+                game.player.rect.y = 424.0 - game.player.rect.h;
+                game.toast.clear();
+                game.toast_timer = 0.0;
             }
             other if other.starts_with("hero") => {
                 // hero1..hero7: a combat frame with that character selected,

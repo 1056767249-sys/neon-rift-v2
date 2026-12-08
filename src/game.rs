@@ -1919,6 +1919,78 @@ impl BossKind {
     }
 }
 
+/// Four elite modifiers, one per elite in a pack.
+///
+/// Elites used to differ from trash only in health, so the two that close every
+/// room were a damage check rather than a fight.  An affix changes what the
+/// player has to *do*: break the guard before anything lands, kill the body
+/// twice, cut the summons, or step back before the last hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EliteAffix {
+    /// 护壁: cells that eat whole hits and grow back if you stop firing.
+    Aegis,
+    /// 分裂: dies into two smaller copies of itself.
+    Split,
+    /// 号令: calls a monster of its own kind into the room.
+    Caller,
+    /// 爆裂: leaves a ring of shots where it fell.
+    Burst,
+}
+
+impl EliteAffix {
+    pub const ALL: [EliteAffix; 4] = [
+        EliteAffix::Aegis,
+        EliteAffix::Split,
+        EliteAffix::Caller,
+        EliteAffix::Burst,
+    ];
+
+    pub fn index(self) -> usize {
+        match self {
+            EliteAffix::Aegis => 0,
+            EliteAffix::Split => 1,
+            EliteAffix::Caller => 2,
+            EliteAffix::Burst => 3,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            EliteAffix::Aegis => "护壁",
+            EliteAffix::Split => "分裂",
+            EliteAffix::Caller => "号令",
+            EliteAffix::Burst => "爆裂",
+        }
+    }
+
+    /// Colour of this affix's tell above the body.
+    pub fn color(self) -> (u8, u8, u8) {
+        match self {
+            EliteAffix::Aegis => (96, 226, 255),
+            EliteAffix::Split => (255, 108, 208),
+            EliteAffix::Caller => (226, 206, 255),
+            EliteAffix::Burst => (255, 158, 72),
+        }
+    }
+}
+
+/// The affixes still standing, joined for a toast or a HUD line: two Aegises
+/// are one word, so the readout stays short enough for the 640 px bar.
+pub fn squad_marks(enemies: &[Enemy]) -> String {
+    let mut seen = [false; EliteAffix::ALL.len()];
+    for enemy in enemies.iter().filter(|enemy| enemy.hp > 0) {
+        if let Some(affix) = enemy.affix {
+            seen[affix.index()] = true;
+        }
+    }
+    EliteAffix::ALL
+        .iter()
+        .filter(|affix| seen[affix.index()])
+        .map(|affix| affix.label())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 #[derive(Clone, Debug)]
 pub struct Enemy {
     pub kind: EnemyKind,
@@ -1944,6 +2016,14 @@ pub struct Enemy {
     pub hit_flash: f32,
     /// Violet elite variant: tinted, larger, far more health.
     pub elite: bool,
+    /// Which modifier this elite was dealt, if it is one.
+    pub affix: Option<EliteAffix>,
+    /// Guard cells still standing on an Aegis elite.
+    pub affix_guard: i32,
+    /// Seconds since the last hit, for the Aegis recharge.
+    pub affix_regen: f32,
+    /// Countdown to a Caller's next summon.
+    pub affix_timer: f32,
     pub float_lift: f32,
     /// The floor / hover line this enemy was spawned against.
     pub floor_y: f32,
@@ -1973,6 +2053,10 @@ impl Enemy {
             dir: -1.0,
             hit_flash: 0.0,
             elite: false,
+            affix: None,
+            affix_guard: 0,
+            affix_regen: 0.0,
+            affix_timer: AFFIX_CALL_INTERVAL,
             float_lift: lift,
             floor_y,
             home_x: x,
@@ -1995,10 +2079,30 @@ impl Enemy {
         enemy
     }
 
-    pub fn make_elite(&mut self) {
+    pub fn make_elite(&mut self, affix: EliteAffix) {
         self.elite = true;
         self.hp *= 4;
         self.max_hp = self.hp;
+        self.affix = Some(affix);
+        if affix == EliteAffix::Aegis {
+            self.affix_guard = AFFIX_GUARD_CELLS;
+        }
+        self.affix_timer = AFFIX_CALL_INTERVAL;
+    }
+
+    /// One incoming hit, after the affix's own rules.
+    ///
+    /// The guard eats whole hits rather than soaking damage, so an Aegis elite
+    /// is a pressure check: a slow, accurate trickle never gets through, and
+    /// only sustained fire carries the tail of a magazine past the cells.
+    pub fn take_hit(&mut self, damage: i32) {
+        if self.affix == Some(EliteAffix::Aegis) && self.affix_guard > 0 {
+            self.affix_guard -= 1;
+            self.affix_regen = 0.0;
+            self.hit_flash = 0.12;
+            return;
+        }
+        self.hp -= damage;
     }
 
     pub fn is_boss(&self) -> bool {
@@ -2303,6 +2407,17 @@ const RISK_ELITE_PER_WAVE: usize = 1;
 /// Elite node shape: a short, sharp climax instead of a long wave.
 const ELITE_PACK: usize = 3;
 const ELITE_ESCORT: usize = 4;
+/// Guard cells an Aegis elite starts with, and the seconds it has to go
+/// untouched before one grows back.
+pub const AFFIX_GUARD_CELLS: i32 = 3;
+pub const AFFIX_GUARD_REGEN: f32 = 3.4;
+/// How often a Caller elite brings in help.
+pub const AFFIX_CALL_INTERVAL: f32 = 6.0;
+/// Each split child carries this share of the parent's health.
+pub const AFFIX_SPLIT_SHARE: f32 = 0.4;
+pub const AFFIX_BURST_SHOTS: usize = 12;
+/// Coins an affixed elite pays on top of the plain elite purse.
+const AFFIX_COINS: u32 = 6;
 /// Boss node: one finale per run, recoloured across this many palettes.  233
 /// is not a round number on purpose — with a golden-angle hue step every index
 /// lands somewhere the previous ones did not, so the eye never meets the same
@@ -2953,6 +3068,13 @@ impl Game {
         (self.rng & 0xFFFF) as f32 / 65535.0
     }
 
+    /// Deals one random affix.  Packs rotate through `ALL` instead, so a pack
+    /// never repeats; this is for a single elite folded into a wave.
+    fn next_affix(&mut self) -> EliteAffix {
+        let index = (self.next_rand() * EliteAffix::ALL.len() as f32) as usize;
+        EliteAffix::ALL[index % EliteAffix::ALL.len()]
+    }
+
     fn next_layout_rand(&mut self) -> f32 {
         self.layout_rng ^= self.layout_rng << 13;
         self.layout_rng ^= self.layout_rng >> 7;
@@ -3073,6 +3195,10 @@ impl Game {
                 self.wave_total = 1;
                 self.spawn_elite_pack();
                 self.scene = Scene::Combat;
+                // The mark on a body says "different"; this says which three
+                // answers the room is asking for.
+                self.toast = format!("精英节点 · {}", squad_marks(&self.enemies));
+                self.toast_timer = 2.4;
             }
             NodeKind::Boss => {
                 self.wave = 1;
@@ -3183,9 +3309,12 @@ impl Game {
     }
 
     /// Three elites and a light escort: short, readable, and meaner than a wave.
+    /// The pack deals three different affixes, so the climax is three questions
+    /// at once instead of the same body three times.
     fn spawn_elite_pack(&mut self) {
         let cast = room_def(self.room_index.min(ROOM_COUNT - 1)).cast;
         let kinds = cast.len().max(1);
+        let seed = self.next_affix().index();
         for i in 0..ELITE_PACK {
             let kind = cast[(self.next_rand() * kinds as f32) as usize % kinds];
             let x = (150.0 + i as f32 * 340.0 + self.next_rand() * 60.0)
@@ -3195,7 +3324,7 @@ impl Game {
             enemy.phase = self.next_rand() * 8.0;
             enemy.fire_timer = 0.8;
             enemy.spawn_fx = SPAWN_TIME;
-            enemy.make_elite();
+            enemy.make_elite(EliteAffix::ALL[(seed + i) % EliteAffix::ALL.len()]);
             self.enemies.push(enemy);
         }
         for i in 0..ELITE_ESCORT {
@@ -3380,6 +3509,7 @@ impl Game {
         }
 
         if last {
+            let seed = self.next_affix().index();
             for i in 0..ELITES_IN_LAST_WAVE {
                 let kind = cast[(self.next_rand() * kinds as f32) as usize % kinds];
                 let x = 200.0 + i as f32 * 520.0 + self.next_rand() * 120.0;
@@ -3388,10 +3518,11 @@ impl Game {
                 enemy.phase = self.next_rand() * 8.0;
                 enemy.fire_timer = 0.7;
                 enemy.spawn_fx = SPAWN_TIME;
-                enemy.make_elite();
+                enemy.make_elite(EliteAffix::ALL[(seed + i) % EliteAffix::ALL.len()]);
                 self.enemies.push(enemy);
             }
-            self.toast = format!("最后一波 / {} · 精英降临", self.wave_total);
+            let marks = squad_marks(&self.enemies);
+            self.toast = format!("最后一波 / {} · 精英{} 降临", self.wave_total, marks);
         } else {
             self.toast = format!("第 {} 波 / {}", self.wave, self.wave_total);
         }
@@ -3407,10 +3538,16 @@ impl Game {
                 enemy.phase = self.next_rand() * 8.0;
                 enemy.fire_timer = 0.7;
                 enemy.spawn_fx = SPAWN_TIME;
-                enemy.make_elite();
+                let affix = self.next_affix();
+                enemy.make_elite(affix);
                 self.enemies.push(enemy);
             }
-            self.toast = format!("风险波 {} / {} · 精英混编", self.wave, self.wave_total);
+            self.toast = format!(
+                "风险波 {} / {} · 精英{} 混编",
+                self.wave,
+                self.wave_total,
+                squad_marks(&self.enemies)
+            );
         }
         self.toast_timer = 1.8;
 
@@ -4365,7 +4502,7 @@ impl Game {
         }
         // EMP now also interrupts and chips nearby enemies, making it a real
         // defensive panic button instead of a bullet-only cleaner.
-        let mut defeated: Vec<(f32, f32, bool)> = Vec::new();
+        let mut defeated: Vec<Enemy> = Vec::new();
         for enemy in &mut self.enemies {
             if enemy.hp <= 0 {
                 continue;
@@ -4377,19 +4514,18 @@ impl Game {
             if dx * dx + dy * dy >= 120.0 * 120.0 {
                 continue;
             }
-            enemy.hp -= 1;
+            enemy.take_hit(1);
             enemy.hit_flash = 0.12;
             enemy.fire_timer = (enemy.fire_timer + 0.6).max(0.6);
             if enemy.hp <= 0 {
                 if enemy.is_boss() {
                     enemy.death_t = BOSS_DEATH_TIME;
                 }
-                defeated.push((ex, ey, enemy.elite));
+                defeated.push(enemy.clone());
             }
         }
-        for (x, y, elite) in defeated {
-            self.fx_burst(Fx::Burst, x, y, 14);
-            self.register_kill(x, y, elite);
+        for fallen in defeated {
+            self.resolve_kill(&fallen);
         }
         self.shake = self.shake.max(5.0);
         self.fx_burst(Fx::Chain, cx, cy, 28);
@@ -4413,7 +4549,7 @@ impl Game {
     /// One kill: chain counter, chain bonus, coins, loot.  Keep this the only
     /// place that touches `kills`, so the HUD counter can never drift from the
     /// loot or the coin purse.
-    fn register_kill(&mut self, x: f32, y: f32, elite: bool) {
+    fn register_kill(&mut self, x: f32, y: f32, elite: bool, affix: Option<EliteAffix>) {
         self.kills += 1;
         self.combo += 1;
         self.combo_timer = COMBO_WINDOW;
@@ -4424,7 +4560,10 @@ impl Game {
         if self.combo % 5 == 0 {
             self.bonus_echoes += (self.combo / 5).min(4);
         }
-        let coins = if elite { ELITE_COINS } else { KILL_COINS };
+        // An affixed elite is the most dangerous body in the room, so it is
+        // also the best paid one: the purse scales with the puzzle.
+        let coins = if elite { ELITE_COINS } else { KILL_COINS }
+            + if affix.is_some() { AFFIX_COINS } else { 0 };
         self.coins += coins;
         self.coins_earned += coins;
 
@@ -4442,6 +4581,50 @@ impl Game {
             }
         }
         self.roll_drop(x, y, elite);
+    }
+
+    /// One kill, fully resolved: particles, bookkeeping, then whatever the
+    /// affix leaves behind.  Both damage paths end here, so an affix can never
+    /// fire on the magazine and stay silent on the EMP.
+    fn resolve_kill(&mut self, fallen: &Enemy) {
+        let x = fallen.rect.x + fallen.rect.w / 2.0;
+        let y = fallen.rect.y + fallen.rect.h / 2.0;
+        self.fx_burst(Fx::Burst, x, y, 14);
+        self.register_kill(x, y, fallen.elite, fallen.affix);
+        match fallen.affix {
+            Some(EliteAffix::Split) => {
+                let hp = (fallen.max_hp as f32 * AFFIX_SPLIT_SHARE).round() as i32;
+                for side in [-1.0f32, 1.0] {
+                    let child_x = (x + side * 34.0).clamp(20.0, WORLD_W - 20.0);
+                    let floor = if fallen.kind.is_flying() { 318.0 } else { FLOOR_Y };
+                    let mut child = Enemy::new(fallen.kind, child_x, floor);
+                    child.hp = hp.max(2);
+                    child.max_hp = child.hp;
+                    child.spawn_fx = SPAWN_TIME;
+                    child.phase = self.next_rand() * 8.0;
+                    self.enemies.push(child);
+                }
+            }
+            Some(EliteAffix::Burst) => {
+                // The ring is slow and wide: it punishes standing on the body,
+                // and a dash clears it in any direction.
+                for k in 0..AFFIX_BURST_SHOTS {
+                    let angle = k as f32 / AFFIX_BURST_SHOTS as f32 * std::f32::consts::TAU;
+                    self.spawn_bullet(
+                        x,
+                        y,
+                        angle.cos() * 168.0,
+                        angle.sin() * 168.0,
+                        false,
+                        1,
+                        ENEMY_STYLE,
+                        0,
+                    );
+                }
+                self.shake = self.shake.max(4.0);
+            }
+            _ => {}
+        }
     }
 
     fn update_enemies(&mut self, dt: f32) {
@@ -4471,6 +4654,31 @@ impl Game {
                 let base = enemy.floor_y - enemy.rect.h - enemy.float_lift;
                 enemy.phase += dt * 5.0;
                 enemy.rect.y = base + (enemy.phase * 0.6).sin() * 5.0;
+            }
+
+            // Affixes run on their own clocks, above whatever body they landed
+            // on: they are a layer, not a seventh monster.
+            match enemy.affix {
+                Some(EliteAffix::Aegis) => {
+                    if enemy.affix_guard < AFFIX_GUARD_CELLS {
+                        enemy.affix_regen += dt;
+                        if enemy.affix_regen >= AFFIX_GUARD_REGEN {
+                            enemy.affix_guard += 1;
+                            enemy.affix_regen = 0.0;
+                        }
+                    }
+                }
+                Some(EliteAffix::Caller) => {
+                    enemy.affix_timer -= dt;
+                    if enemy.affix_timer <= 0.0 {
+                        enemy.affix_timer = AFFIX_CALL_INTERVAL;
+                        let side = if enemy.dir >= 0.0 { 46.0 } else { -46.0 };
+                        let x = (enemy.rect.x + enemy.rect.w * 0.5 + side)
+                            .clamp(24.0, WORLD_W - 24.0);
+                        summons.push((enemy.kind, x));
+                    }
+                }
+                _ => {}
             }
 
             match enemy.kind {
@@ -4636,7 +4844,7 @@ impl Game {
         let invulnerable = self.player.invuln > 0.0;
         let mut hits: Vec<(usize, i32)> = Vec::new();
         let mut bursts: Vec<(f32, f32, usize, Fx)> = Vec::new();
-        let mut killed: Vec<(f32, f32, bool)> = Vec::new();
+        let mut killed: Vec<Enemy> = Vec::new();
         let mut conduction: Vec<(f32, f32)> = Vec::new();
         let mut player_hit = false;
         let wet_street = self.room_index % 7 == 0;
@@ -4720,19 +4928,15 @@ impl Game {
             if enemy.hp <= 0 {
                 continue;
             }
-            enemy.hp -= damage;
+            enemy.take_hit(damage);
             enemy.hit_flash = 0.08;
             if enemy.hp <= 0 {
                 if enemy.is_boss() {
                     enemy.death_t = BOSS_DEATH_TIME;
                 }
-                let (ex, ey) = (
-                    enemy.rect.x + enemy.rect.w / 2.0,
-                    enemy.rect.y + enemy.rect.h / 2.0,
-                );
-                let elite = enemy.elite;
-                bursts.push((ex, ey, 14, Fx::Burst));
-                killed.push((ex, ey, elite));
+                // The body travels on to `resolve_kill`, which needs its kind
+                // and affix to know what to leave behind.
+                killed.push(enemy.clone());
             }
         }
 
@@ -4743,8 +4947,8 @@ impl Game {
         for (x, y) in conduction {
             self.fx_burst(Fx::Chain, x, y, 6);
         }
-        for (x, y, elite) in killed {
-            self.register_kill(x, y, elite);
+        for fallen in killed {
+            self.resolve_kill(&fallen);
         }
 
         if player_hit {
@@ -4809,7 +5013,7 @@ impl Game {
                 // disc can carve a hole in a 16-strong wave.
                 for enemy in &mut self.enemies {
                     if enemy.hp > 0 {
-                        enemy.hp -= 2;
+                        enemy.take_hit(2);
                         enemy.hit_flash = 0.12;
                     }
                 }
@@ -5729,9 +5933,9 @@ mod tests {
         game.start_run();
         game.coins = 0;
         game.coins_earned = 0;
-        game.register_kill(120.0, 400.0, false);
+        game.register_kill(120.0, 400.0, false, None);
         assert_eq!(game.coins, KILL_COINS);
-        game.register_kill(120.0, 400.0, true);
+        game.register_kill(120.0, 400.0, true, None);
         assert_eq!(game.coins, KILL_COINS + ELITE_COINS);
         assert_eq!(game.coins_earned, KILL_COINS + ELITE_COINS);
     }
@@ -5744,7 +5948,7 @@ mod tests {
         game.player.max_hp = 5;
         game.boons[BoonKind::Leech.index()] = 4;
         for _ in 0..4 {
-            game.register_kill(120.0, 400.0, false);
+            game.register_kill(120.0, 400.0, false, None);
         }
         assert_eq!(game.player.hp, 3, "four kills at leech 4 must heal one");
     }
@@ -5930,7 +6134,7 @@ mod tests {
         game.start_run();
         game.enemies.clear();
         for _ in 0..3 {
-            game.register_kill(120.0, 400.0, false);
+            game.register_kill(120.0, 400.0, false, None);
         }
         assert_eq!(game.combo, 3);
         assert_eq!(game.best_combo, 3);
@@ -6344,4 +6548,140 @@ mod tests {
             }
         }
     }
+    /// An elite with a affix, placed on the floor and ready to act.
+    fn affixed(kind: EnemyKind, affix: EliteAffix, x: f32) -> Enemy {
+        let mut enemy = Enemy::new(kind, x, FLOOR_Y);
+        enemy.make_elite(affix);
+        enemy.spawn_fx = 0.0;
+        enemy
+    }
+
+    #[test]
+    fn an_elite_pack_deals_every_affix_once() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.node_kind = NodeKind::Elite;
+        game.enemies.clear();
+        game.spawn_elite_pack();
+        let affixes: Vec<EliteAffix> = game
+            .enemies
+            .iter()
+            .filter(|enemy| enemy.elite)
+            .filter_map(|enemy| enemy.affix)
+            .collect();
+        assert_eq!(
+            affixes.len(),
+            ELITE_PACK,
+            "every elite in the pack is affixed"
+        );
+        for (i, affix) in affixes.iter().enumerate() {
+            assert!(
+                !affixes[..i].contains(affix),
+                "a pack must not deal the same affix twice"
+            );
+        }
+    }
+
+    #[test]
+    fn aegis_cells_eat_whole_hits_until_they_break() {
+        let mut guard = affixed(EnemyKind::Cleaner, EliteAffix::Aegis, 100.0);
+        let full = guard.hp;
+        for _ in 0..AFFIX_GUARD_CELLS {
+            guard.take_hit(3);
+        }
+        assert_eq!(guard.hp, full, "a guarded hit must not reach the body");
+        assert_eq!(guard.affix_guard, 0);
+        // The next hit lands in full, so the guard is a delay, not armour.
+        guard.take_hit(3);
+        assert_eq!(guard.hp, full - 3);
+    }
+
+    #[test]
+    fn an_aegis_cell_grows_back_after_a_pause() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        let mut elite = affixed(EnemyKind::Cleaner, EliteAffix::Aegis, 200.0);
+        elite.take_hit(1);
+        assert_eq!(elite.affix_guard, AFFIX_GUARD_CELLS - 1);
+        game.enemies = vec![elite];
+        game.update_enemies(AFFIX_GUARD_REGEN + 0.1);
+        assert_eq!(game.enemies[0].affix_guard, AFFIX_GUARD_CELLS);
+    }
+
+    #[test]
+    fn a_split_elite_leaves_two_children() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+        let elite = affixed(EnemyKind::Cleaner, EliteAffix::Split, 300.0);
+        let parent = elite.max_hp;
+        game.resolve_kill(&elite);
+        let children: Vec<&Enemy> = game.enemies.iter().filter(|enemy| !enemy.elite).collect();
+        assert_eq!(children.len(), 2, "one body becomes two");
+        for child in children {
+            assert!(child.max_hp < parent, "a child is smaller than its parent");
+            assert!(child.max_hp > 1);
+            assert_eq!(child.affix, None);
+        }
+    }
+
+    #[test]
+    fn a_burst_elite_leaves_a_ring_of_shots() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.bullets.clear();
+        let elite = affixed(EnemyKind::Maw, EliteAffix::Burst, 300.0);
+        game.resolve_kill(&elite);
+        let hostile = game
+            .bullets
+            .iter()
+            .filter(|bullet| bullet.active && !bullet.friendly)
+            .count();
+        assert!(
+            hostile >= AFFIX_BURST_SHOTS,
+            "the ring should land as live shots, got {hostile}"
+        );
+    }
+
+    #[test]
+    fn a_caller_elite_brings_in_help() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        let mut elite = affixed(EnemyKind::Orb, EliteAffix::Caller, 250.0);
+        elite.affix_timer = 0.01;
+        game.enemies = vec![elite];
+        let before = game.enemies.len();
+        game.update_enemies(0.05);
+        assert!(game.enemies.len() > before, "the caller should have summoned");
+        assert!(
+            game.enemies.iter().any(|enemy| !enemy.elite),
+            "what it calls in is an ordinary monster"
+        );
+    }
+
+    #[test]
+    fn an_affixed_elite_pays_more_than_a_plain_one() {
+        let mut plain = Game::new(SaveData::default());
+        plain.start_run();
+        plain.coins = 0;
+        plain.register_kill(100.0, 400.0, true, None);
+        let mut affixed_kill = Game::new(SaveData::default());
+        affixed_kill.start_run();
+        affixed_kill.coins = 0;
+        affixed_kill.register_kill(100.0, 400.0, true, Some(EliteAffix::Aegis));
+        assert_eq!(plain.coins, ELITE_COINS);
+        assert_eq!(affixed_kill.coins, ELITE_COINS + AFFIX_COINS);
+    }
+
+    #[test]
+    fn squad_marks_name_each_affix_once_in_table_order() {
+        let marks = squad_marks(&[
+            affixed(EnemyKind::Orb, EliteAffix::Burst, 100.0),
+            affixed(EnemyKind::Maw, EliteAffix::Aegis, 200.0),
+            affixed(EnemyKind::Drone, EliteAffix::Aegis, 300.0),
+        ]);
+        assert_eq!(marks, "护壁/爆裂");
+        assert_eq!(squad_marks(&[]), "");
+    }
+
 }

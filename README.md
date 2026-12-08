@@ -61,6 +61,13 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
 - Combat nodes roll 2–8 waves of 16 monsters and close with two violet elites; the elite node is
   three elites plus a short escort. 风险节点 strips the shield on entry, folds one elite into each
   of its two waves, and pays double coins plus a free 增幅 on clear.
+- Every elite carries one of four affixes, and a pack deals them without repeats, so a violet body
+  is a question rather than a longer health bar. 护壁 puts three cells in front of the body that eat
+  whole hits and grow back after 3.4 s untouched; 分裂 dies into two smaller copies; 号令 calls a
+  monster of its own kind every 6 s; 爆裂 leaves a twelve-shot ring where it fell. Each one is drawn
+  above the head (a ring that tightens as cells break, a pair of bodies, a diamond, a spiked core),
+  named in the wave line and in the elite node's arrival toast, and pays six extra coins.
+
 - Thirty-six weapons found as pickups, each with its own projectile silhouette: 脉冲手枪,
   霓虹霰弹, 穿甲长枪, 三联重炮, 紫电风暴, 裂地重炮, 幻光刃, 回旋环刃, 磁轨球, 相位光塔,
   铆钉连射, 双持脉冲, 钉刺弹, 蜂鸣飞弹, 铁砂倾泻, 破片霰铳, 光矛透甲, 铬合金弹头, 曲速飞镖,
