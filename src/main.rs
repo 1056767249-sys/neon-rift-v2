@@ -1000,7 +1000,7 @@ unsafe fn draw_anim_preview(offset: f32) {
     ];
     for (kind, x, foot) in rows {
         for slot in 0..2 {
-            let mut enemy = Enemy::new(kind, x + slot as f32 * 64.0, foot);
+            let mut enemy = Enemy::new(kind, x + slot as f32 * 64.0, foot, slot % crate::game::THEME_COUNT);
             enemy.phase = offset + slot as f32 * 0.55;
             enemy.dir = 1.0;
             enemy.hit_flash = 0.0;
@@ -2214,7 +2214,7 @@ fn keep_fight(game: &mut Game) {
         let kind = EnemyKind::ALL[(live + guard) % EnemyKind::ALL.len()];
         let x = 96.0 + ((live * 47 + guard * 13) % 420) as f32;
         let floor = if kind.is_flying() { 320.0 } else { 424.0 };
-        let mut enemy = Enemy::new(kind, x, floor);
+        let mut enemy = Enemy::new(kind, x, floor, live % crate::game::THEME_COUNT);
         // Already materialised: the bench wants steady state, not the pop-in.
         enemy.spawn_fx = 0.0;
         game.enemies.push(enemy);
@@ -3031,7 +3031,7 @@ fn main() {
                 }
                 for (kind, x) in [(EnemyKind::Maw, 700.0), (EnemyKind::Drone, 980.0)] {
                     let floor = if kind.is_flying() { 318.0 } else { 424.0 };
-                    let mut add = Enemy::new(kind, x, floor);
+                    let mut add = Enemy::new(kind, x, floor, 0);
                     add.spawn_fx = 0.0;
                     add.fire_timer = 1.3;
                     add.phase = 0.6;
@@ -3046,7 +3046,7 @@ fn main() {
                 game.player.rect.x = 300.0;
                 game.player.rect.y = 424.0 - game.player.rect.h;
                 for (i, variant) in [3u32, 61, 140].iter().enumerate() {
-                    let mut boss = Enemy::new_boss(BossKind::Bell, 96.0 + i as f32 * 224.0, *variant);
+                    let mut boss = Enemy::new_boss(BossKind::Bell, 96.0 + i as f32 * 224.0, *variant, i);
                     boss.spawn_fx = 0.0;
                     boss.phase = 0.0;
                     boss.hp = boss.max_hp;
@@ -3132,7 +3132,7 @@ fn main() {
                     EnemyKind::Maw,
                 ];
                 for (i, affix) in game::EliteAffix::ALL.iter().enumerate() {
-                    let mut enemy = Enemy::new(kinds[i], 90.0 + i as f32 * 150.0, 424.0);
+                    let mut enemy = Enemy::new(kinds[i], 90.0 + i as f32 * 150.0, 424.0, i);
                     enemy.make_elite(*affix);
                     enemy.spawn_fx = 0.0;
                     enemy.fire_timer = 9.0;

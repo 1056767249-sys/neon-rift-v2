@@ -2336,10 +2336,13 @@ pub struct Enemy {
     /// Materialisation timer: a freshly spawned monster is visible but cannot
     /// hurt the player until it has fully arrived.
     pub spawn_fx: f32,
+    /// Which painted room's production line built this machine.  The body is
+    /// one of six behaviour slots; the paint job is the room's.
+    pub theme: usize,
 }
 
 impl Enemy {
-    pub fn new(kind: EnemyKind, x: f32, floor_y: f32) -> Self {
+    pub fn new(kind: EnemyKind, x: f32, floor_y: f32, theme: usize) -> Self {
         let (w, h, hp) = kind.stats();
         let lift = kind.float_lift();
         Self {
@@ -2370,14 +2373,15 @@ impl Enemy {
             floor_y,
             home_x: x,
             spawn_fx: 0.0,
+            theme,
         }
     }
 
     /// Boss spawn: the box comes from the sliced idle silhouette, so the hit
     /// box and the art agree even though every sheet has its own aspect.
-    pub fn new_boss(kind: BossKind, x: f32, variant: u32) -> Self {
+    pub fn new_boss(kind: BossKind, x: f32, variant: u32, theme: usize) -> Self {
         let (w, h, hp) = kind.stats();
-        let mut enemy = Self::new(kind.body(), x, FLOOR_Y);
+        let mut enemy = Self::new(kind.body(), x, FLOOR_Y, theme);
         enemy.boss = Some(kind);
         enemy.boss_variant = variant;
         enemy.rect = Rect::new(x - w / 2.0, FLOOR_Y - h, w, h);
@@ -4180,6 +4184,12 @@ impl Game {
     }
 
     /// 这一房的硬度：深度与词缀相乘。刷怪时读到，别处不改数值。
+    /// Which painted room this body stands in.  Every machine is stamped with
+    /// it at spawn so the sprite bank can hand back the right paint job.
+    pub fn room_theme(&self) -> usize {
+        self.room_index % THEME_COUNT
+    }
+
     pub fn room_hp_scale(&self) -> f32 {
         let (hp, _) = depth_scale(self.room_depth());
         (hp * self.room_affix().hp_scale()).max(0.5)
@@ -4498,7 +4508,7 @@ impl Game {
             let x = (150.0 + i as f32 * 340.0 + self.next_rand() * 60.0)
                 .clamp(26.0, WORLD_W - 26.0);
             let floor = if kind.is_flying() { 318.0 } else { FLOOR_Y };
-            let mut enemy = Enemy::new(kind, x, floor);
+            let mut enemy = Enemy::new(kind, x, floor, self.room_theme());
             enemy.phase = self.next_rand() * 8.0;
             enemy.fire_timer = 0.8;
             enemy.spawn_fx = SPAWN_TIME;
@@ -4514,7 +4524,7 @@ impl Game {
             } else {
                 FLOOR_Y
             };
-            let mut enemy = Enemy::new(kind, x, floor);
+            let mut enemy = Enemy::new(kind, x, floor, self.room_theme());
             enemy.phase = self.next_rand() * 8.0;
             enemy.fire_timer = 1.1;
             enemy.spawn_fx = SPAWN_TIME;
@@ -4530,7 +4540,7 @@ impl Game {
     fn spawn_boss(&mut self) {
         let floor = self.node_index.min(NODE_COUNT - 1);
         let kind = self.boss;
-        let mut enemy = Enemy::new_boss(kind, WORLD_W * 0.66, self.boss_variant);
+        let mut enemy = Enemy::new_boss(kind, WORLD_W * 0.66, self.boss_variant, self.room_theme());
         let scale = floor_boss_scale(floor);
         let hp = ((enemy.max_hp as f32) * scale).round().max(80.0) as i32;
         enemy.hp = hp;
@@ -4883,7 +4893,7 @@ pub fn start_wave(&mut self) {
             } else {
                 FLOOR_Y
             };
-            let mut enemy = Enemy::new(kind, x, floor);
+            let mut enemy = Enemy::new(kind, x, floor, self.room_theme());
             Self::scale_body(&mut enemy, room_scale);
             enemy.phase = self.next_rand() * 8.0;
             enemy.fire_timer = 0.9 + self.next_rand() * 1.8;
@@ -4901,7 +4911,7 @@ pub fn start_wave(&mut self) {
                     facing,
                 );
                 let floor = if kind.is_flying() { 320.0 } else { FLOOR_Y };
-                let mut enemy = Enemy::new(kind, x, floor);
+                let mut enemy = Enemy::new(kind, x, floor, self.room_theme());
                 Self::scale_body(&mut enemy, room_scale);
                 enemy.phase = self.next_rand() * 8.0;
                 enemy.fire_timer = 0.7;
@@ -4926,7 +4936,7 @@ pub fn start_wave(&mut self) {
                     facing,
                 );
                 let floor = if kind.is_flying() { 320.0 } else { FLOOR_Y };
-                let mut enemy = Enemy::new(kind, x, floor);
+                let mut enemy = Enemy::new(kind, x, floor, self.room_theme());
                 enemy.phase = self.next_rand() * 8.0;
                 enemy.fire_timer = 0.7;
                 enemy.spawn_fx = SPAWN_TIME;
@@ -6664,7 +6674,7 @@ pub fn start_wave(&mut self) {
                 for side in [-1.0f32, 1.0] {
                     let child_x = (x + side * 34.0).clamp(20.0, WORLD_W - 20.0);
                     let floor = if fallen.kind.is_flying() { 318.0 } else { FLOOR_Y };
-                    let mut child = Enemy::new(fallen.kind, child_x, floor);
+                    let mut child = Enemy::new(fallen.kind, child_x, floor, fallen.theme);
                     child.hp = hp.max(2);
                     child.max_hp = child.hp;
                     child.spawn_fx = SPAWN_TIME;
@@ -6904,7 +6914,7 @@ pub fn start_wave(&mut self) {
         // and cannot hit the player on the frame they appear.
         for (kind, x) in summons {
             let floor = if kind.is_flying() { 318.0 } else { FLOOR_Y };
-            let mut enemy = Enemy::new(kind, x, floor);
+            let mut enemy = Enemy::new(kind, x, floor, self.room_theme());
             enemy.phase = self.next_rand() * 8.0;
             enemy.fire_timer = 0.9;
             enemy.spawn_fx = SPAWN_TIME;
@@ -7656,11 +7666,11 @@ mod tests {
         let player = Player::default();
         assert!((player.rect.h - 104.0 * ACTOR_SCALE).abs() < 0.01);
         // Ground monsters stand on the floor line...
-        let ground = Enemy::new(EnemyKind::Cleaner, 100.0, FLOOR_Y);
+        let ground = Enemy::new(EnemyKind::Cleaner, 100.0, FLOOR_Y, 0);
         assert!((ground.rect.y + ground.rect.h - FLOOR_Y).abs() < 0.01);
         assert!(ground.float_lift == 0.0);
         // ...flyers hang a lift above it instead.
-        let flyer = Enemy::new(EnemyKind::Drone, 100.0, FLOOR_Y);
+        let flyer = Enemy::new(EnemyKind::Drone, 100.0, FLOOR_Y, 0);
         assert!(flyer.float_lift > 0.0);
         assert!((flyer.rect.y + flyer.rect.h + flyer.float_lift - FLOOR_Y).abs() < 0.01);
     }
@@ -8478,8 +8488,8 @@ mod tests {
         game.start_run();
         game.enemies.clear();
         game.bullets.clear();
-        game.enemies.push(Enemy::new(EnemyKind::Cleaner, 212.0, FLOOR_Y));
-        game.enemies.push(Enemy::new(EnemyKind::Cleaner, 240.0, FLOOR_Y));
+        game.enemies.push(Enemy::new(EnemyKind::Cleaner, 212.0, FLOOR_Y, 0));
+        game.enemies.push(Enemy::new(EnemyKind::Cleaner, 240.0, FLOOR_Y, 0));
         let hp: Vec<i32> = game.enemies.iter().map(|e| e.hp).collect();
 
         game.spawn_bullet(212.0, 404.0, 400.0, 0.0, true, 1, 0, 1);
@@ -8500,8 +8510,8 @@ mod tests {
         game.start_run();
         game.enemies.clear();
         game.bullets.clear();
-        game.enemies.push(Enemy::new(EnemyKind::Cleaner, 212.0, FLOOR_Y));
-        game.enemies.push(Enemy::new(EnemyKind::Cleaner, 240.0, FLOOR_Y));
+        game.enemies.push(Enemy::new(EnemyKind::Cleaner, 212.0, FLOOR_Y, 0));
+        game.enemies.push(Enemy::new(EnemyKind::Cleaner, 240.0, FLOOR_Y, 0));
         let hp: Vec<i32> = game.enemies.iter().map(|e| e.hp).collect();
 
         game.spawn_bullet(212.0, 404.0, 400.0, 0.0, true, 1, 0, 0);
@@ -8589,7 +8599,7 @@ mod tests {
         game.start_run();
         // Rooms spawn empty while the new cast is being designed, so the test
         // places its own target right next to the player.
-        game.enemies.push(Enemy::new(EnemyKind::Drone, 96.0, 360.0));
+        game.enemies.push(Enemy::new(EnemyKind::Drone, 96.0, 360.0, 0));
         game.enemies[0].rect.x = 96.0;
         game.enemies[0].rect.y = 360.0;
         let hp_before = game.enemies[0].hp;
@@ -8977,7 +8987,7 @@ mod tests {
         // half of the level the camera is not showing.
         let px = game.player.rect.x;
         let far_x = if px < WORLD_W * 0.5 { WORLD_W - 90.0 } else { 30.0 };
-        let mut far = Enemy::new(EnemyKind::Drone, far_x, 300.0);
+        let mut far = Enemy::new(EnemyKind::Drone, far_x, 300.0, 0);
         far.fire_timer = 0.01;
         game.enemies.push(far);
         // Step the enemy AI alone: a full `update` would notice the emptied
@@ -8996,7 +9006,7 @@ mod tests {
         game.enemies.clear();
         game.bullets.clear();
         let near_x = (px + 110.0).min(WORLD_W - 40.0);
-        let mut near = Enemy::new(EnemyKind::Drone, near_x, 300.0);
+        let mut near = Enemy::new(EnemyKind::Drone, near_x, 300.0, 0);
         near.fire_timer = 0.01;
         game.enemies.push(near);
         let mut fired = false;
@@ -9430,7 +9440,7 @@ mod tests {
     }
     /// An elite with a affix, placed on the floor and ready to act.
     fn affixed(kind: EnemyKind, affix: EliteAffix, x: f32) -> Enemy {
-        let mut enemy = Enemy::new(kind, x, FLOOR_Y);
+        let mut enemy = Enemy::new(kind, x, FLOOR_Y, 0);
         enemy.make_elite(affix);
         enemy.spawn_fx = 0.0;
         enemy
@@ -10057,7 +10067,7 @@ mod tests {
         // Seven points: both 火力 steps are open.
         game.boons[BoonKind::Overcharge.index()] = 5;
         game.boons[BoonKind::Tungsten.index()] = 4;
-        game.enemies.push(Enemy::new(EnemyKind::Cleaner, 300.0, FLOOR_Y));
+        game.enemies.push(Enemy::new(EnemyKind::Cleaner, 300.0, FLOOR_Y, 0));
         let before = game.enemies[0].rect.x;
         // Aim from the hero's left so the shot travels right and the body is
         // pushed away from the hero, not toward it.

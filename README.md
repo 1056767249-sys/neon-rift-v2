@@ -179,7 +179,17 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   Every room offers a pool of six and deals three of them out on each visit, so two runs
   through the same room hand out different guns.  Each gun also carries its own colour,
   which is what tells two pickups apart on the floor.
-- Six monsters: 巡弋机, 清道夫, 吞噬球, 虚空术士, 雷暴云, 裂口者.
+- Six monsters, and every one of them is a machine: 巡弋机, 清道夫, 吞噬球, 虚空术士,
+  雷暴云, 裂口者.  Each fills one behaviour slot (flying raider, ground charger, roller, caster,
+  wide flyer, brawler) and each is hand-pixeled on a 32x32 grid, blown up 3x with NEAREST and
+  anchored to the same 224x128 frame as the rest of the cast.  The house rule for the look is
+  "mean but cute": oversized head, eye a third of the face, a brow plate cutting into the eye, steel
+  triangular teeth, stubby legs, rivets and an antenna, one neon accent per machine.
+- Eight paints, one per painted room: wet galvanised steel and teal for 雨街, warm concrete dust
+  and hazard orange for 塌楼, scorched casings and embers for 灰烬, frozen enamel and pale cyan for
+  冷雾, storm violet for 雷暴, server green for 数据区, dust ochre for 尘室, rift magenta for 裂隙.
+  Forty-eight sheets come out of `scripts/gen_robot_enemies.py` (six bodies x eight paints), about
+  115 KiB in total, so the same body reads as a different factory's product one room over.
 - In-run build: sixty upgrade cards across eight families - damage, fire rate, split shot,
   pierce, crit, leech, shield and move speed.  Every card carries its own potency and stack cap,
   so a half-strength card that stacks five times and a double-strength card that stacks twice

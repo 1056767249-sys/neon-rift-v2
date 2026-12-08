@@ -13,7 +13,7 @@ use crate::boss_frames::BOSS_COUNT;
 use crate::vendor_frames::{VENDOR_COUNT, VENDORS};
 use crate::game::{
     BossKind, Drop, DropKind, EliteAffix, Enemy, EnemyKind, Pickup, Player, WeaponKind,
-    BOSS_BREAK_TIME, BOSS_DEATH_TIME, BOSS_POSE_TIME, PICKUP_FADE,
+    BOSS_BREAK_TIME, BOSS_DEATH_TIME, BOSS_POSE_TIME, PICKUP_FADE, THEME_COUNT,
 };
 use raylib_sys::{
     Color, DrawCircle, DrawCircleLines, DrawEllipse, DrawEllipseLines, DrawLineEx, DrawPoly,
@@ -35,14 +35,74 @@ static HERO_PNGS: [&[u8]; HERO_COUNT] = [
     include_bytes!("../assets/sprites/hero_ch6.png"),
     include_bytes!("../assets/sprites/hero_ch7.png"),
 ];
-/// One sheet per monster, in `EnemyKind` order.
-static ENEMY_PNGS: [&[u8]; ENEMY_COUNT] = [
-    include_bytes!("../assets/sprites/enemy_drone.png"),
-    include_bytes!("../assets/sprites/enemy_cleaner.png"),
-    include_bytes!("../assets/sprites/enemy_orb.png"),
-    include_bytes!("../assets/sprites/enemy_mage.png"),
-    include_bytes!("../assets/sprites/enemy_cloud.png"),
-    include_bytes!("../assets/sprites/enemy_maw.png"),
+/// One sheet per (theme, monster).  The six bodies cover the six behaviour
+/// slots; the eight rows are the paint jobs of the eight painted rooms, so a
+/// room always fields machines from its own production line.
+static ENEMY_PNGS: [[&[u8]; ENEMY_COUNT]; THEME_COUNT] = [
+    [
+        include_bytes!("../assets/sprites/enemy_drone_t0.png"),
+        include_bytes!("../assets/sprites/enemy_cleaner_t0.png"),
+        include_bytes!("../assets/sprites/enemy_orb_t0.png"),
+        include_bytes!("../assets/sprites/enemy_mage_t0.png"),
+        include_bytes!("../assets/sprites/enemy_cloud_t0.png"),
+        include_bytes!("../assets/sprites/enemy_maw_t0.png"),
+    ],
+    [
+        include_bytes!("../assets/sprites/enemy_drone_t1.png"),
+        include_bytes!("../assets/sprites/enemy_cleaner_t1.png"),
+        include_bytes!("../assets/sprites/enemy_orb_t1.png"),
+        include_bytes!("../assets/sprites/enemy_mage_t1.png"),
+        include_bytes!("../assets/sprites/enemy_cloud_t1.png"),
+        include_bytes!("../assets/sprites/enemy_maw_t1.png"),
+    ],
+    [
+        include_bytes!("../assets/sprites/enemy_drone_t2.png"),
+        include_bytes!("../assets/sprites/enemy_cleaner_t2.png"),
+        include_bytes!("../assets/sprites/enemy_orb_t2.png"),
+        include_bytes!("../assets/sprites/enemy_mage_t2.png"),
+        include_bytes!("../assets/sprites/enemy_cloud_t2.png"),
+        include_bytes!("../assets/sprites/enemy_maw_t2.png"),
+    ],
+    [
+        include_bytes!("../assets/sprites/enemy_drone_t3.png"),
+        include_bytes!("../assets/sprites/enemy_cleaner_t3.png"),
+        include_bytes!("../assets/sprites/enemy_orb_t3.png"),
+        include_bytes!("../assets/sprites/enemy_mage_t3.png"),
+        include_bytes!("../assets/sprites/enemy_cloud_t3.png"),
+        include_bytes!("../assets/sprites/enemy_maw_t3.png"),
+    ],
+    [
+        include_bytes!("../assets/sprites/enemy_drone_t4.png"),
+        include_bytes!("../assets/sprites/enemy_cleaner_t4.png"),
+        include_bytes!("../assets/sprites/enemy_orb_t4.png"),
+        include_bytes!("../assets/sprites/enemy_mage_t4.png"),
+        include_bytes!("../assets/sprites/enemy_cloud_t4.png"),
+        include_bytes!("../assets/sprites/enemy_maw_t4.png"),
+    ],
+    [
+        include_bytes!("../assets/sprites/enemy_drone_t5.png"),
+        include_bytes!("../assets/sprites/enemy_cleaner_t5.png"),
+        include_bytes!("../assets/sprites/enemy_orb_t5.png"),
+        include_bytes!("../assets/sprites/enemy_mage_t5.png"),
+        include_bytes!("../assets/sprites/enemy_cloud_t5.png"),
+        include_bytes!("../assets/sprites/enemy_maw_t5.png"),
+    ],
+    [
+        include_bytes!("../assets/sprites/enemy_drone_t6.png"),
+        include_bytes!("../assets/sprites/enemy_cleaner_t6.png"),
+        include_bytes!("../assets/sprites/enemy_orb_t6.png"),
+        include_bytes!("../assets/sprites/enemy_mage_t6.png"),
+        include_bytes!("../assets/sprites/enemy_cloud_t6.png"),
+        include_bytes!("../assets/sprites/enemy_maw_t6.png"),
+    ],
+    [
+        include_bytes!("../assets/sprites/enemy_drone_t7.png"),
+        include_bytes!("../assets/sprites/enemy_cleaner_t7.png"),
+        include_bytes!("../assets/sprites/enemy_orb_t7.png"),
+        include_bytes!("../assets/sprites/enemy_mage_t7.png"),
+        include_bytes!("../assets/sprites/enemy_cloud_t7.png"),
+        include_bytes!("../assets/sprites/enemy_maw_t7.png"),
+    ],
 ];
 /// Pickup icons, one per weapon, in `WeaponKind::ALL` order.
 static ITEM_PNGS: [&[u8]; 10] = [
@@ -252,7 +312,7 @@ impl BossArt {
 pub struct SpriteBank {
     pub player: [Texture2D; HERO_COUNT],
     pub vendors: [Texture2D; VENDOR_COUNT],
-    enemies: [Texture2D; ENEMY_COUNT],
+    enemies: [[Texture2D; ENEMY_COUNT]; THEME_COUNT],
     items: [Texture2D; 10],
     drops: [Texture2D; 6],
     boss: BossArt,
@@ -278,14 +338,16 @@ impl SpriteBank {
                 load_png(VENDOR_PNGS[4]),
                 load_png(VENDOR_PNGS[5]),
             ],
-            enemies: [
-                load_png(ENEMY_PNGS[0]),
-                load_png(ENEMY_PNGS[1]),
-                load_png(ENEMY_PNGS[2]),
-                load_png(ENEMY_PNGS[3]),
-                load_png(ENEMY_PNGS[4]),
-                load_png(ENEMY_PNGS[5]),
-            ],
+            enemies: {
+                let mut bank: [[Texture2D; ENEMY_COUNT]; THEME_COUNT] =
+                    std::mem::zeroed();
+                for theme in 0..THEME_COUNT {
+                    for kind in 0..ENEMY_COUNT {
+                        bank[theme][kind] = load_png(ENEMY_PNGS[theme][kind]);
+                    }
+                }
+                bank
+            },
             items: [
                 load_png(ITEM_PNGS[0]),
                 load_png(ITEM_PNGS[1]),
@@ -316,7 +378,7 @@ impl SpriteBank {
             .iter()
             .copied()
             .chain(self.vendors.iter().copied())
-            .chain(self.enemies.iter().copied())
+            .chain(self.enemies.iter().flatten().copied())
             .chain(self.items.iter().copied())
             .chain(self.drops.iter().copied())
         {
@@ -325,10 +387,11 @@ impl SpriteBank {
         self.boss.unload();
     }
 
-    fn enemy_art(&self, kind: EnemyKind) -> (Texture2D, &'static Sheet) {
+    fn enemy_art(&self, kind: EnemyKind, theme: usize) -> (Texture2D, &'static Sheet) {
         const SHEETS: [&Sheet; ENEMY_COUNT] = [&DRONE, &CLEANER, &ORB, &MAGE, &CLOUD, &MAW];
         let index = kind.index().min(ENEMY_COUNT - 1);
-        (self.enemies[index], SHEETS[index])
+        let theme = theme.min(THEME_COUNT - 1);
+        (self.enemies[theme][index], SHEETS[index])
     }
 
     /// Repainted boss sheet for this run's palette.
@@ -614,7 +677,7 @@ pub unsafe fn draw_enemy(bank: &SpriteBank, enemy: &Enemy) {
         draw_boss(bank, enemy, boss);
         return;
     }
-    let (texture, sheet) = bank.enemy_art(enemy.kind);
+    let (texture, sheet) = bank.enemy_art(enemy.kind, enemy.theme);
     let center = enemy.rect.x + enemy.rect.w / 2.0;
     // `rect` hugs the body, so the frame's floor line sits one float-lift lower.
     let bottom = enemy.rect.y + enemy.rect.h + enemy.float_lift;

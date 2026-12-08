@@ -73,7 +73,7 @@ pub static CLEANER: Sheet = Sheet {
     anchor_y: 120.0,
     tracks: &[
         Track { name: "idle", start: 0, count: 4, fps: 7.0 },
-        Track { name: "attack", start: 4, count: 4, fps: 14.0 },
+        Track { name: "attack", start: 4, count: 3, fps: 14.0 },
     ],
 };
 
@@ -84,7 +84,7 @@ pub static ORB: Sheet = Sheet {
     anchor_y: 120.0,
     tracks: &[
         Track { name: "idle", start: 0, count: 4, fps: 7.0 },
-        Track { name: "attack", start: 4, count: 4, fps: 14.0 },
+        Track { name: "attack", start: 4, count: 3, fps: 14.0 },
     ],
 };
 
