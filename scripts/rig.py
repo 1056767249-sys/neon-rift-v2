@@ -301,6 +301,10 @@ class Style:
     trim: tuple = YELLOW
     rim: tuple = (90, 236, 240)
     visor: tuple | None = LENS
+    # Off for faces whose eyes are covered by the head_extra (a visor strip, a
+    # hood shadow): drawing the rig's round eyes first would only leave slivers
+    # of white poking out from under the band.
+    eyes: bool = True
     hair_style: str = "bob"
     head_extra: callable = None
     body_extra: callable = None
@@ -860,7 +864,7 @@ def draw_front_head(cv: Canvas, b: Build, s: Style, pose: Pose, shoulder):
 
     if s.visor:
         draw_front_visor(cv, b, s, cx, cy, k)
-    else:
+    elif s.eyes:
         draw_front_eyes(cv, b, s, cx, cy, k)
     draw_front_hair(cv, b, s, cx, cy, k, tilt, layer="front")
 

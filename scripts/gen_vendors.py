@@ -7,7 +7,9 @@ outline, two-or-three tones per material and cyan rim light, so a vendor reads
 as the same art as the hero at the end of the counter.
 
 Every vendor gets two tracks: a slow idle while nobody is at the stall, and a
-greeting (hand up, weight forward) while the hero is talking to them.
+bow (hand to chest, weight forward, head down) while the hero is talking to
+them.  All six wear the same horizontal visor strip, so the faces read as one
+crew instead of six pairs of round eyes.
 
 Outputs one sheet per vendor plus the table in ``src/vendor_frames.rs``.
 """
@@ -42,6 +44,7 @@ from rig import (  # noqa: E402
     PANTS,
     SHIRT,
     SKIN,
+    TOXIC,
     VIOLET,
     YELLOW,
 )
@@ -171,39 +174,70 @@ def mask(cv, center, k, tone, edge=None, vents=True):
     cv.dot(cx, cy + 12.4 * k, 1.8 * k, METAL[0])
 
 
-def head_goggles(cv, b, s, center, f, k):
-    """Scout: small goggles up on the brow, filter mask over the mouth."""
-    cx, cy = center
-    cv.line((cx - 11.0 * k, cy - 5.6 * k), (cx + 11.0 * k, cy - 5.6 * k), 1.4 * k, CANVAS[0])
+def visor_bar(cv, f, k, lens, clamp=None, halo=None):
+    """One horizontal lens band across both eyes.
+
+    All six keepers wear the same silhouette — a single wide strip with a dark
+    shell, a bright scan line along the top and clamped ends — so six faces read
+    as one crew kitting out of the same crate; only the lens colour changes.
+    The band also covers the rig's two big round eyes, which at 0.55 scale are
+    what made these faces look like frogs.
+    """
+    half, top, bot = 11.4 * k, 3.6 * k, -3.8 * k
+    # A shallow arc on both edges: a flat rectangle reads as a sticker, a band
+    # that bulges in the middle reads as a lens wrapped round the face.
+    bow = 1.0 * k
+    if halo:
+        cv.dot(*f.pt(0.0, 0.0), 7.0 * k, halo)
+    outline = [(top, -half), (top + bow, 0.0), (top, half),
+               (bot, half), (bot + bow, 0.0), (bot, -half)]
+    # Shell, one unit proud of the glass on every side.
+    shell = [(top + 1.1 * k, -half - 0.9 * k), (top + bow + 1.1 * k, 0.0),
+             (top + 1.1 * k, half + 0.9 * k), (bot - 1.1 * k, half + 0.9 * k),
+             (bot + bow - 1.1 * k, 0.0), (bot - 1.1 * k, -half - 0.9 * k)]
+    cv.poly([f.pt(u, v) for u, v in shell], METAL[0])
+    cv.poly([f.pt(u, v) for u, v in outline], lens[1], None)
+    # Scan line on the glass, shade underneath: the two strokes that say
+    # "lit lens" instead of "painted stripe".
+    cv.line(f.pt(top - 0.9 * k, -half + 1.2 * k), f.pt(top + bow - 0.5 * k, 0.0), 0.9 * k, lens[2],
+            round_caps=False)
+    cv.line(f.pt(top + bow - 0.5 * k, 0.0), f.pt(top - 0.9 * k, half - 1.2 * k), 0.9 * k, lens[2],
+            round_caps=False)
+    cv.line(f.pt(bot + 1.1 * k, -half + 1.0 * k), f.pt(bot + bow + 0.3 * k, 0.0), 1.0 * k, lens[0],
+            round_caps=False)
+    cv.line(f.pt(bot + bow + 0.3 * k, 0.0), f.pt(bot + 1.1 * k, half - 1.0 * k), 1.0 * k, lens[0],
+            round_caps=False)
+    # Clamped ends, so the strip reads as equipment and not a stripe of paint.
+    c = clamp or METAL[1]
     for side in (-1, 1):
-        lx = cx + side * 4.8 * k
-        cv.ellipse(lx, cy - 6.8 * k, 3.1 * k, 2.6 * k, METAL[1])
-        cv.ellipse(lx, cy - 6.8 * k, 2.1 * k, 1.6 * k, GLASS[1], None)
-        cv.dot(lx - side * 1.0 * k, cy - 7.4 * k, 0.8 * k, GLASS[2])
+        v_in, v_out = side * (half - 1.3 * k), side * (half + 0.7 * k)
+        cv.poly([f.pt(top + 0.8 * k, v_in), f.pt(top + 0.8 * k, v_out),
+                 f.pt(bot - 0.8 * k, v_out), f.pt(bot - 0.8 * k, v_in)], c, None)
+
+
+def head_goggles(cv, b, s, center, f, k):
+    """Guide: survey goggles, filter mask under them."""
     mask(cv, center, k, CANVAS[0], CANVAS[2])
+    visor_bar(cv, f, k, LENS, clamp=ORANGE[1])
 
 
 def head_monocle(cv, b, s, center, f, k):
-    """Archivist: data monocle on one eye, cloth mask below it."""
-    cx, cy = center
-    cv.ellipse(cx + 6.2 * k, cy + 0.4 * k, 4.6 * k, 4.4 * k, METAL[0], None)
-    cv.ellipse(cx + 6.2 * k, cy + 0.4 * k, 3.6 * k, 3.4 * k, GLASS[1], None)
-    cv.dot(cx + 7.6 * k, cy - 1.0 * k, 1.1 * k, CYAN[2])
-    cv.capsule((cx + 9.8 * k, cy + 1.0 * k), (cx + 11.6 * k, cy + 6.0 * k), 0.7 * k, METAL)
+    """Archivist: green read-out visor and a data plug at the temple."""
+    px, py = f.pt(-0.8 * k, -12.4 * k)
+    cv.capsule((px, py), (px + 0.6 * k, py + 5.0 * k), 1.0 * k, METAL)
+    cv.dot(px + 0.6 * k, py + 5.4 * k, 1.2 * k, TOXIC[1])
     mask(cv, center, k, ASH[0], ASH[2], vents=False)
-    cv.line((cx - 7.0 * k, cy + 6.0 * k), (cx + 3.0 * k, cy + 6.6 * k), 0.8 * k, METAL[1])
+    visor_bar(cv, f, k, TOXIC, clamp=METAL[2])
 
 
 def head_shadow(cv, b, s, center, f, k):
-    """Keeper: the hood swallows the face, two embers look out of the dark."""
+    """Keeper: the hood swallows the face, one ember slit looks out."""
     cx, cy = center
     cv.poly([(cx - 11.4 * k, cy - 2.0 * k), (cx + 11.4 * k, cy - 2.0 * k),
              (cx + 9.0 * k, cy + 12.0 * k), (cx, cy + 15.0 * k),
              (cx - 9.0 * k, cy + 12.0 * k)], (14, 8, 22, 255))
-    for side in (-1, 1):
-        cv.dot(cx + side * 4.2 * k, cy + 2.4 * k, 1.7 * k, MAGENTA[2])
-        cv.dot(cx + side * 4.2 * k, cy + 2.4 * k, 3.4 * k, (217, 59, 255, 55))
     cv.line((cx - 10.4 * k, cy - 2.4 * k), (cx + 10.4 * k, cy - 2.4 * k), 1.0 * k, PLUM[2])
+    visor_bar(cv, f, k, MAGENTA, clamp=PLUM[2], halo=(217, 59, 255, 52))
 
 
 def head_beard(cv, b, s, center, f, k):
@@ -214,22 +248,23 @@ def head_beard(cv, b, s, center, f, k):
              (cx - 7.4 * k, cy + 14.6 * k)], CANVAS[0])
     cv.poly([(cx - 5.0 * k, cy + 13.4 * k), (cx + 5.0 * k, cy + 13.4 * k),
              (cx + 2.6 * k, cy + 15.4 * k), (cx - 2.6 * k, cy + 15.4 * k)], CANVAS[1], None)
+    visor_bar(cv, f, k, ORANGE, clamp=CANVAS[1])
+    # Brows heavy over the goggles, pipe clamped in the teeth.
     cv.poly([(cx - 11.0 * k, cy + 4.6 * k), (cx + 11.0 * k, cy + 4.6 * k),
              (cx + 10.6 * k, cy + 6.2 * k), (cx - 10.6 * k, cy + 6.2 * k)], CANVAS[0])
     cv.capsule((cx + 6.0 * k, cy + 10.4 * k), (cx + 12.4 * k, cy + 8.6 * k), 1.2 * k, CANVAS)
     cv.dot(cx + 12.8 * k, cy + 8.4 * k, 1.4 * k, ORANGE[1])
-    for side in (-1, 1):
-        cv.dot(cx + side * 6.0 * k, cy + 0.2 * k, 1.4 * k, (30, 22, 18, 255))
 
 
 def head_hoodlamp(cv, b, s, center, f, k):
-    """Scribe: hood, lamp clipped to the brim, mask under it."""
+    """Scribe: hood, lamp clipped to the brim, violet visor under it."""
     cx, cy = center
     lx, ly = cx - 8.4 * k, cy - 9.0 * k
     cv.capsule((lx, ly), (lx + 3.0 * k, ly + 0.8 * k), 1.5 * k, METAL)
     cv.dot(lx + 3.2 * k, ly + 0.8 * k, 1.5 * k, CYAN[1])
     cv.dot(lx + 3.2 * k, ly + 0.8 * k, 3.6 * k, (56, 212, 224, 55))
     mask(cv, center, k, ASH[0], CYAN[1], vents=False)
+    visor_bar(cv, f, k, (VIOLET[1], VIOLET[2], (242, 228, 255)), clamp=METAL[1])
     for k2 in range(3):
         cv.line((cx - 5.0 * k, cy + 7.6 * k + k2 * 1.4 * k), (cx + 5.0 * k, cy + 7.6 * k + k2 * 1.4 * k),
                 0.5 * k, ASH[2], round_caps=False)
@@ -238,19 +273,15 @@ def head_hoodlamp(cv, b, s, center, f, k):
 def head_earcup(cv, b, s, center, f, k):
     """Tinker: ear cup, whip antenna, grease across the cheek."""
     cx, cy = center
+    visor_bar(cv, f, k, YELLOW, clamp=METAL[2])
     for side in (-1, 1):
-        cv.ellipse(cx + side * 11.4 * k, cy + 1.6 * k, 2.6 * k, 3.2 * k, METAL[1])
-        cv.dot(cx + side * 11.4 * k, cy + 1.6 * k, 1.0 * k, YELLOW[1])
-    cv.poly([(cx - 10.0 * k, cy - 4.2 * k), (cx + 10.0 * k, cy - 4.2 * k),
-             (cx + 9.6 * k, cy + 2.0 * k), (cx - 9.6 * k, cy + 2.0 * k)], METAL[0], None)
-    for side in (-1, 1):
-        cv.ellipse(cx + side * 4.8 * k, cy - 1.0 * k, 3.0 * k, 2.4 * k, GLASS[1], None)
-        cv.dot(cx + side * 3.6 * k, cy - 1.8 * k, 0.8 * k, GLASS[2])
-    cv.capsule((cx + 10.0 * k, cy - 9.0 * k), (cx + 12.6 * k, cy - 16.0 * k), 0.7 * k, METAL)
-    cv.dot(cx + 12.8 * k, cy - 16.4 * k, 1.2 * k, ORANGE[1])
-    cv.poly([(cx - 8.0 * k, cy + 5.0 * k), (cx + 2.0 * k, cy + 5.4 * k),
-             (cx + 1.0 * k, cy + 8.0 * k), (cx - 8.0 * k, cy + 7.6 * k)], CANVAS[0], None)
-    cv.dot(cx + 5.0 * k, cy + 6.4 * k, 1.2 * k, CANVAS[1])
+        cv.ellipse(cx + side * 12.2 * k, cy + 1.6 * k, 2.6 * k, 3.2 * k, METAL[1])
+        cv.dot(cx + side * 12.2 * k, cy + 1.6 * k, 1.0 * k, YELLOW[1])
+    cv.capsule((cx + 10.4 * k, cy - 9.0 * k), (cx + 12.8 * k, cy - 16.0 * k), 0.7 * k, METAL)
+    cv.dot(cx + 13.0 * k, cy - 16.4 * k, 1.2 * k, ORANGE[1])
+    cv.poly([(cx - 8.0 * k, cy + 5.4 * k), (cx + 2.0 * k, cy + 5.8 * k),
+             (cx + 1.0 * k, cy + 8.4 * k), (cx - 8.0 * k, cy + 8.0 * k)], CANVAS[0], None)
+    cv.dot(cx + 5.0 * k, cy + 6.8 * k, 1.2 * k, CANVAS[1])
 
 
 # --- builds, styles, props --------------------------------------------------
@@ -271,7 +302,7 @@ vendor(
     Style(hair=((40, 30, 26, 255), (86, 62, 48, 255), (140, 106, 78, 255)),
           skin=((120, 82, 70, 255), (188, 134, 112, 255), (226, 176, 148, 255)),
           coat=TEAL, shirt=PANTS, pants=SLATE, boots=BOOT, gloves=GLOVE,
-          accent=ORANGE, trim=YELLOW, rim=(120, 236, 240), visor=None, hair_style="bob"),
+          accent=ORANGE, trim=YELLOW, rim=(120, 236, 240), visor=None, eyes=False, hair_style="bob"),
     prop_map,
     cloth="scarf",
 )
@@ -283,7 +314,7 @@ vendor(
     Style(hair=((28, 28, 34, 255), (58, 58, 70, 255), (100, 100, 118, 255)),
           skin=((126, 92, 84, 255), (196, 154, 134, 255), (232, 194, 170, 255)),
           coat=SLATE, shirt=SHIRT, pants=SLATE, boots=BOOT, gloves=GLOVE,
-          accent=CYAN, trim=MAGENTA, rim=(120, 236, 240), visor=None, hair_style="bob"),
+          accent=CYAN, trim=MAGENTA, rim=(120, 236, 240), visor=None, eyes=False, hair_style="bob"),
     prop_clipboard,
     cloth="collar",
 )
@@ -294,7 +325,7 @@ vendor(
           arm_lower=7.8, shoulder_r=11.0, hip_r=10.4),
     Style(hair=PLUM, skin=((96, 72, 88, 255), (146, 108, 126, 255), (190, 148, 164, 255)),
           coat=PLUM, shirt=SHIRT, pants=PLUM, boots=BOOT, gloves=GLOVE,
-          accent=MAGENTA, trim=YELLOW, rim=(210, 140, 255), visor=None, hair_style="hood"),
+          accent=MAGENTA, trim=YELLOW, rim=(210, 140, 255), visor=None, eyes=False, hair_style="hood"),
     prop_shard,
     cloth="robe",
 )
@@ -306,7 +337,7 @@ vendor(
     Style(hair=((28, 24, 22, 255), (56, 46, 38, 255), (92, 74, 58, 255)),
           skin=((116, 78, 66, 255), (178, 126, 104, 255), (216, 168, 140, 255)),
           coat=RUST, shirt=SHIRT, pants=PANTS, boots=BOOT, gloves=GLOVE,
-          accent=ORANGE, trim=YELLOW, rim=(255, 170, 110), visor=None, hair_style="bob"),
+          accent=ORANGE, trim=YELLOW, rim=(255, 170, 110), visor=None, eyes=False, hair_style="bob"),
     prop_tin,
     cloth="apron",
 )
@@ -317,7 +348,7 @@ vendor(
           arm_lower=7.8, shoulder_r=10.8, hip_r=9.0),
     Style(hair=ASH, skin=((104, 84, 86, 255), (158, 128, 126, 255), (200, 170, 164, 255)),
           coat=ASH, shirt=SHIRT, pants=SLATE, boots=BOOT, gloves=GLOVE,
-          accent=CYAN, trim=MAGENTA, rim=(120, 236, 240), visor=None, hair_style="hood"),
+          accent=CYAN, trim=MAGENTA, rim=(120, 236, 240), visor=None, eyes=False, hair_style="hood"),
     prop_tablet,
     cloth="tabard",
 )
@@ -328,7 +359,7 @@ vendor(
           arm_lower=7.8, shoulder_r=12.0, hip_r=10.0),
     Style(hair=OLIVE, skin=((112, 84, 68, 255), (172, 130, 104, 255), (212, 172, 140, 255)),
           coat=OLIVE, shirt=SHIRT, pants=PANTS, boots=BOOT, gloves=GLOVE,
-          accent=YELLOW, trim=ORANGE, rim=(255, 220, 120), visor=None, hair_style="helmet"),
+          accent=YELLOW, trim=ORANGE, rim=(255, 220, 120), visor=None, eyes=False, hair_style="helmet"),
     prop_wrench,
     cloth="belt",
 )
