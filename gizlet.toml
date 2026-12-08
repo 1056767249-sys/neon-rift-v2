@@ -4,7 +4,7 @@ version = "0.2.0"
 kind = "app"
 category = "game"
 subcategories = ["action", "platformer", "shooter", "rpg"]
-description = "Walk a seven-slot route with three forks through twenty-four rooms from seven hand-painted neon themes, swap between thirty-six weapons and spend echoes on permanent upgrades in this 640x480 cyber roguelite. Full Chinese UI with hand-cut pixel sprites."
+description = "Walk a seven-slot route with three forks through twenty-four rooms from seven hand-painted neon themes, cross 1280x480 scrolling combat rooms in a 640x480 viewport, swap between thirty-six weapons and spend echoes on permanent upgrades. Full Chinese UI with hand-cut pixel sprites."
 color = "#28E0D0"
 license = "MIT"
 runtime = 1
@@ -22,7 +22,7 @@ screenshots = [
 zh-CN = "霓虹裂隙 V2"
 
 [descriptions]
-zh-CN = "在 640×480 的赛博裂隙中走过七格路线、三次分叉，穿越七套手绘主题衍生的二十四间霓虹房间，切换三十六把武器，死亡后带回残响并永久强化自己。"
+zh-CN = "在 640×480 视口、1280×480 滚动战斗地图中走过七格路线、三次分叉，穿越七套手绘主题衍生的二十四间霓虹房间，切换三十六把武器，死亡后带回残响并永久强化自己。"
 
 [about]
 en = "store/about.en.md"

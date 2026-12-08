@@ -9,7 +9,7 @@
 //! The opening keeps the same place on the wall in every room, so the
 //! route stays readable, but the way it looks tells you where you are.
 
-use crate::game::{gate_rect, Rect, SCREEN_W};
+use crate::game::{gate_rect, Rect, WORLD_W};
 use crate::platforms::Material;
 use raylib_sys::{
     Color, DrawCircle, DrawEllipse, DrawLine, DrawRectangle, DrawRectangleGradientV,
@@ -590,7 +590,7 @@ pub unsafe fn draw_portal_frame(material: Material, _open: bool, _time: f32) {
     };
     // 墙面暗带，把门框从背景里托出来
     fill(
-        SCREEN_W as f32 - 52.0,
+        WORLD_W - 52.0,
         g.y - 34.0,
         52.0,
         g.h + 34.0,

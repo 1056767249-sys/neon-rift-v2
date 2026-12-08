@@ -1,13 +1,18 @@
 use crate::backgrounds::BG_COUNT;
 use crate::actor_frames::{ACTOR_SCALE, HERO_COUNT, HERO_NAMES};
 use crate::boss_frames::{BossSheet, BOSS_COUNT, BOSS_SHEETS};
+use crate::particles::{Fx, ParticlePool, WeatherField};
 use crate::platforms::{Material, PlatformSkin};
 use crate::save::SaveData;
 
 pub const SCREEN_W: i32 = 640;
 pub const SCREEN_H: i32 = 480;
+/// The fight takes place on a world twice as wide as the viewport.  Keeping
+/// the viewport at 640x480 preserves the pixel-art scale and the HUD layout;
+/// the camera only reveals a different slice of the room.
+pub const WORLD_W: f32 = SCREEN_W as f32 * 2.0;
+pub const WORLD_H: f32 = SCREEN_H as f32;
 pub const MAX_BULLETS: usize = 260;
-pub const MAX_PARTICLES: usize = 260;
 pub const ROOM_COUNT: usize = 24;
 /// How many combat rooms a single run can clear at most: three fixed
 /// fights, three gamble slots and the boss.  This is what the station's
@@ -36,7 +41,7 @@ impl Rect {
 }
 
 pub fn gate_rect() -> Rect {
-    Rect::new(596.0, 346.0, 34.0, 78.0)
+    Rect::new(WORLD_W - 44.0, 346.0, 34.0, 78.0)
 }
 
 /// One platform: where it sits and what it is built from.  The material
@@ -64,6 +69,8 @@ pub struct InputState {
     pub skill: bool,
     pub confirm: bool,
     pub pause: bool,
+    /// Y on the pad / F on the keyboard toggles the reduced-effects mode.
+    pub fx_toggle: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1966,7 +1973,7 @@ fn boss_step(
     };
     let sway = (enemy.phase * 0.9).sin();
     let centre = enemy.home_x + sway * drift;
-    enemy.rect.x = (centre - enemy.rect.w / 2.0).clamp(8.0, SCREEN_W as f32 - enemy.rect.w - 8.0);
+    enemy.rect.x = (centre - enemy.rect.w / 2.0).clamp(8.0, WORLD_W - enemy.rect.w - 8.0);
 
     // Below half health the boss stops waiting between patterns.
     let rage = enemy.hp * 2 <= enemy.max_hp;
@@ -2035,8 +2042,8 @@ fn boss_release(
         // 霜刃: blinks to the far side of the player, then cuts three ways.
         // The teleport is the attack; the shots only punish standing still.
         BossKind::Wraith => {
-            let behind = px + if px < SCREEN_W as f32 / 2.0 { 132.0 } else { -132.0 };
-            let target = behind.clamp(56.0, SCREEN_W as f32 - 56.0);
+            let behind = px + if px < WORLD_W * 0.5 { 132.0 } else { -132.0 };
+            let target = behind.clamp(56.0, WORLD_W - 56.0);
             enemy.home_x = target;
             enemy.rect.x = target - enemy.rect.w / 2.0;
             for k in -1..=1 {
@@ -2052,9 +2059,9 @@ fn boss_release(
                 let angle = k as f32 / count as f32 * TAU;
                 spawns.push((cx, cy, angle.cos() * 120.0, angle.sin() * 120.0));
             }
-            summons.push((EnemyKind::Maw, (cx - 90.0).clamp(30.0, 610.0)));
+            summons.push((EnemyKind::Maw, (cx - 90.0).clamp(30.0, WORLD_W - 30.0)));
             if rage {
-                summons.push((EnemyKind::Drone, (cx + 90.0).clamp(30.0, 610.0)));
+                summons.push((EnemyKind::Drone, (cx + 90.0).clamp(30.0, WORLD_W - 30.0)));
             }
         }
         // 雨幕: rain from above.  Columns bracket the player, so the safe gap
@@ -2064,7 +2071,7 @@ fn boss_release(
             let step = 78.0;
             let start = px - (lanes as f32 - 1.0) / 2.0 * step;
             for k in 0..lanes {
-                let x = (start + k as f32 * step).clamp(12.0, SCREEN_W as f32 - 12.0);
+                let x = (start + k as f32 * step).clamp(12.0, WORLD_W - 12.0);
                 spawns.push((x, 26.0, 0.0, 300.0));
             }
             for k in [-1.0f32, 1.0] {
@@ -2109,16 +2116,6 @@ impl Default for Bullet {
     }
 }
 
-
-#[derive(Clone, Debug)]
-pub struct Particle {
-    pub x: f32,
-    pub y: f32,
-    pub vx: f32,
-    pub vy: f32,
-    pub life: f32,
-    pub color: u8,
-}
 
 #[derive(Clone, Debug)]
 pub struct Pickup {
@@ -2459,6 +2456,41 @@ fn base_room_def(index: usize) -> RoomDef {
     }
 }
 
+/// The painted themes were authored for one screen.  A room now covers two
+/// screens: keep the hand-placed near half, mirror its ledges into the far
+/// half, and add two connectors across the middle so the walk between them
+/// has its own jumps.
+fn expand_platforms(near: Vec<Rect>, variant: usize) -> Vec<Rect> {
+    let mut out = Vec::with_capacity(near.len() * 2 + 2);
+    out.push(Rect::new(0.0, FLOOR_Y, WORLD_W, 56.0));
+    for rect in near.iter().skip(1) {
+        out.push(*rect);
+    }
+    for (index, rect) in near.iter().skip(1).enumerate() {
+        let x = WORLD_W - rect.x - rect.w - 28.0;
+        let bob = ((variant + index) % 3) as f32 * 8.0 - 8.0;
+        out.push(Rect::new(
+            x.clamp(20.0, WORLD_W - rect.w - 20.0),
+            (rect.y + bob).clamp(272.0, 360.0),
+            rect.w,
+            rect.h,
+        ));
+    }
+    out.push(Rect::new(
+        556.0 + (variant % 2) as f32 * 28.0,
+        328.0,
+        150.0,
+        16.0,
+    ));
+    out.push(Rect::new(
+        836.0 - (variant % 3) as f32 * 22.0,
+        298.0,
+        140.0,
+        16.0,
+    ));
+    out
+}
+
 /// Twenty-four named rooms built from seven painted themes.  Variants reuse
 /// the theme's bestiary and weapon pool, but move the platforms and the loot
 /// around, so learning one layout does not solve another room.
@@ -2480,8 +2512,9 @@ fn room_def(index: usize) -> RoomDef {
     let index = index.min(ROOM_COUNT - 1);
     let theme = index % BG_COUNT;
     let variant = index / BG_COUNT;
-    let base = base_room_def(theme);
+    let mut base = base_room_def(theme);
     if variant == 0 {
+        base.platforms = expand_platforms(base.platforms, 0);
         return base;
     }
     // Slide a variant's platforms sideways and swap their heights.  The floor
@@ -2498,13 +2531,14 @@ fn room_def(index: usize) -> RoomDef {
         rect.y -= ((variant as f32 - 1.0) * 8.0) * (1.0 + i as f32 * 0.25);
         rect.y = rect.y.clamp(272.0, 360.0);
     }
+    let platforms = expand_platforms(platforms, variant);
     // Loot follows its ledge: same side, nudged by a variant-dependent amount.
     let drops = base
         .drops
         .into_iter()
         .map(|(kind, x, y)| {
             let dx = ((x as usize + variant * 23 + theme * 11) % 47) as f32 - 23.0;
-            (kind, (x + dx).clamp(24.0, 600.0), y)
+            (kind, (x + dx).clamp(24.0, WORLD_W - 40.0), y)
         })
         .collect();
     RoomDef {
@@ -2528,7 +2562,10 @@ pub struct Game {
     pub player: Player,
     pub enemies: Vec<Enemy>,
     pub bullets: Vec<Bullet>,
-    pub particles: Vec<Particle>,
+    /// Template-driven, fixed-size particle pool.  No per-frame allocation.
+    pub particles: ParticlePool,
+    /// Three-band weather emitter built on the same pool.
+    pub weather: WeatherField,
     pub pickups: Vec<Pickup>,
     pub drops: Vec<Drop>,
     pub platforms: Vec<Platform>,
@@ -2556,6 +2593,8 @@ pub struct Game {
     pub bonus_echoes: u32,
     /// Screen shake in pixels, decaying every frame.
     pub shake: f32,
+    /// Left edge of the 640 px camera window inside the 1280 px world.
+    pub camera_x: f32,
     /// True until the player actually loses health, used by the end rating.
     pub no_hit: bool,
     /// Guards the per-wave payout so one cleared wave pays exactly once.
@@ -2598,6 +2637,7 @@ pub struct Game {
     pub kills_since_heal: u32,
     pub save: SaveData,
     dust_cd: f32,
+    fx_tick: f32,
     rng: u64,
     /// A second stream, used only for room cosmetics.  Keeping it apart from
     /// `rng` means the host can reseed the look of a room without making the
@@ -2618,7 +2658,12 @@ impl Game {
             player: Player::from_save(&save),
             enemies: Vec::new(),
             bullets: Vec::new(),
-            particles: Vec::new(),
+            particles: {
+                let mut pool = ParticlePool::new();
+                pool.set_density(if save.fx_lite { 0.45 } else { 1.0 });
+                pool
+            },
+            weather: WeatherField::new(),
             pickups: Vec::new(),
             drops: Vec::new(),
             platforms: Vec::new(),
@@ -2639,6 +2684,7 @@ impl Game {
             best_combo: 0,
             bonus_echoes: 0,
             shake: 0.0,
+            camera_x: 0.0,
             no_hit: true,
             wave_bonus_paid: false,
             node_index: 0,
@@ -2664,6 +2710,7 @@ impl Game {
             shop_cursor: 0,
             kills_since_heal: 0,
             dust_cd: 0.0,
+            fx_tick: 0.0,
             save,
             rng: 0x2545_F491_4F6C_DD1D,
             layout_rng: 0x9E37_79B9_7F4A_7C15,
@@ -2678,6 +2725,30 @@ impl Game {
     /// gameplay rolls in `rng` are left alone.
     pub fn reseed_layout(&mut self, seed: u64) {
         self.layout_rng = if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed };
+        // Cosmetic particles follow the same wall-clock stream as the room
+        // skins, so a fresh launch changes their jitter too.
+        self.particles.reseed(seed ^ 0xA5A5_1234_5678_9ABC);
+    }
+
+    /// Reduced-effects switch.  Gameplay is untouched: only emission density
+    /// changes, and the choice is saved on the handheld.
+    pub fn toggle_fx(&mut self) {
+        self.save.fx_lite = !self.save.fx_lite;
+        self.particles
+            .set_density(if self.save.fx_lite { 0.45 } else { 1.0 });
+        self.save_dirty = true;
+        self.toast = if self.save.fx_lite {
+            "粒子精简 · 已开启".into()
+        } else {
+            "粒子精简 · 已关闭".into()
+        };
+        self.toast_timer = 1.8;
+    }
+
+    /// Named template burst, kept separate from the legacy colour helper so
+    /// each gameplay event can pick its own silhouette.
+    fn fx_burst(&mut self, fx: Fx, x: f32, y: f32, count: usize) {
+        self.particles.emit(fx, x, y, count);
     }
 
     pub fn room_name(&self) -> &'static str {
@@ -2731,10 +2802,20 @@ impl Game {
         self.platforms = built;
         self.enemies.clear();
         self.drops = if populate {
-            def.drops
+            let mut drops: Vec<Drop> = def
+                .drops
                 .iter()
                 .map(|(kind, x, y)| Drop::new(*kind, *x, *y))
-                .collect()
+                .collect();
+            // A second set waits in the far half, so walking the room pays.
+            for (kind, x, y) in &def.drops {
+                drops.push(Drop::new(
+                    *kind,
+                    (x + WORLD_W * 0.5).clamp(24.0, WORLD_W - 24.0),
+                    *y,
+                ));
+            }
+            drops
         } else {
             Vec::new()
         };
@@ -2749,11 +2830,20 @@ impl Game {
             def.pickup_spots
                 .iter()
                 .enumerate()
-                .map(|(i, (x, y))| Pickup {
-                    active: true,
-                    kind: pool[i % pool.len()],
-                    rect: Rect::new(*x, *y, 30.0, 30.0),
-                    phase: 0.0,
+                .map(|(i, (x, y))| {
+                    // One gun in each third of the room: the player has to
+                    // move before the choice is complete.
+                    let wx = match i {
+                        0 => *x,
+                        1 => (*x + WORLD_W * 0.5).min(WORLD_W - 40.0),
+                        _ => *x + WORLD_W * 0.25,
+                    };
+                    Pickup {
+                        active: true,
+                        kind: pool[i % pool.len()],
+                        rect: Rect::new(wx, *y, 30.0, 30.0),
+                        phase: 0.0,
+                    }
                 })
                 .collect()
         } else {
@@ -2761,6 +2851,7 @@ impl Game {
         };
         self.bullets.clear();
         self.particles.clear();
+        self.weather.reset();
         self.gate_open = false;
         self.room_cleared = false;
         self.wave = 0;
@@ -2768,6 +2859,7 @@ impl Game {
         self.wave_timer = 0.0;
         self.player.rect.x = 64.0;
         self.player.rect.y = FLOOR_Y - self.player.rect.h;
+        self.camera_x = 0.0;
         self.player.vx = 0.0;
         self.player.vy = 0.0;
         self.player.on_ground = false;
@@ -2922,7 +3014,8 @@ impl Game {
         let kinds = cast.len().max(1);
         for i in 0..ELITE_PACK {
             let kind = cast[(self.next_rand() * kinds as f32) as usize % kinds];
-            let x = (150.0 + i as f32 * 170.0 + self.next_rand() * 40.0).clamp(26.0, 556.0);
+            let x = (150.0 + i as f32 * 340.0 + self.next_rand() * 60.0)
+                .clamp(26.0, WORLD_W - 26.0);
             let floor = if kind.is_flying() { 318.0 } else { FLOOR_Y };
             let mut enemy = Enemy::new(kind, x, floor);
             enemy.phase = self.next_rand() * 8.0;
@@ -2933,7 +3026,8 @@ impl Game {
         }
         for i in 0..ELITE_ESCORT {
             let kind = cast[(self.next_rand() * kinds as f32) as usize % kinds];
-            let x = (60.0 + i as f32 * 130.0 + self.next_rand() * 40.0).clamp(18.0, 580.0);
+            let x = (60.0 + i as f32 * 260.0 + self.next_rand() * 60.0)
+                .clamp(18.0, WORLD_W - 18.0);
             let floor = if kind.is_flying() {
                 300.0 + self.next_rand() * 40.0
             } else {
@@ -2952,7 +3046,7 @@ impl Game {
     /// One boss, centred on the right half so the player enters on its left.
     fn spawn_boss(&mut self) {
         let kind = self.boss;
-        let mut enemy = Enemy::new_boss(kind, 432.0, self.boss_variant);
+        let mut enemy = Enemy::new_boss(kind, WORLD_W * 0.66, self.boss_variant);
         enemy.spawn_fx = 0.9;
         enemy.fire_timer = 1.6;
         self.enemies.push(enemy);
@@ -3026,6 +3120,7 @@ impl Game {
         }
         self.toast = format!("增幅：{} Lv{}", kind.label(), self.boons[index]);
         self.toast_timer = 2.0;
+        self.fx_burst(Fx::PickupLine, 320.0, 200.0, 10);
     }
 
     fn random_boon(&mut self) -> Option<BoonKind> {
@@ -3089,11 +3184,13 @@ impl Game {
             let kind = cast[(self.next_rand() * kinds as f32) as usize % kinds];
             let col = (i % 8) as f32;
             let row = (i / 8) as f32;
-            let mut x = 18.0 + col * 76.0 + self.next_rand() * 24.0;
+            // Eight columns now span the full 1280 px room instead of one
+            // viewport, so a wave has to be met by moving through the level.
+            let mut x = 20.0 + col * ((WORLD_W - 60.0) / 8.0) + self.next_rand() * 30.0;
             // Never open a wave right on top of the player.
             let pc = self.player.rect.x + self.player.rect.w / 2.0;
-            if (x - pc).abs() < 84.0 {
-                x = (x + 132.0).min(566.0);
+            if (x - pc).abs() < 90.0 {
+                x = if x < pc { (x - 150.0).max(20.0) } else { (x + 150.0).min(WORLD_W - 20.0) };
             }
             let floor = if kind.is_flying() {
                 286.0 + row * 78.0 + self.next_rand() * 18.0
@@ -3111,7 +3208,7 @@ impl Game {
         if last {
             for i in 0..ELITES_IN_LAST_WAVE {
                 let kind = cast[(self.next_rand() * kinds as f32) as usize % kinds];
-                let x = 150.0 + i as f32 * 300.0 + self.next_rand() * 120.0;
+                let x = 200.0 + i as f32 * 520.0 + self.next_rand() * 120.0;
                 let floor = if kind.is_flying() { 320.0 } else { FLOOR_Y };
                 let mut enemy = Enemy::new(kind, x, floor);
                 enemy.phase = self.next_rand() * 8.0;
@@ -3129,7 +3226,8 @@ impl Game {
         if self.node_kind == NodeKind::Risk {
             for i in 0..RISK_ELITE_PER_WAVE {
                 let kind = cast[(self.next_rand() * kinds as f32) as usize % kinds];
-                let x = (90.0 + i as f32 * 380.0 + self.next_rand() * 90.0).clamp(26.0, 556.0);
+                let x = (160.0 + i as f32 * 660.0 + self.next_rand() * 100.0)
+                    .clamp(26.0, WORLD_W - 26.0);
                 let floor = if kind.is_flying() { 320.0 } else { FLOOR_Y };
                 let mut enemy = Enemy::new(kind, x, floor);
                 enemy.phase = self.next_rand() * 8.0;
@@ -3141,6 +3239,24 @@ impl Game {
             self.toast = format!("风险波 {} / {} · 精英混编", self.wave, self.wave_total);
         }
         self.toast_timer = 1.8;
+
+        // 灰烬风暴里，新怪从灰里钻出来：给每个刚落地的敌人一撮上升灰。
+        if self.room_index % 7 == 6 {
+            let arrivals: Vec<(f32, f32)> = self
+                .enemies
+                .iter()
+                .filter(|enemy| enemy.spawn_fx > 0.0)
+                .map(|enemy| {
+                    (
+                        enemy.rect.x + enemy.rect.w * 0.5,
+                        enemy.rect.y + enemy.rect.h * 0.5,
+                    )
+                })
+                .collect();
+            for (x, y) in arrivals {
+                self.fx_burst(Fx::Ash, x, y, 3);
+            }
+        }
     }
 
     pub fn preview_room(&mut self, index: usize) {
@@ -3165,6 +3281,7 @@ impl Game {
         self.best_combo = 0;
         self.bonus_echoes = 0;
         self.shake = 0.0;
+        self.camera_x = 0.0;
         self.no_hit = true;
         self.coins = 0;
         self.coins_earned = 0;
@@ -3205,6 +3322,10 @@ impl Game {
         self.time += dt;
         self.toast_timer = (self.toast_timer - dt).max(0.0);
 
+        if input.fx_toggle {
+            self.toggle_fx();
+        }
+
         if input.pause {
             match self.scene {
                 Scene::Paused => self.scene = self.paused_from,
@@ -3239,12 +3360,15 @@ impl Game {
         if self.scene == Scene::Weapon {
             if input.left_pressed || input.up_pressed {
                 self.weapon_cursor = (self.weapon_cursor + 2) % 3;
+                self.fx_burst(Fx::Sweep, 320.0, 240.0, 5);
             }
             if input.right_pressed || input.down_pressed {
                 self.weapon_cursor = (self.weapon_cursor + 1) % 3;
+                self.fx_burst(Fx::Sweep, 320.0, 240.0, 5);
             }
             if input.confirm {
                 self.weapon = self.weapon_choices[self.weapon_cursor.min(2)];
+                self.fx_burst(Fx::PickupLine, 320.0, 240.0, 12);
                 self.scene = Scene::Combat;
                 self.gate_open = true;
                 self.toast = format!("已换装：{} · 前往出口", self.weapon.label());
@@ -3255,9 +3379,11 @@ impl Game {
         let count = self.boon_choices.len().max(1);
         if input.left_pressed || input.up_pressed {
             self.boon_cursor = (self.boon_cursor + count - 1) % count;
+            self.fx_burst(Fx::Sweep, 320.0, 240.0, 5);
         }
         if input.right_pressed || input.down_pressed {
             self.boon_cursor = (self.boon_cursor + 1) % count;
+            self.fx_burst(Fx::Sweep, 320.0, 240.0, 5);
         }
         if input.confirm {
             if let Some(kind) = self.boon_choices.get(self.boon_cursor).copied() {
@@ -3285,9 +3411,11 @@ impl Game {
         let rows = self.shop.len() + 1;
         if input.up_pressed {
             self.shop_cursor = (self.shop_cursor + rows - 1) % rows;
+            self.fx_burst(Fx::Sweep, 320.0, 142.0, 5);
         }
         if input.down_pressed {
             self.shop_cursor = (self.shop_cursor + 1) % rows;
+            self.fx_burst(Fx::Sweep, 320.0, 142.0, 5);
         }
         // B walks out at any time; the exit is always unlocked.
         if input.fire {
@@ -3324,9 +3452,11 @@ impl Game {
     fn update_route(&mut self, input: InputState) {
         if input.left_pressed || input.up_pressed {
             self.route_cursor = 0;
+            self.fx_burst(Fx::Sweep, 200.0, 226.0, 6);
         }
         if input.right_pressed || input.down_pressed {
             self.route_cursor = 1;
+            self.fx_burst(Fx::Sweep, 440.0, 226.0, 6);
         }
         if !input.confirm {
             return;
@@ -3350,19 +3480,23 @@ impl Game {
             self.hero = (self.hero + HERO_COUNT - 1) % HERO_COUNT;
             self.toast = format!("角色：{}", HERO_NAMES[self.hero]);
             self.toast_timer = 1.6;
+            self.fx_burst(Fx::Sweep, 99.0, 118.0, 6);
         }
         if input.right_pressed {
             self.hero = (self.hero + 1) % HERO_COUNT;
             self.toast = format!("角色：{}", HERO_NAMES[self.hero]);
             self.toast_timer = 1.6;
+            self.fx_burst(Fx::Sweep, 99.0, 118.0, 6);
         }
         if input.up_pressed {
             let current = self.station_choice.index();
             self.station_choice = choices[(current + choices.len() - 1) % choices.len()];
+            self.fx_burst(Fx::Sweep, 354.0, 350.0, 6);
         }
         if input.down_pressed {
             let current = self.station_choice.index();
             self.station_choice = choices[(current + 1) % choices.len()];
+            self.fx_burst(Fx::Sweep, 354.0, 350.0, 6);
         }
         if input.confirm {
             let choice = self.station_choice;
@@ -3381,6 +3515,7 @@ impl Game {
                 }
                 self.save_dirty = true;
                 self.toast = "升级已安装".into();
+                self.fx_burst(Fx::PickupLine, 354.0, 352.0, 10);
             } else {
                 self.toast = "残响不足".into();
             }
@@ -3438,11 +3573,11 @@ impl Game {
             p.dash_cd = p.dash_cd_max;
             p.invuln = p.invuln.max(0.18);
             p.vx = p.facing * 560.0;
-            self.burst(
+            self.fx_burst(
+                Fx::Blade,
                 p.rect.x + p.rect.w * 0.25,
                 p.rect.y + p.rect.h * 0.16,
-                8,
-                2,
+                12,
             );
         }
 
@@ -3450,21 +3585,22 @@ impl Game {
             let move_x = (input.right as i32 - input.left as i32) as f32;
             // Sprint stacks on top of the base speed, so the build is felt in
             // the feet and not only in the damage numbers.
-            let sprint = 1.0 + 0.15 * self.boon_family(BoonFamily::Sprint);
+            let sprint = (1.0 + 0.15 * self.boon_family(BoonFamily::Sprint))
+                * WeatherField::speed_scale(self.room_index);
             p.vx = move_x * 240.0 * sprint;
         }
 
         if input.jump && p.on_ground && p.dash_time <= 0.0 {
             p.vy = -560.0;
             p.on_ground = false;
-            self.burst(p.rect.x + p.rect.w * 0.25, p.rect.y + p.rect.h, 5, 0);
+            self.fx_burst(Fx::Pulse, p.rect.x + p.rect.w * 0.25, p.rect.y + p.rect.h, 6);
         }
 
         p.vy = (p.vy + 900.0 * dt).min(640.0);
         let old_bottom = p.rect.y + p.rect.h;
         p.rect.x += p.vx * dt;
         p.rect.y += p.vy * dt;
-        p.rect.x = p.rect.x.clamp(0.0, SCREEN_W as f32 - p.rect.w);
+        p.rect.x = p.rect.x.clamp(0.0, WORLD_W - p.rect.w);
         p.on_ground = false;
 
         if p.vy >= 0.0 {
@@ -3485,6 +3621,12 @@ impl Game {
         }
 
         self.player = p;
+
+        // Camera follows the hero with a little lag.  Clamping here keeps the
+        // 640 px window inside the 1280 px room at both ends.
+        let focus = self.player.rect.x + self.player.rect.w * 0.5 - SCREEN_W as f32 * 0.5;
+        let target = focus.clamp(0.0, WORLD_W - SCREEN_W as f32);
+        self.camera_x += (target - self.camera_x) * (1.0 - (-9.0 * dt).exp());
 
         // Animation clocks: the walk cycle runs at a stride rate that follows
         // real motion, so the feet never slide against the floor.
@@ -3510,6 +3652,17 @@ impl Game {
             let x = self.player.rect.x + self.player.rect.w / 2.0 - dir * 9.0 * ACTOR_SCALE;
             let y = self.player.rect.y + self.player.rect.h - 1.0;
             self.kick_dust(x, y, dir);
+        }
+
+        // 酸雨轻联动：缓存废区每五秒剥掉一层护盾，只在有护盾时发生；
+        // 不会掉血，所以读起来是“被环境磨掉缓冲”而不是暗算。
+        if self.weather.acid_ready(dt, self.room_index % 7 == 1 && self.scene == Scene::Combat)
+            && self.player.shield > 0
+        {
+            self.player.shield -= 1;
+            let px = self.player.rect.x + self.player.rect.w * 0.5;
+            let py = self.player.rect.y + self.player.rect.h * 0.35;
+            self.fx_burst(Fx::Acid, px, py, 8);
         }
 
         if self.gate_open && input.confirm && self.player.rect.overlaps(gate_rect()) {
@@ -3616,7 +3769,7 @@ impl Game {
                     }
                 }
                 let gate = gate_rect();
-                self.burst(gate.x + gate.w / 2.0, gate.y + gate.h / 2.0, 22, 0);
+                self.fx_burst(Fx::Victory, gate.x + gate.w / 2.0, gate.y + gate.h / 2.0, 22);
                 self.shake = self.shake.max(4.0);
                 let label = match self.node_kind {
                     NodeKind::Elite => "精英已清空",
@@ -3640,7 +3793,7 @@ impl Game {
                         self.apply_boon(kind);
                     }
                     self.shake = self.shake.max(9.0);
-                    self.burst(320.0, 300.0, 40, 1);
+                    self.fx_burst(Fx::Victory, 320.0, 300.0, 40);
                 }
                 self.toast = format!(
                     "{}  残响 +{}  数据币 +{}",
@@ -3705,7 +3858,12 @@ impl Game {
         self.player.fire_cd = (weapon.cooldown() * rapid).max(0.05);
         self.player.recoil = 1.0;
         self.player.attack_time = 0.22;
-        self.burst(muzzle_x, muzzle_y, if crit { 8 } else { 2 }, 3);
+        self.fx_burst(
+            if crit { Fx::Glitch } else { Fx::Pulse },
+            muzzle_x,
+            muzzle_y,
+            if crit { 8 } else { 2 },
+        );
     }
 
     fn use_skill(&mut self, input: InputState) {
@@ -3751,11 +3909,15 @@ impl Game {
             }
         }
         for (x, y, elite) in defeated {
-            self.burst(x, y, 14, 1);
+            self.fx_burst(Fx::Burst, x, y, 14);
             self.register_kill(x, y, elite);
         }
         self.shake = self.shake.max(5.0);
-        self.burst(cx, cy, 28, 0);
+        self.fx_burst(Fx::Chain, cx, cy, 28);
+        if self.room_index % 7 == 3 {
+            // 静谧墓园：技能击中雾里的目标会炸开一团紫雾。
+            self.fx_burst(Fx::VioletFog, cx, cy, 16);
+        }
     }
 
     fn advance_node(&mut self) {
@@ -3796,7 +3958,7 @@ impl Game {
                 self.kills_since_heal = 0;
                 if self.player.hp < self.player.max_hp {
                     self.player.hp += 1;
-                    self.burst(x, y, 5, 1);
+                    self.fx_burst(Fx::Echo, x, y, 5);
                 }
             }
         }
@@ -3836,11 +3998,17 @@ impl Game {
                 EnemyKind::Drone => {
                     // Patrols sideways, then snaps a single aimed shot.
                     enemy.phase += dt * 8.0;
-                    if enemy.rect.x < 30.0 || enemy.rect.x > 560.0 {
+                    if enemy.rect.x < 30.0 || enemy.rect.x > WORLD_W - 60.0 {
                         enemy.dir *= -1.0;
                     }
+                    let d = pcx - (enemy.rect.x + enemy.rect.w / 2.0);
+                    let step = if d.abs() > 320.0 {
+                        d.signum() * 120.0
+                    } else {
+                        enemy.dir * 52.0
+                    };
                     enemy.rect.x =
-                        (enemy.rect.x + enemy.dir * 52.0 * dt).clamp(18.0, 570.0);
+                        (enemy.rect.x + step * dt).clamp(18.0, WORLD_W - enemy.rect.w - 18.0);
                     enemy.fire_timer -= dt;
                     if enemy.fire_timer <= 0.0 {
                         let bx = enemy.rect.x + enemy.rect.w / 2.0;
@@ -3859,9 +4027,15 @@ impl Game {
                     enemy.dir = if d < 0.0 { -1.0 } else { 1.0 };
                     // Hold a ring around the player instead of piling on top.
                     if d.abs() > 18.0 {
-                        let speed = if d.abs() < 110.0 { 92.0 } else { 58.0 };
-                        enemy.rect.x =
-                            (enemy.rect.x + enemy.dir * speed * dt).clamp(6.0, 610.0);
+                        let speed = if d.abs() < 110.0 {
+                            92.0
+                        } else if d.abs() > 320.0 {
+                            150.0
+                        } else {
+                            58.0
+                        };
+                        enemy.rect.x = (enemy.rect.x + enemy.dir * speed * dt)
+                            .clamp(6.0, WORLD_W - enemy.rect.w - 6.0);
                     }
                 }
                 EnemyKind::Orb => {
@@ -3871,8 +4045,9 @@ impl Game {
                     let d = pcx - cx;
                     enemy.dir = if d < 0.0 { -1.0 } else { 1.0 };
                     if d.abs() > 22.0 {
-                        enemy.rect.x =
-                            (enemy.rect.x + enemy.dir * 38.0 * dt).clamp(10.0, 600.0);
+                        let speed = if d.abs() > 320.0 { 120.0 } else { 38.0 };
+                        enemy.rect.x = (enemy.rect.x + enemy.dir * speed * dt)
+                            .clamp(10.0, WORLD_W - enemy.rect.w - 10.0);
                     }
                     enemy.fire_timer -= dt;
                     if enemy.fire_timer <= 0.0 {
@@ -3891,12 +4066,15 @@ impl Game {
                     enemy.dir = if d < 0.0 { -1.0 } else { 1.0 };
                     let step = if d.abs() < 150.0 {
                         -enemy.dir * 44.0
+                    } else if d.abs() > 320.0 {
+                        enemy.dir * 110.0
                     } else if d.abs() > 250.0 {
                         enemy.dir * 34.0
                     } else {
                         0.0
                     };
-                    enemy.rect.x = (enemy.rect.x + step * dt).clamp(14.0, 600.0);
+                    enemy.rect.x = (enemy.rect.x + step * dt)
+                        .clamp(14.0, WORLD_W - enemy.rect.w - 14.0);
                     enemy.fire_timer -= dt;
                     if enemy.fire_timer <= 0.0 {
                         let by = enemy.rect.y + enemy.rect.h * 0.5;
@@ -3914,7 +4092,9 @@ impl Game {
                     let cx = enemy.rect.x + enemy.rect.w / 2.0;
                     let d = pcx - cx;
                     enemy.dir = if d < 0.0 { -1.0 } else { 1.0 };
-                    enemy.rect.x = (enemy.rect.x + enemy.dir * 42.0 * dt).clamp(14.0, 590.0);
+                    let speed = if d.abs() > 320.0 { 120.0 } else { 42.0 };
+                    enemy.rect.x = (enemy.rect.x + enemy.dir * speed * dt)
+                        .clamp(14.0, WORLD_W - enemy.rect.w - 14.0);
                     enemy.fire_timer -= dt;
                     if enemy.fire_timer <= 0.0 {
                         let by = enemy.rect.y + enemy.rect.h;
@@ -3930,10 +4110,16 @@ impl Game {
                     let cx = enemy.rect.x + enemy.rect.w / 2.0;
                     let d = pcx - cx;
                     enemy.dir = if d < 0.0 { -1.0 } else { 1.0 };
-                    let speed = if d.abs() < 130.0 { 74.0 } else { 46.0 };
+                    let speed = if d.abs() < 130.0 {
+                        74.0
+                    } else if d.abs() > 320.0 {
+                        130.0
+                    } else {
+                        46.0
+                    };
                     if d.abs() > 24.0 {
-                        enemy.rect.x =
-                            (enemy.rect.x + enemy.dir * speed * dt).clamp(6.0, 606.0);
+                        enemy.rect.x = (enemy.rect.x + enemy.dir * speed * dt)
+                            .clamp(6.0, WORLD_W - enemy.rect.w - 6.0);
                     }
                     enemy.fire_timer -= dt;
                     if enemy.fire_timer <= 0.0 {
@@ -3970,9 +4156,20 @@ impl Game {
         let player_rect = self.player.rect;
         let invulnerable = self.player.invuln > 0.0;
         let mut hits: Vec<(usize, i32)> = Vec::new();
-        let mut bursts: Vec<(f32, f32, usize, u8)> = Vec::new();
+        let mut bursts: Vec<(f32, f32, usize, Fx)> = Vec::new();
         let mut killed: Vec<(f32, f32, bool)> = Vec::new();
+        let mut conduction: Vec<(f32, f32)> = Vec::new();
         let mut player_hit = false;
+        let wet_street = self.room_index % 7 == 0;
+        let electric = matches!(
+            self.weapon,
+            WeaponKind::Storm
+                | WeaponKind::Buzz
+                | WeaponKind::Arc
+                | WeaponKind::Bead
+                | WeaponKind::Coil
+                | WeaponKind::Ray
+        );
 
         for bullet in &mut self.bullets {
             if !bullet.active {
@@ -3983,7 +4180,7 @@ impl Game {
             bullet.life -= dt;
             if bullet.life <= 0.0
                 || bullet.x < -8.0
-                || bullet.x > SCREEN_W as f32 + 8.0
+                || bullet.x > WORLD_W + 8.0
                 || bullet.y < -8.0
                 || bullet.y > SCREEN_H as f32 + 8.0
             {
@@ -4004,7 +4201,10 @@ impl Game {
                         continue;
                     }
                     hits.push((index, bullet.damage));
-                    bursts.push((bullet.x, bullet.y, 4, 3));
+                    bursts.push((bullet.x, bullet.y, 4, Fx::Fracture));
+                    if wet_street && electric {
+                        conduction.push((bullet.x, bullet.y));
+                    }
                     left -= 1;
                     struck += 1;
                     // Slide the shot to the far side of the body it just hit,
@@ -4052,13 +4252,17 @@ impl Game {
                     enemy.rect.y + enemy.rect.h / 2.0,
                 );
                 let elite = enemy.elite;
-                bursts.push((ex, ey, 14, 1));
+                bursts.push((ex, ey, 14, Fx::Burst));
                 killed.push((ex, ey, elite));
             }
         }
 
-        for (x, y, count, color) in bursts {
-            self.burst(x, y, count, color);
+        for (x, y, count, fx) in bursts {
+            self.fx_burst(fx, x, y, count);
+        }
+        // 霓虹雨轻联动：电属性打在湿地面上会沿水膜短路，炸出一段紫电链。
+        for (x, y) in conduction {
+            self.fx_burst(Fx::Chain, x, y, 6);
         }
         for (x, y, elite) in killed {
             self.register_kill(x, y, elite);
@@ -4130,13 +4334,13 @@ impl Game {
                         enemy.hit_flash = 0.12;
                     }
                 }
-                self.burst(x, y, 30, 2);
+                self.fx_burst(Fx::RiftLine, x, y, 30);
                 self.shake = self.shake.max(7.0);
             }
         }
         self.toast = format!("拾取：{}", kind.label());
         self.toast_timer = 1.6;
-        self.burst(x, y, 10, 0);
+        self.fx_burst(Fx::PickupLine, x, y, 10);
     }
 
     /// Scatter loot on a kill.  Cap the live count so a 16-monster wave cannot
@@ -4168,7 +4372,7 @@ impl Game {
             ];
             table[(self.next_rand() * table.len() as f32) as usize % table.len()]
         };
-        let dx = (x - 13.0).clamp(8.0, SCREEN_W as f32 - 32.0);
+        let dx = (x - 13.0).clamp(8.0, WORLD_W - 32.0);
         // Loot falls to the first surface under the corpse instead of hanging
         // in mid-air where a flyer died.
         let dy = self.landing_y(dx, y);
@@ -4209,7 +4413,7 @@ impl Game {
             self.weapon = kind;
             self.toast = format!("武器：{}", kind.label());
             self.toast_timer = 2.5;
-            self.burst(x, y, 18, 0);
+            self.fx_burst(Fx::PickupLine, x, y, 18);
         }
     }
 
@@ -4230,7 +4434,12 @@ impl Game {
         self.player.hurt_time = 0.30;
         self.player.vx = -self.player.facing * 120.0;
         self.player.vy = -140.0;
-        self.burst(self.player.rect.x + self.player.rect.w / 2.0, self.player.rect.y + self.player.rect.h * 0.5, 10, 4);
+        self.fx_burst(
+            Fx::Glitch,
+            self.player.rect.x + self.player.rect.w / 2.0,
+            self.player.rect.y + self.player.rect.h * 0.5,
+            10,
+        );
         if self.player.hp <= 0 {
             self.finish_run(false);
         }
@@ -4247,6 +4456,12 @@ impl Game {
         self.save.best_room = self.save.best_room.max(self.rooms_cleared as u32);
         self.scene = Scene::Settlement;
         self.save_dirty = true;
+        self.fx_burst(
+            if cleared { Fx::Victory } else { Fx::UiGlitch },
+            320.0,
+            240.0,
+            if cleared { 40 } else { 14 },
+        );
     }
 
     /// Echoes earned so far, following the same formula the settlement screen
@@ -4318,49 +4533,38 @@ impl Game {
         }
     }
 
-    /// A single low, backward puff kicked up by a footstep.
+    /// A single low, backward puff kicked up by a footstep.  The weather field
+    /// picks the material: rain splashes, acid bubbles, ash puffs, data dust.
     fn kick_dust(&mut self, x: f32, y: f32, dir: f32) {
-        if self.particles.len() >= MAX_PARTICLES {
-            return;
-        }
-        let jitter = self.next_rand();
-        self.particles.push(Particle {
-            x,
-            y,
-            vx: -dir * (18.0 + jitter * 32.0),
-            vy: -10.0 - jitter * 26.0,
-            life: 0.16 + jitter * 0.1,
-            color: 4,
-        });
-    }
-
-    fn burst(&mut self, x: f32, y: f32, count: usize, color: u8) {
-        for _ in 0..count {
-            if self.particles.len() >= MAX_PARTICLES {
-                break;
-            }
-            let angle = self.next_rand() * std::f32::consts::TAU;
-            let speed = 40.0 + self.next_rand() * 110.0;
-            let life = 0.25 + self.next_rand() * 0.35;
-            self.particles.push(Particle {
-                x,
-                y,
-                vx: angle.cos() * speed,
-                vy: angle.sin() * speed,
-                life,
-                color,
-            });
-        }
+        self.weather
+            .footfall(self.room_index, x, y, dir, &mut self.particles);
     }
 
     fn update_particles(&mut self, dt: f32) {
-        for particle in &mut self.particles {
-            particle.x += particle.vx * dt;
-            particle.y += particle.vy * dt;
-            particle.vy += 120.0 * dt;
-            particle.life -= dt;
+        self.particles.update(dt, &self.platforms);
+        self.fx_tick = (self.fx_tick - dt).max(0.0);
+
+        let in_room = !matches!(self.scene, Scene::Station | Scene::Settlement);
+        if in_room {
+            let player_rect = self.player.rect;
+            self.weather
+                .update(dt, self.room_index, &player_rect, &mut self.particles);
         }
-        self.particles.retain(|particle| particle.life > 0.0);
+
+        if self.fx_tick <= 0.0 {
+            if self.scene == Scene::Station {
+                // Slow vertical drift behind the identity card and station
+                // panel.  It is clipped to the panel so the text stays clean.
+                let x = 30.0 + self.particles.rand() * 470.0;
+                let y = 110.0 + self.particles.rand() * 250.0;
+                self.particles.spawn_spec(Fx::SelectFlow, x, y, 1.0);
+                self.fx_tick = 0.12;
+            } else if self.weather.flash > 0.4 {
+                // Lightning / failing-tube flash flickers the corner HUD.
+                self.fx_burst(Fx::HudCurrent, 552.0, 116.0, 3);
+                self.fx_tick = 0.12;
+            }
+        }
     }
 }
 
@@ -4383,7 +4587,7 @@ mod tests {
     }
 
     fn use_the_gate(game: &mut Game) {
-        game.player.rect.x = 590.0;
+        game.player.rect.x = gate_rect().x + 4.0;
         game.player.rect.y = FLOOR_Y - game.player.rect.h;
         game.update(
             1.0 / 60.0,
@@ -4651,11 +4855,78 @@ mod tests {
     #[test]
     fn the_exit_stays_inside_the_right_wall() {
         let gate = gate_rect();
-        assert!(gate.x + gate.w <= SCREEN_W as f32);
+        assert!(gate.x + gate.w <= WORLD_W);
         assert!(gate.y + gate.h <= SCREEN_H as f32);
         // The player must be able to reach it, so it has to sit low enough
         // to be walked into from the floor.
         assert!(gate.y + gate.h >= FLOOR_Y - 8.0);
+    }
+
+    #[test]
+    fn the_room_is_two_viewports_wide() {
+        assert_eq!(WORLD_W, SCREEN_W as f32 * 2.0);
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        let floor = game
+            .platforms
+            .iter()
+            .find(|platform| platform.rect.w >= WORLD_W)
+            .expect("no full-width floor");
+        assert_eq!(floor.rect.w, WORLD_W);
+        assert!(
+            game.platforms
+                .iter()
+                .any(|platform| platform.rect.x >= SCREEN_W as f32),
+            "the far half has no ledges"
+        );
+        assert!(
+            game.pickups
+                .iter()
+                .any(|pickup| pickup.rect.x >= SCREEN_W as f32),
+            "the far half has no gun to collect"
+        );
+        assert!(
+            game.drops
+                .iter()
+                .any(|drop| drop.rect.x >= SCREEN_W as f32),
+            "the far half has no loot"
+        );
+    }
+
+    #[test]
+    fn camera_follows_the_hero_and_stops_at_both_walls() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        for _ in 0..180 {
+            game.update(
+                1.0 / 60.0,
+                InputState {
+                    right: true,
+                    ..InputState::default()
+                },
+            );
+        }
+        assert!(game.camera_x > 0.0, "the camera never left the first screen");
+        assert!(game.camera_x <= WORLD_W - SCREEN_W as f32);
+        game.player.rect.x = WORLD_W - game.player.rect.w;
+        for _ in 0..60 {
+            game.update(1.0 / 60.0, InputState::default());
+        }
+        assert!((game.camera_x - (WORLD_W - SCREEN_W as f32)).abs() < 1.0);
+    }
+
+    #[test]
+    fn waves_reach_into_the_far_half() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+        game.start_wave();
+        assert!(
+            game.enemies
+                .iter()
+                .any(|enemy| enemy.rect.x >= SCREEN_W as f32),
+            "a wave must put targets beyond the first viewport"
+        );
     }
 
     #[test]
@@ -5094,7 +5365,7 @@ mod tests {
         for enemy in &game.enemies {
             assert!(enemy.rect.w > 0.0 && enemy.rect.h > 0.0);
             // Nothing may spawn off the screen.
-            assert!(enemy.rect.x >= 0.0 && enemy.rect.x + enemy.rect.w <= SCREEN_W as f32);
+            assert!(enemy.rect.x >= 0.0 && enemy.rect.x + enemy.rect.w <= WORLD_W);
             assert!(enemy.rect.y >= 0.0);
         }
     }

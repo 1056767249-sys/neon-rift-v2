@@ -204,7 +204,7 @@ fn tint(c: Color, a: u8) -> Color {
 ///
 /// The sheet is already 640x480, so this is a 1:1 blit.  A slow vertical
 /// breathe keeps it from looking like a still photo.
-pub unsafe fn draw_sheet(bank: &BackgroundBank, room: usize, time: f32) {
+pub unsafe fn draw_sheet(bank: &BackgroundBank, room: usize, time: f32, scroll: f32) {
     let sheet = bank.sheet(room);
     let variant = room / BG_COUNT;
     let drift = ((time * 0.9).sin() * 1.2).round() as f32;
@@ -213,8 +213,7 @@ pub unsafe fn draw_sheet(bank: &BackgroundBank, room: usize, time: f32) {
     let h = SCREEN_H as f32 * breathe;
     // Variants of one painting need to read as different rooms.  A per-variant
     // colour grade costs no extra texture, and flipping every other variant
-    // moves every landmark to the other side of the screen.  raylib accepts a
-    // negative destination width for the mirror.
+    // moves every landmark to the other side of the screen.
     let grade = match variant % 4 {
         0 => (255, 255, 255), // the original painting
         1 => (208, 226, 255), // cold, moonlit
@@ -222,29 +221,35 @@ pub unsafe fn draw_sheet(bank: &BackgroundBank, room: usize, time: f32) {
         _ => (186, 192, 232), // dim, late shift
     };
     let dx = (SCREEN_W as f32 - w) * 0.5;
-    DrawTexturePro(
-        sheet,
-        Rectangle {
-            x: 0.0,
-            y: 0.0,
-            width: SCREEN_W as f32,
-            height: SCREEN_H as f32,
-        },
-        Rectangle {
-            x: dx,
-            y: (SCREEN_H as f32 - h) * 0.5 + drift,
-            width: w,
-            height: h,
-        },
-        Vector2 { x: 0.0, y: 0.0 },
-        0.0,
-        Color {
-            r: grade.0,
-            g: grade.1,
-            b: grade.2,
-            a: 255,
-        },
-    );
+    // The viewport only shows 640 px of a 1280 px room.  Dragging a duplicate
+    // sheet by a quarter of the camera travel gives the painted city a cheap
+    // parallax without a second texture or a visible seam.
+    let shift = (scroll * 0.25).rem_euclid(SCREEN_W as f32);
+    for x in [-shift + dx, SCREEN_W as f32 - shift + dx] {
+        DrawTexturePro(
+            sheet,
+            Rectangle {
+                x: 0.0,
+                y: 0.0,
+                width: SCREEN_W as f32,
+                height: SCREEN_H as f32,
+            },
+            Rectangle {
+                x,
+                y: (SCREEN_H as f32 - h) * 0.5 + drift,
+                width: w,
+                height: h,
+            },
+            Vector2 { x: 0.0, y: 0.0 },
+            0.0,
+            Color {
+                r: grade.0,
+                g: grade.1,
+                b: grade.2,
+                a: 255,
+            },
+        );
+    }
 }
 
 /// The weather layer of a room: everything that moves on top of the sheet.

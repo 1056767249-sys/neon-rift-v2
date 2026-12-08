@@ -1,6 +1,6 @@
 # Neon Rift V2
 
-A 640x480 cyberpunk platform roguelite for Gizlet OS and desktop. Run, jump, shoot, dash, clear rooms, swap weapons, die, bank echoes and return stronger.
+A cyberpunk platform roguelite for Gizlet OS and desktop: a 640x480 viewport onto a 1280x480 combat world. Run, jump, shoot, dash, clear rooms, swap weapons, die, bank echoes and return stronger.
 
 The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b717067f6e2`.
 
@@ -10,8 +10,10 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
 - Twenty-four named rooms built from seven painted themes, each backdrop pixelised onto the same 3x3 grid as the actors.  Variants of a theme keep its weather, material and exit, but mirror or re-grade the painting and move the platforms and loot; a seven-slot run rolls an independent variant for each slot
   and paired with its own weather layer: 霓虹街道 (rain), 崩塌晶格 (falling rubble), 熔核圣坛
   (embers), 静谧墓园 (fog), 雷暴港区 (lightning), 漩涡回廊 (data motes), 废弃站台 (dust).
-- Every room is a single-screen flat floor — one ground line, no camera scroll, no second tier —
-  with two or three floating platforms above it.
+- Every room is a flat floor two viewports wide (1280x480 world, 640x480 camera window) — one
+  ground line, no second tier — with mirrored ledges and two connectors above it. The camera
+  follows the hero, the painted backdrop scrolls at quarter speed, and a slim bar under the route
+  readout shows the visible window, the hero and the distant exit.
 - Each room owns a material, and each platform picks a shape from it: 霓虹街道 gets neon steel
   slabs, crates and grates, 崩塌晶格 gets crystal rings, pillars and slabs, 熔核圣坛 gets slag
   slabs, grates and pillars, and so on for bone, rusted steel, data and concrete. The shapes are
@@ -73,7 +75,7 @@ export BINDGEN_EXTRA_CLANG_ARGS="-isystem $MINGW/lib/gcc/x86_64-w64-mingw32/16.2
 
 | Command | Does |
 | --- | --- |
-| `./scripts/dev.sh run` | Run the 640x480 desktop prototype with keyboard or controller. |
+| `./scripts/dev.sh run` | Run the desktop prototype with a 640x480 viewport and keyboard or controller. |
 | `./scripts/dev.sh build` | Build the local executable with the committed lockfile. |
 | `./scripts/dev.sh test` | Run automated tests without a handheld. |
 | `./scripts/dev.sh package [TARGET...]` | Build `.gzl` packages into `dist/`; with no target, build the Gizlet OS package. |

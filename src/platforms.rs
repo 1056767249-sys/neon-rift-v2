@@ -16,7 +16,7 @@
 //! and always sits on its top edge, so what you can see is what you can
 //! stand on.
 
-use crate::game::{Rect, SCREEN_H, SCREEN_W};
+use crate::game::{Rect, SCREEN_H, WORLD_W};
 use raylib_sys::{
     Color, DrawCircle, DrawEllipse, DrawLine, DrawRectangle, DrawRectangleGradientV,
     DrawRectangleLines, DrawTriangle, Vector2,
@@ -622,7 +622,7 @@ pub unsafe fn draw_floor(material: Material, y: f32, accent: Color, time: f32) {
     DrawRectangleGradientV(
         0,
         y as i32,
-        SCREEN_W as i32,
+        WORLD_W as i32,
         (SCREEN_H as f32 - y) as i32,
         Color {
             r: 0x06,
@@ -639,20 +639,20 @@ pub unsafe fn draw_floor(material: Material, y: f32, accent: Color, time: f32) {
     );
     let p = palette(material);
     // 顶面霓虹边
-    fill(0.0, y, SCREEN_W as f32, 2.0, tint(accent, 200));
-    fill(0.0, y + 2.0, SCREEN_W as f32, 1.0, tint(p.detail, 110));
+    fill(0.0, y, WORLD_W as f32, 2.0, tint(accent, 200));
+    fill(0.0, y + 2.0, WORLD_W as f32, 1.0, tint(p.detail, 110));
 
     match material {
         Material::NeonSteel => {
             // 稀疏的地面接缝
             let mut x = 0.0;
-            while x < SCREEN_W as f32 {
+            while x < WORLD_W as f32 {
                 fill(x, y + 4.0, 1.0, 16.0, tint(p.top, 70));
                 x += 40.0;
             }
             // 湿地面的霓虹倒影
             let mut rx = 4.0;
-            while rx < SCREEN_W as f32 {
+            while rx < WORLD_W as f32 {
                 fill(
                     rx,
                     y + 5.0,
@@ -686,12 +686,12 @@ pub unsafe fn draw_floor(material: Material, y: f32, accent: Color, time: f32) {
                 k += 1;
             }
             // 冒出的热气
-            fill(0.0, y - 6.0, SCREEN_W as f32, 6.0, tint(p.glow, 26));
+            fill(0.0, y - 6.0, WORLD_W as f32, 6.0, tint(p.glow, 26));
         }
         Material::Bone => {
             // 石板缝与苔痕
             let mut x = 0.0;
-            while x < SCREEN_W as f32 {
+            while x < WORLD_W as f32 {
                 fill(x, y + 4.0, 1.0, 14.0, tint(p.shade, 150));
                 x += 64.0;
             }
@@ -706,7 +706,7 @@ pub unsafe fn draw_floor(material: Material, y: f32, accent: Color, time: f32) {
         Material::RustedSteel => {
             // 铁皮地板的拼接与积水
             let mut x = 0.0;
-            while x < SCREEN_W as f32 {
+            while x < WORLD_W as f32 {
                 fill(x, y + 4.0, 1.0, 22.0, tint(p.shade, 170));
                 x += 48.0;
             }
@@ -728,7 +728,7 @@ pub unsafe fn draw_floor(material: Material, y: f32, accent: Color, time: f32) {
         Material::Data => {
             // 地板上的光缆网格
             let mut x = 0.0;
-            while x < SCREEN_W as f32 {
+            while x < WORLD_W as f32 {
                 fill(x, y + 4.0, 1.0, 20.0, tint(p.detail, 60));
                 x += 32.0;
             }
@@ -737,7 +737,7 @@ pub unsafe fn draw_floor(material: Material, y: f32, accent: Color, time: f32) {
             DrawRectangleGradientV(
                 0,
                 scan as i32,
-                SCREEN_W as i32,
+                WORLD_W as i32,
                 20,
                 tint(p.glow, 34),
                 tint(p.glow, 0),
@@ -745,9 +745,9 @@ pub unsafe fn draw_floor(material: Material, y: f32, accent: Color, time: f32) {
         }
         Material::Concrete => {
             // 站台边缘的黄色警示带
-            fill(0.0, y + 3.0, SCREEN_W as f32, 2.0, tint(p.glow, 120));
+            fill(0.0, y + 3.0, WORLD_W as f32, 2.0, tint(p.glow, 120));
             let mut x = 6.0;
-            while x < SCREEN_W as f32 {
+            while x < WORLD_W as f32 {
                 fill(x, y + 6.0, 6.0, 2.0, tint(p.detail, 110));
                 x += 12.0;
             }

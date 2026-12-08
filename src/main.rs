@@ -4,6 +4,7 @@ mod boss_frames;
 mod bullets;
 mod game;
 mod palette;
+mod particles;
 mod platforms;
 mod portals;
 mod save;
@@ -12,11 +13,11 @@ mod ui;
 mod ui_atlas;
 
 use game::{
-    gate_rect, BoonFamily, BoonKind, BossKind, Enemy, EnemyKind, Game, InputState, NodeKind, Particle, Scene,
+    gate_rect, BoonFamily, BoonKind, BossKind, Enemy, EnemyKind, Game, InputState, NodeKind, Scene,
     StationChoice, WeaponKind, BOSS_VARIANT_COUNT, MAX_ROOMS_PER_RUN, NODE_COUNT, ROOM_COUNT,
-    SCREEN_H, SCREEN_W,
-    WAVE_SIZE,
+    SCREEN_H, SCREEN_W, WAVE_SIZE, WORLD_W,
 };
+use particles::{Fx, LAYER_BACK, LAYER_FRONT, LAYER_UI};
 use gizlet_device_input::{Button, Input};
 use platforms::Material;
 use raylib_sys::{Color, Vector2 as Vec2};
@@ -88,7 +89,7 @@ unsafe fn text_centered(value: &str, center_x: f32, y: i32, size: i32, c: Color)
 
 unsafe fn draw_backdrop(game: &Game) {
     let room = game.room_index;
-    backgrounds::draw_sheet(&assets().backgrounds, room, game.time);
+    backgrounds::draw_sheet(&assets().backgrounds, room, game.time, game.camera_x);
     backgrounds::draw_weather(room, game.time);
     // 四周暗角：把注意力压回画面中心，同时让 HUD 边缘更沉
     vignette(78);
@@ -158,17 +159,10 @@ unsafe fn draw_bullet(b: &game::Bullet, time: f32) {
     bullets::draw_bullet(b, time);
 }
 
-unsafe fn draw_particle(p: &Particle) {
-    let c = match p.color {
-        0 => CYAN,
-        1 => GREEN,
-        2 => CYAN,
-        3 => ORANGE,
-        4 => MUTED,
-        _ => RED,
-    };
-    let size = if p.color == 4 { 1.0 } else { 2.0 };
-    fill_rect(p.x, p.y, size, size, c);
+/// UI-layer effects are drawn after each panel so their sweep lines never get
+/// buried under the card they belong to.
+unsafe fn draw_ui_fx(game: &Game) {
+    game.particles.draw_layer(LAYER_UI);
 }
 
 unsafe fn draw_gate(game: &Game) {
@@ -368,6 +362,31 @@ unsafe fn draw_boss_gauge(game: &Game) {
     fill_rect(bar_x + bar_w * 0.5, bar_y - 1.0, 1.0, 9.0, tint(TEXT, 110));
 }
 
+/// A slim strip inside the centre panel: the lit window is the visible half
+/// of the room, the yellow tick is the hero and the right tick is the exit.
+/// Without it a player who never scrolls would not know the room continues.
+unsafe fn world_bar(x: f32, y: f32, w: f32, h: f32, game: &Game) {
+    fill_rect(x, y, w, h, tint(DARK, 210));
+    outline_rect(x, y, w, h, tint(GRID, 210));
+    let view_w = w * SCREEN_W as f32 / WORLD_W;
+    let view_x = x + (game.camera_x / WORLD_W) * w;
+    fill_rect(view_x, y, view_w, h, tint(CYAN, 150));
+    fill_rect(view_x, y, 1.0, h, tint(CYAN, 230));
+    fill_rect(view_x + view_w - 1.0, y, 1.0, h, tint(CYAN, 230));
+
+    let px = x + ((game.player.rect.x + game.player.rect.w * 0.5) / WORLD_W) * w;
+    fill_rect(px - 1.0, y - 2.0, 2.0, h + 4.0, YELLOW);
+    let gate = gate_rect();
+    let gx = x + ((gate.x + gate.w * 0.5) / WORLD_W) * w;
+    fill_rect(
+        gx - 1.0,
+        y - 1.0,
+        2.0,
+        h + 2.0,
+        if game.gate_open { GREEN } else { MAGENTA },
+    );
+}
+
 unsafe fn draw_hud(game: &Game) {
     // ---------- 左上：生命 / 护盾 ----------
     hud_panel(8.0, 8.0, 152.0, 58.0, CYAN);
@@ -448,7 +467,8 @@ unsafe fn draw_hud(game: &Game) {
     } else {
         1.0
     };
-    route_bar(244.0, 48.0, 152.0, 5.0, game, progress);
+    route_bar(244.0, 46.0, 152.0, 4.0, game, progress);
+    world_bar(244.0, 57.0, 152.0, 4.0, game);
 
     // ---------- 右上：残响 / 数据币 / 击杀 ----------
     hud_panel(470.0, 8.0, 162.0, 58.0, ORANGE);
@@ -781,6 +801,28 @@ unsafe fn draw_gun_board() {
     }
 }
 
+/// Debug board: all twenty-eight particle templates firing in their own cells.
+/// Captured through the real pool draw path, so the sheet cannot drift from
+/// what the game renders.
+unsafe fn draw_fx_board(game: &Game) {
+    raylib_sys::ClearBackground(BG);
+    for (i, fx) in Fx::ALL.iter().enumerate() {
+        let col = (i % 7) as f32;
+        let row = (i / 7) as f32;
+        let x = 58.0 + col * 84.0;
+        let y = 94.0 + row * 92.0;
+        outline_rect(x - 4.0, y - 38.0, 78.0, 70.0, tint(GRID, 190));
+        text(&format!("{:02}", i), (x - 2.0) as i32, (y - 36.0) as i32, 10, MUTED);
+        text(fx.label(), (x - 2.0) as i32, (y + 22.0) as i32, 10, CYAN);
+    }
+    text_centered("粒子库 · 28 式", 320.0, 12, 16, CYAN);
+    text_centered("战斗 7 · 环境 8 · 裂隙 7 · UI 6", 320.0, 38, 12, tint(MUTED, 220));
+    game.particles.draw_layer(LAYER_BACK);
+    game.particles.draw_layer(LAYER_FRONT);
+    game.particles.draw_layer(LAYER_UI);
+    draw_screen_fx();
+}
+
 unsafe fn draw_floor(y: f32, accent: Color, material: Material, time: f32) {
     // The painted sheet already carries a floor, so the game only adds a
     // translucent shadow band plus the surface treatment of that room's
@@ -790,7 +832,17 @@ unsafe fn draw_floor(y: f32, accent: Color, material: Material, time: f32) {
 }
 
 unsafe fn draw_world(game: &Game) {
+    // The painted sheet and HUD stay in screen space.  Everything with a
+    // world position is drawn through the camera, so a 1280 px room reads as
+    // two viewports without changing the pixel scale of any sprite.
     draw_backdrop(game);
+    let camera = raylib_sys::Camera2D {
+        offset: Vec2 { x: 0.0, y: 0.0 },
+        target: Vec2 { x: game.camera_x, y: 0.0 },
+        rotation: 0.0,
+        zoom: 1.0,
+    };
+    raylib_sys::BeginMode2D(camera);
     let accent = room_accent(game);
     let material = Material::of_room(game.room_index);
     for platform in &game.platforms {
@@ -801,9 +853,10 @@ unsafe fn draw_world(game: &Game) {
         platforms::draw_platform(&platform.skin, platform.rect, game.time);
     }
     draw_gate(game);
-    for particle in &game.particles {
-        draw_particle(particle);
-    }
+    // Weather and rift motes sit behind the actors; combat sparks sit in
+    // front.  Both come from the same pool, so the world still has one
+    // particle layer from the outside.
+    game.particles.draw_layer(LAYER_BACK);
     for drop in game.drops.iter().filter(|d| d.active) {
         draw_drop(drop);
     }
@@ -820,6 +873,8 @@ unsafe fn draw_world(game: &Game) {
     for bullet in &game.bullets {
         draw_bullet(bullet, game.time);
     }
+    game.particles.draw_layer(LAYER_FRONT);
+    raylib_sys::EndMode2D();
     draw_screen_fx();
 }
 
@@ -1479,6 +1534,7 @@ unsafe fn draw_paused(game: &Game) {
         ("最高连击", format!("×{}", game.best_combo)),
         ("增幅", format!("{} 层", game.boon_total())),
         ("数据币", game.coins.to_string()),
+        ("粒子", if game.save.fx_lite { "精简" } else { "完整" }.to_string()),
     ];
     for (i, (label, value)) in rows.iter().enumerate() {
         let y = 166 + i as i32 * 23;
@@ -1488,7 +1544,8 @@ unsafe fn draw_paused(game: &Game) {
     }
 
     text_centered("按 P 继续", 320.0, 336, 12, YELLOW);
-    text_centered("关闭窗口返回启动器", 320.0, 358, 12, tint(MUTED, 210));
+    text_centered("Y / F 切换粒子密度", 320.0, 356, 12, tint(CYAN, 220));
+    text_centered("关闭窗口返回启动器", 320.0, 374, 12, tint(MUTED, 210));
 }
 
 fn read_input(input: &mut Input, time: f64) -> InputState {
@@ -1510,6 +1567,8 @@ fn read_input(input: &mut Input, time: f64) -> InputState {
         skill: pressed(Button::X),
         confirm: pressed(Button::A),
         pause: pressed(Button::Start),
+        fx_toggle: pressed(Button::Y)
+            || unsafe { raylib_sys::IsKeyPressed(raylib_sys::KeyboardKey::KEY_F as i32) },
     }
 }
 
@@ -1525,6 +1584,7 @@ unsafe fn draw_current(game: &Game) {
         Scene::Settlement => draw_settlement(game),
         Scene::Paused => draw_paused(game),
     }
+    draw_ui_fx(game);
 }
 
 /// A late-run loadout: high rate of fire plus every stacking boon maxed, so
@@ -1803,8 +1863,9 @@ fn main() {
                 game.room_cleared = true;
                 game.rooms_cleared = 1;
                 game.kills = 3;
-                game.player.rect.x = 560.0;
+                game.player.rect.x = gate_rect().x + 4.0;
                 game.player.rect.y = 424.0 - game.player.rect.h;
+                game.camera_x = WORLD_W - SCREEN_W as f32;
                 game.weapon = WeaponKind::Rail;
                 game.toast = "房间已清空".into();
                 game.toast_timer = 2.0;
@@ -1938,6 +1999,21 @@ fn main() {
                 game.start_run();
                 game.preview_room(6);
             }
+            // Two stops along the doubled room, for checking that the camera
+            // reveals real content and not an empty half-map.
+            "mid" | "far" => {
+                game.start_run();
+                game.preview_room(0);
+                game.player.rect.x = if scene == "mid" {
+                    WORLD_W * 0.5
+                } else {
+                    WORLD_W - 120.0
+                };
+                game.player.rect.y = 424.0 - game.player.rect.h;
+                game.camera_x = (game.player.rect.x + game.player.rect.w * 0.5
+                    - SCREEN_W as f32 * 0.5)
+                    .clamp(0.0, WORLD_W - SCREEN_W as f32);
+            }
             // r0 .. r23: capture any room in the pool by index, for checking
             // the painted variants and their weather layers.
             other if other.starts_with('r')
@@ -1967,6 +2043,13 @@ fn main() {
                 game.enemies.clear();
                 game.gate_open = false;
                 game.room_cleared = false;
+                // Run the real emitter for a moment so the still shows the
+                // weather particles and not just the painted backdrop.
+                for _ in 0..48 {
+                    game.weather
+                        .update(0.05, game.room_index, &game.player.rect, &mut game.particles);
+                    game.particles.update(0.05, &game.platforms);
+                }
             }
             "settlement" => {
                 game.start_run();
@@ -2206,6 +2289,11 @@ fn main() {
                 game.player.rect.y = 424.0 - game.player.rect.h;
                 game.player.vx = 120.0;
             }
+            "fx" => {
+                game.start_run();
+                game.particles.clear();
+                game.particles.preview_all();
+            }
             _ => game.start_run(),
         }
         game.player.invuln = 0.0;
@@ -2220,6 +2308,8 @@ fn main() {
                     draw_anim_preview(offset);
                 } else if scene == "guns" {
                     draw_gun_board();
+                } else if scene == "fx" {
+                    draw_fx_board(&game);
                 } else {
                     match game.scene {
                         Scene::Station => draw_station(&game),
@@ -2232,6 +2322,7 @@ fn main() {
                         Scene::Paused => draw_paused(&game),
                     }
                 }
+                draw_ui_fx(&game);
                 raylib_sys::EndDrawing();
             }
             let file = CString::new(path).unwrap();

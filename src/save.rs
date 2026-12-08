@@ -15,6 +15,10 @@ pub struct SaveData {
     pub vitality: u32,
     pub damage: u32,
     pub dash: u32,
+    /// Reduced particle density for slower handhelds.  Old saves get the
+    /// full effect without a version bump.
+    #[serde(default)]
+    pub fx_lite: bool,
 }
 
 impl Default for SaveData {
@@ -27,6 +31,7 @@ impl Default for SaveData {
             vitality: 0,
             damage: 0,
             dash: 0,
+            fx_lite: false,
         }
     }
 }
@@ -103,6 +108,7 @@ mod tests {
             vitality: 1,
             damage: 2,
             dash: 1,
+            fx_lite: true,
         };
         let text = serde_json::to_string(&save).unwrap();
         let parsed: SaveData = serde_json::from_str(&text).unwrap();
@@ -122,6 +128,13 @@ mod tests {
         assert_eq!(migrated.echoes, 99);
         assert_eq!(migrated.runs, 4);
         assert_eq!(migrated.version, SAVE_VERSION);
+    }
+
+    #[test]
+    fn saves_without_fx_setting_default_to_full_effects() {
+        let text = r#"{"version":2,"echoes":8,"runs":2,"best_room":1,"vitality":0,"damage":0,"dash":0}"#;
+        let data: SaveData = serde_json::from_str(text).unwrap();
+        assert!(!data.fx_lite);
     }
 
     #[test]

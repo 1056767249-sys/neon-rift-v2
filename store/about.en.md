@@ -7,14 +7,14 @@ Walk a seven-slot route with three forks through twenty-four neon rooms drawn fr
 - At the station, use Up/Down to select an option and A to confirm. Enter the rift or buy vitality, damage, or dash upgrades.
 - In combat, use the D-pad to move and aim, A to jump, B to fire, and Down+B to slide.
 - Press X for an EMP burst that clears nearby bullets and deals 1 damage to nearby enemies, briefly interrupting their fire.
-- Clear every enemy to unlock the exit gate, then walk to the gate and press A to advance.
-- Pick up weapon icons along the way to switch between any of the ten guns.
+- Each room is two viewports wide and the camera follows the hero. Clear every enemy to unlock the exit gate at the far right, then walk to it and press A to advance; the slim bar under the route readout shows your window, position and gate.
+- Pick up weapon icons along the way to switch between any of the thirty-six guns.
 - Route forks are chosen at the gate: take a safe 增幅, or trade your shield for a risk payout.
 - Die or beat the boss to bank echoes and return to the station.
 
 ## Features
 
-- A compact 640x480 cyberpunk platform shooter: seven route slots, three forks dealing from twelve node types - combat, boon, shop, risk, elite, boss, plus weapon, reward, trial, event, curse and vault rooms.
+- A compact cyberpunk platform shooter with a 640x480 viewport onto a 1280x480 scrolling combat world: seven route slots, three forks dealing from twelve node types - combat, boon, shop, risk, elite, boss, plus weapon, reward, trial, event, curse and vault rooms.
 - Twenty-four rooms from seven painted themes - 霓虹街道, 崩塌晶格, 熔核圣坛, 静谧墓园, 雷暴港区, 漩涡回廊, 废弃站台 - each theme with its own animated weather layer. Variants mirror or re-grade the painting and move the platforms and loot; each seven-slot run rolls a variant per slot.
 - Every room has its own material and its own way out: platforms rotate through neon steel, crystal, slag, bone, rusted steel, data and concrete, reshuffling their shape on every entry, and each exit is built differently - rolling shutter, crystal fissure, blast iris, tomb arch, container door, data vortex, turnstile.
 - Thirty-six weapons, each with a distinct projectile silhouette: pulse pistol, neon scatter, rail lance, triple cannon, storm coil, siege mortar, light blade, ring blade, magnetic orb, phase beacon, rivet train, twin pulse, spike bolt, buzz dart, iron grit, shard scatter, light lance, chrome slug, warp dart, meteor core, siege grenade, frost shot, arc needle, ion beads, magnet coil, flare prism, void tendril, twin blade, plasma orb, black hole, solar flare, neutron pulse, void shard, light lens, steady ray, prism spike.  Every gun carries its own colour, so two pickups never look the same.
