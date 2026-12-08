@@ -14,7 +14,7 @@ Walk a seven-slot route with three forks through twenty-four neon rooms drawn fr
 
 ## Features
 
-- A compact 640x480 cyberpunk platform shooter: seven route slots, three forks.
+- A compact 640x480 cyberpunk platform shooter: seven route slots, three forks dealing from twelve node types - combat, boon, shop, risk, elite, boss, plus weapon, reward, trial, event, curse and vault rooms.
 - Twenty-four rooms from seven painted themes - 霓虹街道, 崩塌晶格, 熔核圣坛, 静谧墓园, 雷暴港区, 漩涡回廊, 废弃站台 - each theme with its own animated weather layer. Variants mirror or re-grade the painting and move the platforms and loot; each seven-slot run rolls a variant per slot.
 - Every room has its own material and its own way out: platforms rotate through neon steel, crystal, slag, bone, rusted steel, data and concrete, reshuffling their shape on every entry, and each exit is built differently - rolling shutter, crystal fissure, blast iris, tomb arch, container door, data vortex, turnstile.
 - Thirty-six weapons, each with a distinct projectile silhouette: pulse pistol, neon scatter, rail lance, triple cannon, storm coil, siege mortar, light blade, ring blade, magnetic orb, phase beacon, rivet train, twin pulse, spike bolt, buzz dart, iron grit, shard scatter, light lance, chrome slug, warp dart, meteor core, siege grenade, frost shot, arc needle, ion beads, magnet coil, flare prism, void tendril, twin blade, plasma orb, black hole, solar flare, neutron pulse, void shard, light lens, steady ray, prism spike.  Every gun carries its own colour, so two pickups never look the same.

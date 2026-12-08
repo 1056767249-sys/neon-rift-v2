@@ -251,6 +251,12 @@ fn node_color(kind: NodeKind) -> Color {
         NodeKind::Risk => ORANGE,
         NodeKind::Elite => RED,
         NodeKind::Boss => BOSS,
+        NodeKind::Weapon => Color { r: 0x9a, g: 0xe0, b: 0xff, a: 255 },
+        NodeKind::Reward => YELLOW,
+        NodeKind::Trial => Color { r: 0xff, g: 0x6a, b: 0xc8, a: 255 },
+        NodeKind::Event => Color { r: 0xc8, g: 0xa8, b: 0xff, a: 255 },
+        NodeKind::Curse => Color { r: 0xff, g: 0x50, b: 0x70, a: 255 },
+        NodeKind::Vault => Color { r: 0xff, g: 0xd8, b: 0x80, a: 255 },
     }
 }
 
@@ -965,6 +971,65 @@ unsafe fn draw_boon_choice(game: &Game) {
     text_centered("←/→ 选择    A 确认", 320.0, 386, 12, tint(MUTED, 225));
 }
 
+/// The 武器房 overlay: same three-card frame as 增幅, but each card is a gun
+/// with its own colour and projectile style.
+unsafe fn draw_weapon_choice(game: &Game) {
+    draw_world(game);
+    fill_rect(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32, tint(DARK, 172));
+    fill_rect(56.0, 62.0, 528.0, 356.0, tint(BG, 242));
+    outline_rect(56.0, 62.0, 528.0, 356.0, CYAN);
+    fill_rect(56.0, 62.0, 528.0, 2.0, tint(CYAN, 200));
+    fill_rect(56.0, 62.0, 3.0, 356.0, tint(MAGENTA, 110));
+    text_centered("武器房", 320.0, 74, 24, CYAN);
+    text_centered("三把枪里选一把，替换当前武器", 320.0, 104, 12, tint(MUTED, 210));
+
+    for (index, kind) in game.weapon_choices.iter().enumerate() {
+        let selected = index == game.weapon_cursor;
+        let x = 92.0 + index as f32 * 168.0;
+        let y = 130.0;
+        let w = 152.0;
+        let h = 218.0;
+        let (r, g, b) = kind.accent();
+        let color = Color { r, g, b, a: 255 };
+        fill_rect(x, y, w, h, tint(PANEL, if selected { 255 } else { 228 }));
+        outline_rect(x, y, w, h, if selected { color } else { tint(GRID, 220) });
+        if selected {
+            fill_rect(x, y, w, 2.0, tint(color, 230));
+            fill_rect(x, y + h - 3.0, w, 3.0, tint(color, 130));
+        }
+        fill_circle(x + w * 0.5, y + 60.0, 32.0, tint(color, 28));
+        sprites::draw_item_icon(
+            &assets().sprites,
+            *kind,
+            x + w * 0.5 - 24.0,
+            y + 36.0,
+            48.0,
+        );
+        text_centered(kind.label(), x + w * 0.5, (y + 108.0) as i32, 14, color);
+        fill_rect(x + 18.0, y + 128.0, w - 36.0, 1.0, tint(GRID, 190));
+        let spec = kind.spec();
+        let rate = (1.0 / spec.cooldown.max(0.01)).round() as i32;
+        text_centered(
+            &format!("伤 {} · 射速 {}", spec.damage + 1, rate),
+            x + w * 0.5,
+            (y + 148.0) as i32,
+            10,
+            TEXT,
+        );
+        text_centered(
+            if spec.offsets.len() > 1 { "多弹道齐射" } else { "单发直射" },
+            x + w * 0.5,
+            (y + 168.0) as i32,
+            12,
+            tint(MUTED, 185),
+        );
+        if selected {
+            text_centered("A 换装", x + w * 0.5, (y + h - 22.0) as i32, 12, YELLOW);
+        }
+    }
+    text_centered("←/→ 选择    A 确认", 320.0, 386, 12, tint(MUTED, 225));
+}
+
 unsafe fn shop_icon(cx: f32, cy: f32, item: game::ShopItem, color: Color) {
     let c = Vec2 { x: cx, y: cy };
     match item {
@@ -1140,6 +1205,61 @@ unsafe fn route_icon(cx: f32, cy: f32, kind: NodeKind, color: Color) {
             fill_rect(cx - 14.0, cy + 2.0, 28.0, 3.0, color);
             fill_circle(cx, cy + 9.0, 3.0, color);
         }
+        NodeKind::Weapon => {
+            // A gun silhouette: barrel plus grip.
+            fill_rect(cx - 13.0, cy - 7.0, 22.0, 7.0, tint(color, 220));
+            fill_rect(cx - 5.0, cy, 7.0, 12.0, tint(color, 180));
+            fill_rect(cx + 9.0, cy - 5.0, 6.0, 3.0, color);
+            fill_circle(cx - 8.0, cy - 3.0, 2.0, color);
+        }
+        NodeKind::Reward => {
+            // A chest with its lid lifted.
+            fill_rect(cx - 13.0, cy - 2.0, 26.0, 13.0, tint(color, 75));
+            outline_rect(cx - 13.0, cy - 2.0, 26.0, 13.0, color);
+            fill_rect(cx - 11.0, cy - 12.0, 22.0, 6.0, color);
+            fill_rect(cx - 2.0, cy + 2.0, 4.0, 6.0, color);
+        }
+        NodeKind::Trial => {
+            // An hourglass inside a ring.
+            raylib_sys::DrawCircleLines(cx as c_int, cy as c_int, 14.0, color);
+            raylib_sys::DrawTriangle(
+                Vec2 { x: cx - 7.0, y: cy - 9.0 },
+                Vec2 { x: cx + 7.0, y: cy - 9.0 },
+                Vec2 { x: cx, y: cy },
+                tint(color, 210),
+            );
+            raylib_sys::DrawTriangle(
+                Vec2 { x: cx - 7.0, y: cy + 9.0 },
+                Vec2 { x: cx + 7.0, y: cy + 9.0 },
+                Vec2 { x: cx, y: cy },
+                color,
+            );
+        }
+        NodeKind::Event => {
+            // A question mark built from an arc and a dot.
+            raylib_sys::DrawRing(c, 5.0, 8.0, 90.0, 300.0, 14, color);
+            fill_rect(cx + 2.0, cy - 3.0, 5.0, 4.0, color);
+            fill_rect(cx + 2.0, cy + 1.0, 3.0, 7.0, color);
+            fill_circle(cx, cy + 12.0, 2.0, color);
+        }
+        NodeKind::Curse => {
+            // A hooked sigil: ring with a thorn.
+            raylib_sys::DrawRing(c, 8.0, 11.0, 0.0, 360.0, 20, color);
+            raylib_sys::DrawTriangle(
+                Vec2 { x: cx, y: cy - 16.0 },
+                Vec2 { x: cx - 5.0, y: cy - 6.0 },
+                Vec2 { x: cx + 5.0, y: cy - 6.0 },
+                color,
+            );
+            fill_circle(cx, cy, 3.0, tint(DARK, 230));
+        }
+        NodeKind::Vault => {
+            // A stacked bar of gold behind a keyhole.
+            fill_rect(cx - 12.0, cy - 10.0, 24.0, 20.0, tint(color, 60));
+            outline_rect(cx - 12.0, cy - 10.0, 24.0, 20.0, color);
+            fill_circle(cx, cy - 3.0, 4.0, color);
+            fill_rect(cx - 2.0, cy - 3.0, 4.0, 9.0, color);
+        }
     }
 }
 
@@ -1176,6 +1296,36 @@ fn route_copy(kind: NodeKind) -> (&'static str, [&'static str; 2], &'static str)
             ["有招式，也有破绽", "打完就是结算"],
             "首领",
         ),
+        NodeKind::Weapon => (
+            "三把枪里挑一把",
+            ["立刻换掉手中武器", "每把弹道都不同"],
+            "换枪",
+        ),
+        NodeKind::Reward => (
+            "数据币、回血、护盾",
+            ["进门就结算", "不用打"],
+            "白拿",
+        ),
+        NodeKind::Trial => (
+            "带条件的短战斗",
+            ["无伤或不放技能", "达成才给奖励"],
+            "试炼",
+        ),
+        NodeKind::Event => (
+            "裂隙里的一次抉择",
+            ["代价与收获同时给", "没有标准答案"],
+            "事件",
+        ),
+        NodeKind::Curse => (
+            "一层强增幅，一份代价",
+            ["强度高于普通增幅", "会削掉一项属性"],
+            "诅咒",
+        ),
+        NodeKind::Vault => (
+            "一小波守卫，一地掉落",
+            ["掉落密度翻倍", "打完直接开箱"],
+            "藏宝",
+        ),
     }
 }
 
@@ -1192,10 +1342,9 @@ unsafe fn draw_route(game: &Game) {
     text_centered("裂隙分叉 · 走哪条，这一轮就是哪种形状", 320.0, 100, 12, tint(MUTED, 205));
 
     let next = (game.node_index + 1).min(NODE_COUNT - 1);
-    let slot = game::ROUTE_SLOTS[next];
 
     for index in 0..2 {
-        let kind = slot.options[index];
+        let kind = game.route_options[next][index];
         let color = node_color(kind);
         let selected = index == game.route_cursor;
         let x = 92.0 + index as f32 * 240.0;
@@ -1370,6 +1519,7 @@ unsafe fn draw_current(game: &Game) {
         Scene::Station => draw_station(game),
         Scene::Combat => draw_combat(game),
         Scene::Boon => draw_boon_choice(game),
+        Scene::Weapon => draw_weapon_choice(game),
         Scene::Shop => draw_shop(game),
         Scene::Route => draw_route(game),
         Scene::Settlement => draw_settlement(game),
@@ -2010,6 +2160,14 @@ fn main() {
                 game.player.rect.x = 300.0;
                 game.player.rect.y = 424.0 - game.player.rect.h;
             }
+            "weaponroom" => {
+                game.start_run();
+                game.load_node(1);
+                game.route[1] = game::NodeKind::Weapon;
+                game.load_node(1);
+                game.toast.clear();
+                game.toast_timer = 0.0;
+            }
             "shop" => {
                 game.start_run();
                 game.rooms_cleared = 1;
@@ -2067,6 +2225,7 @@ fn main() {
                         Scene::Station => draw_station(&game),
                         Scene::Combat => draw_combat(&game),
                         Scene::Boon => draw_boon_choice(&game),
+                Scene::Weapon => draw_weapon_choice(&game),
                         Scene::Shop => draw_shop(&game),
                         Scene::Route => draw_route(&game),
                         Scene::Settlement => draw_settlement(&game),
@@ -2112,6 +2271,7 @@ fn main() {
                 Scene::Station => draw_station(&game),
                 Scene::Combat => draw_combat(&game),
                 Scene::Boon => draw_boon_choice(&game),
+                Scene::Weapon => draw_weapon_choice(&game),
                 Scene::Shop => draw_shop(&game),
                 Scene::Route => draw_route(&game),
                 Scene::Settlement => draw_settlement(&game),

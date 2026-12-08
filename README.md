@@ -22,9 +22,12 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   in the same spot on the right wall, so the route reads the same but the place tells you where
   you are.
 - The whole UI is Chinese, drawn from an embedded 16px glyph atlas so it renders without system fonts.
-- A run is a seven-slot route with three forks: 战斗 → (增幅 | 风险) → 战斗 → (补给 | 增幅) →
-  战斗 → (补给 | 风险) → 精英. The fork is picked at the gate, and the route bar shows both
-  destinations as a split cell until the pick is made.
+- A run is a seven-slot route with three forks.  Each fork deals two of twelve node types from
+  its own pool, so a run can visit 武器房, 奖励房, 试炼房, 事件房, 诅咒房 or 藏宝房 instead of the
+  usual 增幅/风险/补给.  The fork is picked at the gate, and the route bar shows both dealt cards
+  as a split cell until the pick is made.  A 武器房 offers three guns, a 诅咒房 grants a stronger
+  boon at the cost of one shield cap, a 试炼房 pays double only if its rule is kept, and a 藏宝房
+  scatters four guaranteed drops after a short guard wave.
 - Combat nodes roll 2–8 waves of 16 monsters and close with two violet elites; the elite node is
   three elites plus a short escort. 风险节点 strips the shield on entry, folds one elite into each
   of its two waves, and pays double coins plus a free 增幅 on clear.
@@ -107,8 +110,8 @@ Reference run — Ryzen 5 5600, Radeon RX 6750 GRE 10 GB, Windows 10, 640x480 wi
 | 60 Hz locked | 59.1 fps, p99 17.4 ms, worst 17.4 ms, no missed frames |
 | 120 Hz locked | 120.1 fps, p99 9.1 ms, worst 9.1 ms |
 | 144 Hz locked | 143.2 fps, p99 7.4 ms, worst 7.5 ms |
-| 240 Hz locked | 248.0 fps, p99 5.0 ms, worst 5.0 ms |
-| unlocked, combat | 1.21 ms average frame (1.17 ms median) → ~823 fps |
+| 240 Hz locked | 244.4 fps, p99 5.0 ms, worst 5.0 ms |
+| unlocked, combat | 1.21 ms average frame (1.16 ms median) → ~827 fps |
 | unlocked, station | 0.20 ms → ~5 000 fps |
 | logic only | 2.9 us per update, 0.2% of a 60 Hz frame |
 

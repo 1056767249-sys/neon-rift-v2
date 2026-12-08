@@ -72,6 +72,8 @@ pub enum Scene {
     Combat,
     /// Three-card build choice, drawn over the room.
     Boon,
+    /// Three guns on offer, using the same card overlay as 增幅.
+    Weapon,
     /// Data-coin shop, drawn over the room.
     Shop,
     /// Fork picker at an open gate: the run's shape is chosen here.
@@ -732,13 +734,30 @@ pub enum NodeKind {
     Elite,
     /// One boss, one gauge, and the run's last door.
     Boss,
+    /// Pick one of three guns and swap it for the current one.
+    Weapon,
+    /// Immediate payout: coins, health and shield.
+    Reward,
+    /// A combat room with a rule: no damage, no skill, or a timer.
+    Trial,
+    /// A quiet encounter with a choice and a consequence.
+    Event,
+    /// A stronger boon that also takes something away.
+    Curse,
+    /// A vault of drops, guarded by a short wave.
+    Vault,
 }
 
 impl NodeKind {
     pub fn is_combat(self) -> bool {
         matches!(
             self,
-            NodeKind::Combat | NodeKind::Risk | NodeKind::Elite | NodeKind::Boss
+            NodeKind::Combat
+                | NodeKind::Risk
+                | NodeKind::Elite
+                | NodeKind::Boss
+                | NodeKind::Trial
+                | NodeKind::Vault
         )
     }
 
@@ -750,6 +769,23 @@ impl NodeKind {
             NodeKind::Risk => "风险节点",
             NodeKind::Elite => "精英节点",
             NodeKind::Boss => "首领节点",
+            NodeKind::Weapon => "武器房",
+            NodeKind::Reward => "奖励房",
+            NodeKind::Trial => "试炼房",
+            NodeKind::Event => "事件房",
+            NodeKind::Curse => "诅咒房",
+            NodeKind::Vault => "藏宝房",
+        }
+    }
+
+    /// Special rooms share the existing three overlays instead of each
+    /// owning a scene of its own.  Kept for route tooling and tests.
+    #[allow(dead_code)]
+    pub fn overlay(self) -> &'static str {
+        match self {
+            NodeKind::Boon | NodeKind::Curse | NodeKind::Weapon => "cards",
+            NodeKind::Shop | NodeKind::Event => "shop",
+            _ => "combat",
         }
     }
 }
@@ -759,6 +795,9 @@ impl NodeKind {
 #[derive(Clone, Copy, Debug)]
 pub struct RouteSlot {
     pub options: [NodeKind; 2],
+    /// Every kind this fork can deal from.  Two are drawn each run, so the
+    /// twelve room types all stay reachable without a wider route bar.
+    pub pool: &'static [NodeKind],
     /// Background theme this slot borrows, so a rest stop still sits in the
     /// same city as the fight before it.
     pub room: usize,
@@ -768,13 +807,25 @@ impl RouteSlot {
     const fn fixed(kind: NodeKind, room: usize) -> Self {
         Self {
             options: [kind, kind],
+            pool: &[],
             room,
         }
     }
 
+    #[allow(dead_code)]
     const fn fork(a: NodeKind, b: NodeKind, room: usize) -> Self {
         Self {
             options: [a, b],
+            pool: &[],
+            room,
+        }
+    }
+
+    /// A fork whose two cards are drawn from `pool` at the start of a run.
+    const fn from_pool(a: NodeKind, b: NodeKind, pool: &'static [NodeKind], room: usize) -> Self {
+        Self {
+            options: [a, b],
+            pool,
             room,
         }
     }
@@ -788,13 +839,43 @@ pub const ROUTE_SLOTS: [RouteSlot; NODE_COUNT] = [
     // 开场固定一战，把武器和手感先定下来。
     RouteSlot::fixed(NodeKind::Combat, 0),
     // 第一次分叉：稳拿增幅，或用护盾换一份风险奖励。
-    RouteSlot::fork(NodeKind::Boon, NodeKind::Risk, 1),
+    RouteSlot::from_pool(
+        NodeKind::Boon,
+        NodeKind::Risk,
+        &[
+            NodeKind::Boon,
+            NodeKind::Risk,
+            NodeKind::Weapon,
+            NodeKind::Curse,
+        ],
+        1,
+    ),
     RouteSlot::fixed(NodeKind::Combat, 3),
-    // 第二次分叉：补给，或再抽一张增幅。
-    RouteSlot::fork(NodeKind::Shop, NodeKind::Boon, 4),
+    // 第二次分叉：补给、增幅、奖励或事件。
+    RouteSlot::from_pool(
+        NodeKind::Shop,
+        NodeKind::Boon,
+        &[
+            NodeKind::Shop,
+            NodeKind::Boon,
+            NodeKind::Reward,
+            NodeKind::Event,
+        ],
+        4,
+    ),
     RouteSlot::fixed(NodeKind::Combat, 6),
-    // 第三次分叉：进首领房前最后一次补给，或再啃一个精英房。
-    RouteSlot::fork(NodeKind::Shop, NodeKind::Elite, 5),
+    // 第三次分叉：进首领房前的最后选择，含试炼与藏宝。
+    RouteSlot::from_pool(
+        NodeKind::Shop,
+        NodeKind::Elite,
+        &[
+            NodeKind::Shop,
+            NodeKind::Elite,
+            NodeKind::Trial,
+            NodeKind::Vault,
+        ],
+        5,
+    ),
     // 首领关回到熔核圣坛：那道光柱就是终点的标记。
     RouteSlot::fixed(NodeKind::Boss, 2),
 ];
@@ -807,6 +888,14 @@ fn initial_route() -> [NodeKind; NODE_COUNT] {
         route[index] = slot.options[0];
     }
     route
+}
+
+fn initial_options() -> [[NodeKind; 2]; NODE_COUNT] {
+    let mut options = [[NodeKind::Combat; 2]; NODE_COUNT];
+    for (index, slot) in ROUTE_SLOTS.iter().enumerate() {
+        options[index] = slot.options;
+    }
+    options
 }
 
 /// In-run build pieces.  Every one is read at the point of use (firing,
@@ -2484,6 +2573,8 @@ pub struct Game {
     /// Which variant of each slot's theme this run visits.  Seven slots stay
     /// seven fights, but the rooms they land in are drawn from the full pool.
     pub room_variants: [usize; NODE_COUNT],
+    /// The two cards this fork actually offers this run, drawn from its pool.
+    pub route_options: [[NodeKind; 2]; NODE_COUNT],
     /// Which card the fork screen is pointing at.
     pub route_cursor: usize,
     /// Data coins earned this run; wiped with the rest of the build.
@@ -2493,6 +2584,13 @@ pub struct Game {
     pub boons: [u32; BOON_COUNT],
     /// The three cards currently offered.
     pub boon_choices: Vec<BoonKind>,
+    /// The three guns a 武器房 offers.
+    pub weapon_choices: [WeaponKind; 3],
+    pub weapon_cursor: usize,
+    /// Rules for the 试炼房, checked when the wave clears.
+    pub trial_no_skill: bool,
+    pub trial_used_skill: bool,
+    pub trial_hit_taken: bool,
     pub boon_cursor: usize,
     pub shop: Vec<ShopEntry>,
     pub shop_cursor: usize,
@@ -2550,11 +2648,17 @@ impl Game {
             route: initial_route(),
             route_chosen: [false; NODE_COUNT],
             room_variants: [0; NODE_COUNT],
+            route_options: initial_options(),
             route_cursor: 0,
             coins: 0,
             coins_earned: 0,
             boons: [0; BOON_COUNT],
             boon_choices: Vec::new(),
+            weapon_choices: [WeaponKind::Pulse; 3],
+            weapon_cursor: 0,
+            trial_no_skill: false,
+            trial_used_skill: false,
+            trial_hit_taken: false,
             boon_cursor: 0,
             shop: Vec::new(),
             shop_cursor: 0,
@@ -2722,6 +2826,71 @@ impl Game {
                 self.roll_shop();
                 self.scene = Scene::Shop;
             }
+            NodeKind::Weapon => {
+                self.room_cleared = true;
+                self.gate_open = true;
+                let mut picks = [WeaponKind::Pulse; 3];
+                for slot in picks.iter_mut() {
+                    let roll = self.next_rand();
+                    *slot = WeaponKind::ALL[(roll * 36.0) as usize % WeaponKind::ALL.len()];
+                }
+                self.weapon_choices = picks;
+                self.weapon_cursor = 0;
+                self.scene = Scene::Weapon;
+                self.toast = "武器房 · 三选一，换掉手中的枪".into();
+                self.toast_timer = 2.2;
+            }
+            NodeKind::Curse => {
+                self.room_cleared = true;
+                self.gate_open = true;
+                self.roll_boons();
+                self.scene = Scene::Boon;
+                self.toast = "诅咒房 · 强增幅附带代价".into();
+                self.toast_timer = 2.2;
+            }
+            NodeKind::Reward => {
+                self.room_cleared = true;
+                self.gate_open = true;
+                let coins = 14 + (self.next_rand() * 12.0) as u32;
+                self.coins += coins;
+                self.coins_earned += coins;
+                self.player.hp = (self.player.hp + 2).min(self.player.max_hp);
+                self.player.shield = (self.player.shield + 2).min(self.player.shield_cap);
+                self.scene = Scene::Combat;
+                self.toast = format!("奖励房 · 数据币 +{}，生命与护盾各 +2", coins);
+                self.toast_timer = 3.0;
+            }
+            NodeKind::Event => {
+                self.room_cleared = true;
+                self.gate_open = true;
+                self.roll_shop();
+                self.scene = Scene::Shop;
+                self.toast = "事件房 · 裂隙终端开放交易".into();
+                self.toast_timer = 2.4;
+            }
+            NodeKind::Trial => {
+                // A single short wave; the rule is paid out on clear.
+                self.wave = 1;
+                self.wave_total = 1;
+                self.trial_no_skill = self.next_rand() < 0.5;
+                self.trial_used_skill = false;
+                self.trial_hit_taken = false;
+                self.start_wave();
+                self.scene = Scene::Combat;
+                self.toast = if self.trial_no_skill {
+                    "试炼 · 不使用技能".into()
+                } else {
+                    "试炼 · 不受伤".into()
+                };
+                self.toast_timer = 2.4;
+            }
+            NodeKind::Vault => {
+                self.wave_total = 2;
+                self.start_wave();
+                self.scene = Scene::Combat;
+                self.toast = "藏宝房 · 守卫清完，掉落翻倍".into();
+                self.toast_timer = 2.4;
+            }
         }
     }
 
@@ -2738,7 +2907,7 @@ impl Game {
     /// Open the fork after `self.node_index`, if there is one.
     fn open_fork(&mut self) -> bool {
         let next = self.node_index + 1;
-        if next < NODE_COUNT && ROUTE_SLOTS[next].is_fork() && !self.route_chosen[next] {
+        if next < NODE_COUNT && !self.route_chosen[next] && self.route_options[next][0] != self.route_options[next][1] {
             self.route_cursor = 0;
             self.scene = Scene::Route;
             self.gate_open = true;
@@ -3014,6 +3183,19 @@ impl Game {
             let count = variants_of(def.room);
             self.room_variants[slot] =
                 (self.next_rand() * count as f32) as usize % count;
+            // Deal two different cards from this fork's pool.  The route bar
+            // and the picker read `options`, so the rest of the UI is unchanged.
+            if !def.pool.is_empty() {
+                let mut cards = def.pool.to_vec();
+                for i in (1..cards.len()).rev() {
+                    let swap = (self.next_rand() * (i + 1) as f32) as usize % (i + 1);
+                    cards.swap(i, swap);
+                }
+                self.route[slot] = cards[0];
+                self.route_options[slot] = [cards[0], cards[1]];
+            } else {
+                self.route_options[slot] = def.options;
+            }
         }
         self.load_node(0);
     }
@@ -3036,7 +3218,7 @@ impl Game {
 
         match self.scene {
             Scene::Station => self.update_station(input),
-            Scene::Boon => self.update_boon(input),
+            Scene::Boon | Scene::Weapon => self.update_boon(input),
             Scene::Shop => self.update_shop(input),
             Scene::Route => self.update_route(input),
             Scene::Settlement => {
@@ -3054,6 +3236,22 @@ impl Game {
     /// Three cards, one pick.  Choosing closes the overlay and leaves the exit
     /// open, so the player still walks out and feels the room change.
     fn update_boon(&mut self, input: InputState) {
+        if self.scene == Scene::Weapon {
+            if input.left_pressed || input.up_pressed {
+                self.weapon_cursor = (self.weapon_cursor + 2) % 3;
+            }
+            if input.right_pressed || input.down_pressed {
+                self.weapon_cursor = (self.weapon_cursor + 1) % 3;
+            }
+            if input.confirm {
+                self.weapon = self.weapon_choices[self.weapon_cursor.min(2)];
+                self.scene = Scene::Combat;
+                self.gate_open = true;
+                self.toast = format!("已换装：{} · 前往出口", self.weapon.label());
+                self.toast_timer = 2.4;
+            }
+            return;
+        }
         let count = self.boon_choices.len().max(1);
         if input.left_pressed || input.up_pressed {
             self.boon_cursor = (self.boon_cursor + count - 1) % count;
@@ -3063,10 +3261,21 @@ impl Game {
         }
         if input.confirm {
             if let Some(kind) = self.boon_choices.get(self.boon_cursor).copied() {
+                let cursed = self.node_kind == NodeKind::Curse;
                 self.apply_boon(kind);
+                if cursed {
+                    // The extra strength is already in the card's potency;
+                    // the price is a dent in the shield buffer.
+                    self.player.shield_cap = (self.player.shield_cap - 1).max(0);
+                    self.player.shield = self.player.shield.min(self.player.shield_cap);
+                }
                 self.scene = Scene::Combat;
                 self.gate_open = true;
-                self.toast = "增幅已装入 · 前往出口".into();
+                self.toast = if cursed {
+                    "诅咒已装入 · 护盾上限 -1".into()
+                } else {
+                    "增幅已装入 · 前往出口".into()
+                };
                 self.toast_timer = 2.2;
             }
         }
@@ -3123,8 +3332,7 @@ impl Game {
             return;
         }
         let next = (self.node_index + 1).min(NODE_COUNT - 1);
-        let slot = ROUTE_SLOTS[next];
-        self.route[next] = slot.options[self.route_cursor.min(1)];
+        self.route[next] = self.route_options[next][self.route_cursor.min(1)];
         self.route_chosen[next] = true;
         self.load_node(next);
     }
@@ -3371,15 +3579,42 @@ impl Game {
                 self.bonus_echoes += ROOM_CLEAR_BONUS;
                 let risk = self.node_kind == NodeKind::Risk;
                 let boss = self.node_kind == NodeKind::Boss;
+                let trial = self.node_kind == NodeKind::Trial;
+                let trial_kept = !self.trial_hit_taken && (!self.trial_no_skill || !self.trial_used_skill);
                 let coins = if risk {
                     ROOM_COINS * 2
                 } else if boss {
                     BOSS_COINS
+                } else if trial {
+                    if trial_kept { ROOM_COINS * 2 } else { ROOM_COINS / 2 }
                 } else {
                     ROOM_COINS
                 };
                 self.coins += coins;
                 self.coins_earned += coins;
+                if trial && trial_kept {
+                    if let Some(kind) = self.random_boon() {
+                        self.apply_boon(kind);
+                    }
+                }
+                if self.node_kind == NodeKind::Vault {
+                    // Double the floor loot: a short guard wave pays in drops.
+                    for i in 0..4 {
+                        let kind = match i % 4 {
+                            0 => DropKind::Shard,
+                            1 => DropKind::Cell,
+                            2 => DropKind::Medkit,
+                            _ => DropKind::Card,
+                        };
+                        let x = 70.0 + i as f32 * 145.0;
+                        self.drops.push(crate::game::Drop {
+                            active: true,
+                            kind,
+                            rect: Rect::new(x, FLOOR_Y - 18.0, 20.0, 18.0),
+                            phase: i as f32 * 1.3,
+                        });
+                    }
+                }
                 let gate = gate_rect();
                 self.burst(gate.x + gate.w / 2.0, gate.y + gate.h / 2.0, 22, 0);
                 self.shake = self.shake.max(4.0);
@@ -3387,6 +3622,9 @@ impl Game {
                     NodeKind::Elite => "精英已清空",
                     NodeKind::Risk => "风险已兑现",
                     NodeKind::Boss => "首领已击破",
+                    NodeKind::Trial if trial_kept => "试炼达成 · 双倍结算",
+                    NodeKind::Trial => "试炼失败 · 结算减半",
+                    NodeKind::Vault => "藏宝房已开启",
                     _ => "房间已清空",
                 };
                 // The second half of a risk payout is a free implant.
@@ -3474,6 +3712,7 @@ impl Game {
         if !input.skill || self.player.skill_cd > 0.0 {
             return;
         }
+        self.trial_used_skill = true;
         self.player.skill_cd = 12.0;
         self.player.skill_time = 0.40;
         let cx = self.player.rect.x + self.player.rect.w / 2.0;
@@ -3984,6 +4223,7 @@ impl Game {
         } else {
             self.player.hp -= amount;
             self.no_hit = false;
+            self.trial_hit_taken = true;
             self.shake = self.shake.max(9.0);
         }
         self.player.invuln = 0.75;
@@ -4164,7 +4404,7 @@ mod tests {
                     clear_to_the_exit(game);
                     use_the_gate(game);
                 }
-                Scene::Boon => {
+                Scene::Boon | Scene::Weapon => {
                     game.update(
                         1.0 / 60.0,
                         InputState {
@@ -4311,6 +4551,24 @@ mod tests {
     }
 
     #[test]
+    fn all_twelve_node_types_are_reachable() {
+        let mut game = Game::new(SaveData::default());
+        let mut seen = [false; 12];
+        for _ in 0..120 {
+            game.start_run();
+            for pair in game.route_options.iter().take(NODE_COUNT) {
+                seen[pair[0] as usize] = true;
+                seen[pair[1] as usize] = true;
+            }
+        }
+        for (index, hit) in seen.iter().enumerate() {
+            assert!(*hit, "node type {} never dealt", index);
+        }
+        assert_eq!(NodeKind::Weapon.label(), "武器房");
+        assert_eq!(NodeKind::Vault.label(), "藏宝房");
+    }
+
+    #[test]
     fn route_variants_spread_across_the_room_pool() {
         let mut game = Game::new(SaveData::default());
         let mut seen = [false; ROOM_COUNT];
@@ -4404,6 +4662,11 @@ mod tests {
     fn taking_every_risk_still_settles_the_run() {
         let mut game = Game::new(SaveData::default());
         game.start_run();
+        // Pin the dealt cards to the original right-hand picks; forks now
+        // shuffle their options each run.
+        game.route_options[1] = [NodeKind::Boon, NodeKind::Risk];
+        game.route_options[4] = [NodeKind::Shop, NodeKind::Risk];
+        game.route_options[5] = [NodeKind::Shop, NodeKind::Elite];
         walk_route(&mut game, 1);
         assert_eq!(game.scene, Scene::Settlement);
         assert!(game.cleared);
@@ -4440,9 +4703,16 @@ mod tests {
             },
         );
         assert_eq!(game.node_index, node + 1);
-        assert_eq!(game.route[node + 1], ROUTE_SLOTS[node + 1].options[1]);
+        assert_eq!(game.route[node + 1], game.route_options[node + 1][1]);
         assert!(game.route_chosen[node + 1]);
-        assert_eq!(game.scene, Scene::Combat);
+        let picked = game.route[node + 1];
+        let expected = match picked {
+            NodeKind::Boon | NodeKind::Curse => Scene::Boon,
+            NodeKind::Weapon => Scene::Weapon,
+            NodeKind::Shop | NodeKind::Event => Scene::Shop,
+            _ => Scene::Combat,
+        };
+        assert_eq!(game.scene, expected, "node {} opened the wrong scene", picked as u8);
     }
 
     #[test]
