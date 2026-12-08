@@ -12,7 +12,7 @@ mod ui;
 mod ui_atlas;
 
 use game::{
-    gate_rect, BoonKind, BossKind, Enemy, EnemyKind, Game, InputState, NodeKind, Particle, Scene,
+    gate_rect, BoonFamily, BoonKind, BossKind, Enemy, EnemyKind, Game, InputState, NodeKind, Particle, Scene,
     StationChoice, WeaponKind, BOSS_VARIANT_COUNT, MAX_ROOMS_PER_RUN, NODE_COUNT, ROOM_COUNT,
     SCREEN_H, SCREEN_W,
     WAVE_SIZE,
@@ -291,26 +291,32 @@ unsafe fn boon_strip(game: &Game) {
     outline_rect(8.0, 70.0, 152.0, 20.0, tint(GRID, 210));
     fill_rect(8.0, 70.0, 3.0, 20.0, tint(MAGENTA, 90));
     text("增幅", 14, 76, 12, MUTED);
-    let mut owned = false;
-    let mut slot = 48.0;
-    for kind in BoonKind::ALL {
-        let level = game.boon(kind);
-        if level == 0 {
-            continue;
-        }
-        if !owned {
-            owned = true;
-        }
+    let owned: Vec<(BoonKind, u32)> = BoonKind::ALL
+        .iter()
+        .copied()
+        .map(|kind| (kind, game.boon(kind)))
+        .filter(|(_, level)| *level > 0)
+        .collect();
+    if owned.is_empty() {
+        text("尚未装配", 48, 76, 12, tint(MUTED, 170));
+        return;
+    }
+    // The strip is 152 px wide: seven pips plus an overflow count.  The
+    // sixty-card pool means a late build can own far more than seven, so
+    // showing them all would run off the HUD.
+    for (i, (kind, level)) in owned.iter().take(7).enumerate() {
         let (r, g, b) = kind.color();
         let color = Color { r, g, b, a: 255 };
-        let frac = level as f32 / kind.max() as f32;
+        // Debug scenes and tests can push a card past its cap; keep the pip
+        // inside its box even then.
+        let frac = (*level as f32 / kind.max() as f32).min(1.0);
+        let slot = 48.0 + i as f32 * 13.0;
         fill_rect(slot, 74.0, 11.0, 11.0, tint(DARK, 235));
         fill_rect(slot, 85.0 - 11.0 * frac, 11.0, 11.0 * frac, tint(color, 205));
         outline_rect(slot, 74.0, 11.0, 11.0, tint(color, 110));
-        slot += 13.0;
     }
-    if !owned {
-        text("尚未装配", 48, 76, 12, tint(MUTED, 170));
+    if owned.len() > 7 {
+        text(&format!("+{}", owned.len() - 7), 140, 76, 10, tint(MUTED, 200));
     }
 }
 
@@ -518,7 +524,9 @@ unsafe fn draw_hud(game: &Game) {
         &format!(
             "{} · 伤害 {}",
             game.weapon.label(),
-            game.player.damage + game.weapon.damage_bonus() + game.boon(BoonKind::Power) as i32
+            game.player.damage
+                + game.weapon.damage_bonus()
+                + game.boon_family(BoonFamily::Power).round() as i32
         ),
         476,
         441,
@@ -820,27 +828,25 @@ unsafe fn boon_sigil(cx: f32, cy: f32, kind: BoonKind, color: Color) {
     fill_circle(cx, cy, 24.0, tint(color, 30));
     fill_circle(cx, cy, 16.0, tint(color, 42));
     let c = Vec2 { x: cx, y: cy };
-    match kind {
-        // 弹芯超载: a loaded triangle.
-        BoonKind::Power => {
+    // Cards of one family share a silhouette; their own colour and the card
+    // text tell them apart.  Eight glyphs stay readable at 152 px wide.
+    match kind.family() {
+        BoonFamily::Power => {
             raylib_sys::DrawPoly(c, 3, 11.0, 90.0, color);
             raylib_sys::DrawPoly(c, 3, 5.0, 90.0, tint(DARK, 210));
         }
-        // 急速线圈: a bolt.
-        BoonKind::Rapid => {
+        BoonFamily::Rapid => {
             line(cx + 4.0, cy - 12.0, cx - 5.0, cy + 1.0, color);
             line(cx - 5.0, cy + 1.0, cx + 2.0, cy + 1.0, color);
             line(cx + 2.0, cy + 1.0, cx - 4.0, cy + 12.0, color);
         }
-        // 分裂矩阵: one shot becoming three.
-        BoonKind::Split => {
+        BoonFamily::Split => {
             for k in -1..=1 {
                 let ax = k as f32 * 0.42;
                 line(cx, cy + 10.0, cx + ax * 22.0, cy - 10.0, color);
             }
         }
-        // 穿甲协议: an arrow through a plate.
-        BoonKind::Pierce => {
+        BoonFamily::Pierce => {
             fill_rect(cx - 12.0, cy - 2.0, 24.0, 2.0, color);
             raylib_sys::DrawTriangle(
                 Vec2 { x: cx + 15.0, y: cy - 1.0 },
@@ -850,8 +856,7 @@ unsafe fn boon_sigil(cx: f32, cy: f32, kind: BoonKind, color: Color) {
             );
             fill_rect(cx - 2.0, cy - 10.0, 2.0, 20.0, tint(color, 120));
         }
-        // 弱点解析: a crosshair.
-        BoonKind::Crit => {
+        BoonFamily::Crit => {
             raylib_sys::DrawRing(c, 8.0, 10.0, 0.0, 360.0, 20, color);
             fill_rect(cx - 1.0, cy - 14.0, 2.0, 6.0, color);
             fill_rect(cx - 1.0, cy + 8.0, 2.0, 6.0, color);
@@ -859,8 +864,7 @@ unsafe fn boon_sigil(cx: f32, cy: f32, kind: BoonKind, color: Color) {
             fill_rect(cx + 8.0, cy - 1.0, 6.0, 2.0, color);
             fill_circle(cx, cy, 2.0, color);
         }
-        // 汲取回路: a drop feeding back into a ring.
-        BoonKind::Leech => {
+        BoonFamily::Leech => {
             raylib_sys::DrawRing(c, 7.0, 9.5, 30.0, 330.0, 22, color);
             raylib_sys::DrawPoly(
                 Vec2 { x: cx, y: cy - 12.0 },
@@ -871,13 +875,11 @@ unsafe fn boon_sigil(cx: f32, cy: f32, kind: BoonKind, color: Color) {
             );
             fill_circle(cx, cy, 2.0, color);
         }
-        // 护盾矩阵: a hex plate.
-        BoonKind::Aegis => {
+        BoonFamily::Aegis => {
             raylib_sys::DrawPoly(c, 6, 11.0, 90.0, color);
             raylib_sys::DrawPoly(c, 6, 6.5, 90.0, tint(DARK, 210));
         }
-        // 疾行骨架: two speed chevrons.
-        BoonKind::Sprint => {
+        BoonFamily::Sprint => {
             for k in 0..2 {
                 let off = k as f32 * 7.0;
                 line(cx - 8.0 + off, cy - 8.0, cx + 2.0 + off, cy, color);
@@ -1846,6 +1848,11 @@ fn main() {
                 game.best_combo = 12;
                 game.combo_timer = 1.2;
                 game.bonus_echoes = 6;
+                // A fat build: enough cards to push the HUD strip past its
+                // seven visible pips and exercise the overflow count.
+                for (i, kind) in BoonKind::ALL.iter().enumerate().take(10) {
+                    game.boons[kind.index()] = 1 + (i % 3) as u32;
+                }
                 game.player.skill_cd = 5.4;
                 game.player.dash_cd = 0.7;
                 game.player.hp = 3;

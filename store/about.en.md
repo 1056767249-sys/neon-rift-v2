@@ -19,7 +19,7 @@ Walk a seven-slot route with three forks through seven hand-painted neon rooms, 
 - Every room has its own material and its own way out: platforms rotate through neon steel, crystal, slag, bone, rusted steel, data and concrete, reshuffling their shape on every entry, and each exit is built differently - rolling shutter, crystal fissure, blast iris, tomb arch, container door, data vortex, turnstile.
 - Thirty-six weapons, each with a distinct projectile silhouette: pulse pistol, neon scatter, rail lance, triple cannon, storm coil, siege mortar, light blade, ring blade, magnetic orb, phase beacon, rivet train, twin pulse, spike bolt, buzz dart, iron grit, shard scatter, light lance, chrome slug, warp dart, meteor core, siege grenade, frost shot, arc needle, ion beads, magnet coil, flare prism, void tendril, twin blade, plasma orb, black hole, solar flare, neutron pulse, void shard, light lens, steady ray, prism spike.  Every gun carries its own colour, so two pickups never look the same.
 - Six monster types plus violet elites, ending in a boss that cycles through 233 palettes and poses.
-- Eight stackable 增幅: damage, fire rate, split shot, pierce, crit, leech, shield, move speed.
+- Sixty upgrade cards in eight families: damage, fire rate, split shot, pierce, crit, leech, shield and move speed. Each card has its own potency and stack cap, so a weak card that stacks five times and a strong card that stacks twice build differently.
 - A fully Chinese interface drawn from an embedded 16px glyph atlas, with hand-cut pixel sprites from the concept sheets.
 - Hit feedback, health bars, and a corner HUD.
 - Permanent upgrades saved under `GIZLET_SAVE_DIR`, with automatic v1 save migration.

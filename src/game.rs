@@ -809,115 +809,745 @@ fn initial_route() -> [NodeKind; NODE_COUNT] {
 }
 
 /// In-run build pieces.  Every one is read at the point of use (firing,
-/// movement, damage), so stacking never needs a resolve pass.
-pub const BOON_COUNT: usize = 8;
+/// movement, damage), so stacking never needs a resolve pass.  Sixty cards
+/// are grouped into eight effect families; a card contributes its potency
+/// per level to its family total, and gameplay reads the total.
+pub const BOON_COUNT: usize = 60;
 
+/// The eight things a boon can actually change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BoonKind {
-    /// +1 flat damage per shot.
+pub enum BoonFamily {
     Power,
-    /// Faster fire, multiplicative.
     Rapid,
-    /// One extra projectile per shot, fanned out.
     Split,
-    /// Bullets punch through one more body.
     Pierce,
-    /// Chance to double a shot's damage.
     Crit,
-    /// Kills feed health back.
     Leech,
-    /// Bigger shield buffer.
     Aegis,
-    /// Faster feet.
     Sprint,
 }
 
+/// One upgrade card: what it says, what it does, and how far it stacks.
+#[derive(Clone, Copy, Debug)]
+pub struct BoonSpec {
+    pub label: &'static str,
+    pub detail: &'static str,
+    pub flavour: &'static str,
+    pub family: BoonFamily,
+    /// Family points contributed by one level of this card.
+    pub potency: f32,
+    pub max: u32,
+    pub color: (u8, u8, u8),
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoonKind {
+    Overcharge,
+    Tungsten,
+    Shaped,
+    Overpressure,
+    Thermonuclear,
+    MassDriver,
+    Fragment,
+    Annihilation,
+    RapidCoil,
+    MicroMag,
+    Overclock,
+    PulseBuffer,
+    TimeStep,
+    DoubleCycle,
+    IdleEngine,
+    SingularityClock,
+    SplitMatrix,
+    ScatterPrism,
+    TripleBolt,
+    FanDistributor,
+    MultiBarrel,
+    PrismSplit,
+    SpreadMod,
+    Kaleidoscope,
+    PierceProtocol,
+    HardenedTip,
+    KineticPierce,
+    PhaseRound,
+    ThroughRail,
+    PenetrationField,
+    RiftMaker,
+    IgnoreBarrier,
+    Weakpoint,
+    LethalAim,
+    Marked,
+    CritScan,
+    ExecuteAlg,
+    PrecisionTiming,
+    CritCircuit,
+    AbsoluteZero,
+    LeechCircuit,
+    CrimsonFlow,
+    LifeSiphon,
+    WoundLoop,
+    CombatStim,
+    RegenFactor,
+    ImmortalProtocol,
+    ShieldMatrix,
+    AlloyShell,
+    ForceField,
+    RefractArmor,
+    EnergyBarrier,
+    SelfHealCoat,
+    AbsoluteGuard,
+    SprintFrame,
+    LightJoints,
+    ThrusterPack,
+    MagBoots,
+    SlideEngine,
+    Overdrive,
+}
+
+pub static BOONS: [BoonSpec; BOON_COUNT] = [
+    BoonSpec {
+        label: "弹芯超载",
+        detail: "伤害 +1",
+        flavour: "弹芯越过阈值",
+        family: BoonFamily::Power,
+        potency: 1.0,
+        max: 5,
+        color: (255, 122, 92),
+    },
+    BoonSpec {
+        label: "钨钢弹芯",
+        detail: "伤害 +0.5",
+        flavour: "密度就是暴力",
+        family: BoonFamily::Power,
+        potency: 0.5,
+        max: 5,
+        color: (255, 148, 104),
+    },
+    BoonSpec {
+        label: "聚能装药",
+        detail: "伤害 +2",
+        flavour: "一点炸开整面墙",
+        family: BoonFamily::Power,
+        potency: 2.0,
+        max: 2,
+        color: (255, 92, 72),
+    },
+    BoonSpec {
+        label: "超压膛线",
+        detail: "伤害 +0.5",
+        flavour: "膛线在尖叫",
+        family: BoonFamily::Power,
+        potency: 0.5,
+        max: 5,
+        color: (255, 178, 112),
+    },
+    BoonSpec {
+        label: "热核弹头",
+        detail: "伤害 +1.5",
+        flavour: "弹头里关着一颗星",
+        family: BoonFamily::Power,
+        potency: 1.5,
+        max: 3,
+        color: (255, 108, 64),
+    },
+    BoonSpec {
+        label: "质量加速",
+        detail: "伤害 +1",
+        flavour: "把重量换成速度",
+        family: BoonFamily::Power,
+        potency: 1.0,
+        max: 4,
+        color: (255, 140, 84),
+    },
+    BoonSpec {
+        label: "破片装药",
+        detail: "伤害 +0.5",
+        flavour: "弹体碎成火雨",
+        family: BoonFamily::Power,
+        potency: 0.5,
+        max: 5,
+        color: (255, 164, 124),
+    },
+    BoonSpec {
+        label: "湮灭核心",
+        detail: "伤害 +2.5",
+        flavour: "命中即归零",
+        family: BoonFamily::Power,
+        potency: 2.5,
+        max: 2,
+        color: (255, 80, 96),
+    },
+    BoonSpec {
+        label: "急速线圈",
+        detail: "射速 ×0.86/层",
+        flavour: "线圈烧成赤红",
+        family: BoonFamily::Rapid,
+        potency: 1.0,
+        max: 5,
+        color: (255, 214, 92),
+    },
+    BoonSpec {
+        label: "微型弹仓",
+        detail: "射速 ×0.93/层",
+        flavour: "换弹比眨眼还快",
+        family: BoonFamily::Rapid,
+        potency: 0.5,
+        max: 5,
+        color: (255, 228, 128),
+    },
+    BoonSpec {
+        label: "超频扳机",
+        detail: "射速 ×0.80/层",
+        flavour: "扳机忘了停下",
+        family: BoonFamily::Rapid,
+        potency: 1.5,
+        max: 3,
+        color: (255, 196, 68),
+    },
+    BoonSpec {
+        label: "脉冲缓冲",
+        detail: "射速 ×0.93/层",
+        flavour: "每一发都踩在节拍上",
+        family: BoonFamily::Rapid,
+        potency: 0.5,
+        max: 5,
+        color: (255, 236, 156),
+    },
+    BoonSpec {
+        label: "时序加速",
+        detail: "射速 ×0.86/层",
+        flavour: "时间被折了一道",
+        family: BoonFamily::Rapid,
+        potency: 1.0,
+        max: 4,
+        color: (255, 206, 80),
+    },
+    BoonSpec {
+        label: "双循环",
+        detail: "射速 ×0.80/层",
+        flavour: "两套机构同时开火",
+        family: BoonFamily::Rapid,
+        potency: 1.5,
+        max: 3,
+        color: (255, 184, 56),
+    },
+    BoonSpec {
+        label: "空转引擎",
+        detail: "射速 ×0.93/层",
+        flavour: "引擎从不停机",
+        family: BoonFamily::Rapid,
+        potency: 0.5,
+        max: 5,
+        color: (255, 240, 172),
+    },
+    BoonSpec {
+        label: "奇点时钟",
+        detail: "射速 ×0.74/层",
+        flavour: "秒针掉进了黑洞",
+        family: BoonFamily::Rapid,
+        potency: 2.0,
+        max: 2,
+        color: (255, 170, 48),
+    },
+    BoonSpec {
+        label: "分裂矩阵",
+        detail: "每发多 1 颗",
+        flavour: "一枪裂成三束",
+        family: BoonFamily::Split,
+        potency: 1.0,
+        max: 3,
+        color: (108, 220, 255),
+    },
+    BoonSpec {
+        label: "散射棱镜",
+        detail: "每发多 0.5 颗",
+        flavour: "光在枪口分成几路",
+        family: BoonFamily::Split,
+        potency: 0.5,
+        max: 4,
+        color: (130, 230, 255),
+    },
+    BoonSpec {
+        label: "三重枪机",
+        detail: "每发多 1 颗",
+        flavour: "三根击针同时落下",
+        family: BoonFamily::Split,
+        potency: 1.0,
+        max: 2,
+        color: (88, 200, 255),
+    },
+    BoonSpec {
+        label: "扇形分配",
+        detail: "每发多 0.5 颗",
+        flavour: "弹道被摊成一把扇子",
+        family: BoonFamily::Split,
+        potency: 0.5,
+        max: 5,
+        color: (150, 238, 255),
+    },
+    BoonSpec {
+        label: "多重枪管",
+        detail: "每发多 1 颗",
+        flavour: "枪管比手臂还多",
+        family: BoonFamily::Split,
+        potency: 1.0,
+        max: 3,
+        color: (96, 210, 255),
+    },
+    BoonSpec {
+        label: "棱镜分光",
+        detail: "每发多 0.5 颗",
+        flavour: "每道光都有自己的路",
+        family: BoonFamily::Split,
+        potency: 0.5,
+        max: 4,
+        color: (164, 244, 255),
+    },
+    BoonSpec {
+        label: "散弹改造",
+        detail: "每发多 1 颗",
+        flavour: "把单发拧成一片",
+        family: BoonFamily::Split,
+        potency: 1.0,
+        max: 2,
+        color: (72, 190, 255),
+    },
+    BoonSpec {
+        label: "万花筒",
+        detail: "每发多 1.5 颗",
+        flavour: "弹道看花眼",
+        family: BoonFamily::Split,
+        potency: 1.5,
+        max: 2,
+        color: (60, 170, 255),
+    },
+    BoonSpec {
+        label: "穿甲协议",
+        detail: "多穿 1 人",
+        flavour: "子弹不认身体",
+        family: BoonFamily::Pierce,
+        potency: 1.0,
+        max: 3,
+        color: (180, 200, 255),
+    },
+    BoonSpec {
+        label: "硬化弹尖",
+        detail: "多穿 0.5 人",
+        flavour: "尖端比骨头更硬",
+        family: BoonFamily::Pierce,
+        potency: 0.5,
+        max: 4,
+        color: (196, 212, 255),
+    },
+    BoonSpec {
+        label: "动能穿透",
+        detail: "多穿 1 人",
+        flavour: "速度就是凿子",
+        family: BoonFamily::Pierce,
+        potency: 1.0,
+        max: 3,
+        color: (160, 188, 255),
+    },
+    BoonSpec {
+        label: "相位弹头",
+        detail: "多穿 0.5 人",
+        flavour: "弹头穿过缝隙",
+        family: BoonFamily::Pierce,
+        potency: 0.5,
+        max: 5,
+        color: (210, 224, 255),
+    },
+    BoonSpec {
+        label: "贯穿轨道",
+        detail: "多穿 1 人",
+        flavour: "一条线穿到底",
+        family: BoonFamily::Pierce,
+        potency: 1.0,
+        max: 2,
+        color: (144, 176, 255),
+    },
+    BoonSpec {
+        label: "穿透场",
+        detail: "多穿 0.5 人",
+        flavour: "周围的空间让开",
+        family: BoonFamily::Pierce,
+        potency: 0.5,
+        max: 4,
+        color: (224, 232, 255),
+    },
+    BoonSpec {
+        label: "裂缝制造",
+        detail: "多穿 1 人",
+        flavour: "每次命中都留一道口",
+        family: BoonFamily::Pierce,
+        potency: 1.0,
+        max: 2,
+        color: (128, 164, 255),
+    },
+    BoonSpec {
+        label: "无视屏障",
+        detail: "多穿 1.5 人",
+        flavour: "墙只是建议",
+        family: BoonFamily::Pierce,
+        potency: 1.5,
+        max: 2,
+        color: (112, 148, 255),
+    },
+    BoonSpec {
+        label: "弱点解析",
+        detail: "暴击率 +12%",
+        flavour: "弱点无处可躲",
+        family: BoonFamily::Crit,
+        potency: 1.0,
+        max: 5,
+        color: (255, 92, 168),
+    },
+    BoonSpec {
+        label: "致命瞄准",
+        detail: "暴击率 +6%",
+        flavour: "准星自己会找人",
+        family: BoonFamily::Crit,
+        potency: 0.5,
+        max: 5,
+        color: (255, 124, 188),
+    },
+    BoonSpec {
+        label: "要害标记",
+        detail: "暴击率 +18%",
+        flavour: "标记亮起就该倒下",
+        family: BoonFamily::Crit,
+        potency: 1.5,
+        max: 3,
+        color: (255, 72, 148),
+    },
+    BoonSpec {
+        label: "弱点扫描",
+        detail: "暴击率 +6%",
+        flavour: "骨骼在眼前透视",
+        family: BoonFamily::Crit,
+        potency: 0.5,
+        max: 5,
+        color: (255, 148, 204),
+    },
+    BoonSpec {
+        label: "处决算法",
+        detail: "暴击率 +12%",
+        flavour: "只剩一条最优路线",
+        family: BoonFamily::Crit,
+        potency: 1.0,
+        max: 4,
+        color: (255, 84, 156),
+    },
+    BoonSpec {
+        label: "精准授时",
+        detail: "暴击率 +6%",
+        flavour: "扣扳机的那一瞬",
+        family: BoonFamily::Crit,
+        potency: 0.5,
+        max: 5,
+        color: (255, 164, 216),
+    },
+    BoonSpec {
+        label: "暴击回路",
+        detail: "暴击率 +18%",
+        flavour: "回路把运气变成定律",
+        family: BoonFamily::Crit,
+        potency: 1.5,
+        max: 3,
+        color: (255, 60, 136),
+    },
+    BoonSpec {
+        label: "绝对零度",
+        detail: "暴击率 +24%",
+        flavour: "冷到敌人自己裂开",
+        family: BoonFamily::Crit,
+        potency: 2.0,
+        max: 2,
+        color: (255, 44, 124),
+    },
+    BoonSpec {
+        label: "汲取回路",
+        detail: "击杀更快回血",
+        flavour: "伤口接上回路",
+        family: BoonFamily::Leech,
+        potency: 1.0,
+        max: 4,
+        color: (120, 240, 140),
+    },
+    BoonSpec {
+        label: "血色回流",
+        detail: "击杀略快回血",
+        flavour: "血沿着枪管爬回来",
+        family: BoonFamily::Leech,
+        potency: 0.5,
+        max: 5,
+        color: (144, 248, 156),
+    },
+    BoonSpec {
+        label: "生命虹吸",
+        detail: "击杀大幅回血",
+        flavour: "把对面的命拿过来",
+        family: BoonFamily::Leech,
+        potency: 1.5,
+        max: 3,
+        color: (96, 228, 124),
+    },
+    BoonSpec {
+        label: "伤口回路",
+        detail: "击杀略快回血",
+        flavour: "伤口自己合上",
+        family: BoonFamily::Leech,
+        potency: 0.5,
+        max: 5,
+        color: (168, 252, 176),
+    },
+    BoonSpec {
+        label: "战斗兴奋剂",
+        detail: "击杀更快回血",
+        flavour: "痛觉被关在外面",
+        family: BoonFamily::Leech,
+        potency: 1.0,
+        max: 4,
+        color: (108, 236, 132),
+    },
+    BoonSpec {
+        label: "再生因子",
+        detail: "击杀略快回血",
+        flavour: "细胞记得怎么长回来",
+        family: BoonFamily::Leech,
+        potency: 0.5,
+        max: 5,
+        color: (184, 255, 192),
+    },
+    BoonSpec {
+        label: "不朽协议",
+        detail: "击杀大幅回血",
+        flavour: "死亡被推迟了一秒",
+        family: BoonFamily::Leech,
+        potency: 1.5,
+        max: 3,
+        color: (84, 216, 112),
+    },
+    BoonSpec {
+        label: "护盾矩阵",
+        detail: "护盾 +2",
+        flavour: "护盾自己生长",
+        family: BoonFamily::Aegis,
+        potency: 1.0,
+        max: 4,
+        color: (86, 176, 255),
+    },
+    BoonSpec {
+        label: "合金外壳",
+        detail: "护盾 +1",
+        flavour: "外面再套一层壳",
+        family: BoonFamily::Aegis,
+        potency: 0.5,
+        max: 5,
+        color: (112, 196, 255),
+    },
+    BoonSpec {
+        label: "力场发生器",
+        detail: "护盾 +3",
+        flavour: "看不见的墙推开了子弹",
+        family: BoonFamily::Aegis,
+        potency: 1.5,
+        max: 3,
+        color: (64, 152, 255),
+    },
+    BoonSpec {
+        label: "折射装甲",
+        detail: "护盾 +1",
+        flavour: "打过来的光被折走",
+        family: BoonFamily::Aegis,
+        potency: 0.5,
+        max: 5,
+        color: (138, 210, 255),
+    },
+    BoonSpec {
+        label: "能量屏障",
+        detail: "护盾 +2",
+        flavour: "能量在身前站成一排",
+        family: BoonFamily::Aegis,
+        potency: 1.0,
+        max: 4,
+        color: (76, 166, 255),
+    },
+    BoonSpec {
+        label: "自愈涂层",
+        detail: "护盾 +1",
+        flavour: "涂层会自己爬回去",
+        family: BoonFamily::Aegis,
+        potency: 0.5,
+        max: 5,
+        color: (160, 220, 255),
+    },
+    BoonSpec {
+        label: "绝对防御",
+        detail: "护盾 +3",
+        flavour: "这一层不会破",
+        family: BoonFamily::Aegis,
+        potency: 1.5,
+        max: 3,
+        color: (52, 138, 255),
+    },
+    BoonSpec {
+        label: "疾行骨架",
+        detail: "移速 +15%",
+        flavour: "骨头换成轨道",
+        family: BoonFamily::Sprint,
+        potency: 1.0,
+        max: 4,
+        color: (170, 130, 255),
+    },
+    BoonSpec {
+        label: "轻量关节",
+        detail: "移速 +7.5%",
+        flavour: "关节里灌满了风",
+        family: BoonFamily::Sprint,
+        potency: 0.5,
+        max: 5,
+        color: (190, 158, 255),
+    },
+    BoonSpec {
+        label: "推进背包",
+        detail: "移速 +22.5%",
+        flavour: "背后烧着一团火",
+        family: BoonFamily::Sprint,
+        potency: 1.5,
+        max: 3,
+        color: (148, 104, 255),
+    },
+    BoonSpec {
+        label: "磁悬靴",
+        detail: "移速 +7.5%",
+        flavour: "脚离地半寸",
+        family: BoonFamily::Sprint,
+        potency: 0.5,
+        max: 5,
+        color: (204, 178, 255),
+    },
+    BoonSpec {
+        label: "滑铲引擎",
+        detail: "移速 +15%",
+        flavour: "地面变成了传送带",
+        family: BoonFamily::Sprint,
+        potency: 1.0,
+        max: 4,
+        color: (160, 118, 255),
+    },
+    BoonSpec {
+        label: "超速引擎",
+        detail: "移速 +22.5%",
+        flavour: "引擎盖已经飞了",
+        family: BoonFamily::Sprint,
+        potency: 1.5,
+        max: 3,
+        color: (132, 88, 255),
+    },
+];
+
 impl BoonKind {
+    /// The original eight cards live on as the first card of each family.
+    /// Old call sites and saved loadouts can keep using the familiar names.
+    #[allow(non_upper_case_globals)]
+    pub const Power: BoonKind = BoonKind::Overcharge;
+    #[allow(non_upper_case_globals)]
+    pub const Rapid: BoonKind = BoonKind::RapidCoil;
+    #[allow(non_upper_case_globals)]
+    pub const Split: BoonKind = BoonKind::SplitMatrix;
+    #[allow(non_upper_case_globals)]
+    pub const Pierce: BoonKind = BoonKind::PierceProtocol;
+    #[allow(non_upper_case_globals, dead_code)]
+    pub const Crit: BoonKind = BoonKind::Weakpoint;
+    #[allow(non_upper_case_globals, dead_code)]
+    pub const Leech: BoonKind = BoonKind::LeechCircuit;
+    #[allow(non_upper_case_globals)]
+    pub const Aegis: BoonKind = BoonKind::ShieldMatrix;
+    #[allow(non_upper_case_globals, dead_code)]
+    pub const Sprint: BoonKind = BoonKind::SprintFrame;
+
     pub const ALL: [BoonKind; BOON_COUNT] = [
-        BoonKind::Power,
-        BoonKind::Rapid,
-        BoonKind::Split,
-        BoonKind::Pierce,
-        BoonKind::Crit,
-        BoonKind::Leech,
-        BoonKind::Aegis,
-        BoonKind::Sprint,
+        BoonKind::Overcharge,
+        BoonKind::Tungsten,
+        BoonKind::Shaped,
+        BoonKind::Overpressure,
+        BoonKind::Thermonuclear,
+        BoonKind::MassDriver,
+        BoonKind::Fragment,
+        BoonKind::Annihilation,
+        BoonKind::RapidCoil,
+        BoonKind::MicroMag,
+        BoonKind::Overclock,
+        BoonKind::PulseBuffer,
+        BoonKind::TimeStep,
+        BoonKind::DoubleCycle,
+        BoonKind::IdleEngine,
+        BoonKind::SingularityClock,
+        BoonKind::SplitMatrix,
+        BoonKind::ScatterPrism,
+        BoonKind::TripleBolt,
+        BoonKind::FanDistributor,
+        BoonKind::MultiBarrel,
+        BoonKind::PrismSplit,
+        BoonKind::SpreadMod,
+        BoonKind::Kaleidoscope,
+        BoonKind::PierceProtocol,
+        BoonKind::HardenedTip,
+        BoonKind::KineticPierce,
+        BoonKind::PhaseRound,
+        BoonKind::ThroughRail,
+        BoonKind::PenetrationField,
+        BoonKind::RiftMaker,
+        BoonKind::IgnoreBarrier,
+        BoonKind::Weakpoint,
+        BoonKind::LethalAim,
+        BoonKind::Marked,
+        BoonKind::CritScan,
+        BoonKind::ExecuteAlg,
+        BoonKind::PrecisionTiming,
+        BoonKind::CritCircuit,
+        BoonKind::AbsoluteZero,
+        BoonKind::LeechCircuit,
+        BoonKind::CrimsonFlow,
+        BoonKind::LifeSiphon,
+        BoonKind::WoundLoop,
+        BoonKind::CombatStim,
+        BoonKind::RegenFactor,
+        BoonKind::ImmortalProtocol,
+        BoonKind::ShieldMatrix,
+        BoonKind::AlloyShell,
+        BoonKind::ForceField,
+        BoonKind::RefractArmor,
+        BoonKind::EnergyBarrier,
+        BoonKind::SelfHealCoat,
+        BoonKind::AbsoluteGuard,
+        BoonKind::SprintFrame,
+        BoonKind::LightJoints,
+        BoonKind::ThrusterPack,
+        BoonKind::MagBoots,
+        BoonKind::SlideEngine,
+        BoonKind::Overdrive,
     ];
 
+    /// The card's place in the table.  The enum carries the number itself,
+    /// so the index can never drift away from the discriminant.
     pub fn index(self) -> usize {
-        match self {
-            BoonKind::Power => 0,
-            BoonKind::Rapid => 1,
-            BoonKind::Split => 2,
-            BoonKind::Pierce => 3,
-            BoonKind::Crit => 4,
-            BoonKind::Leech => 5,
-            BoonKind::Aegis => 6,
-            BoonKind::Sprint => 7,
-        }
+        self as usize
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            BoonKind::Power => "弹芯超载",
-            BoonKind::Rapid => "急速线圈",
-            BoonKind::Split => "分裂矩阵",
-            BoonKind::Pierce => "穿甲协议",
-            BoonKind::Crit => "弱点解析",
-            BoonKind::Leech => "汲取回路",
-            BoonKind::Aegis => "护盾矩阵",
-            BoonKind::Sprint => "疾行骨架",
-        }
+    pub fn spec(self) -> &'static BoonSpec {
+        &BOONS[self.index()]
     }
 
-    /// One short line, sized for a 152 px card at 12 px type.
-    pub fn detail(self) -> &'static str {
-        match self {
-            BoonKind::Power => "伤害 +1",
-            BoonKind::Rapid => "射速 +14%",
-            BoonKind::Split => "每发多一颗子弹",
-            BoonKind::Pierce => "子弹多穿一人",
-            BoonKind::Crit => "暴击率 +12%",
-            BoonKind::Leech => "击杀回复生命",
-            BoonKind::Aegis => "护盾上限 +2",
-            BoonKind::Sprint => "移速 +15%",
-        }
-    }
-
-    /// Second line: flavour only, never rules.
-    pub fn flavour(self) -> &'static str {
-        match self {
-            BoonKind::Power => "弹芯越过阈值",
-            BoonKind::Rapid => "线圈烧成赤红",
-            BoonKind::Split => "一枪裂成三束",
-            BoonKind::Pierce => "子弹不认身体",
-            BoonKind::Crit => "弱点无处可躲",
-            BoonKind::Leech => "伤口接上回路",
-            BoonKind::Aegis => "护盾自己生长",
-            BoonKind::Sprint => "骨头换成轨道",
-        }
-    }
-
-    pub fn max(self) -> u32 {
-        match self {
-            BoonKind::Split | BoonKind::Pierce => 3,
-            BoonKind::Leech | BoonKind::Aegis | BoonKind::Sprint => 4,
-            _ => 5,
-        }
-    }
-
-    pub fn color(self) -> (u8, u8, u8) {
-        match self {
-            BoonKind::Power => (255, 122, 92),
-            BoonKind::Rapid => (255, 214, 92),
-            BoonKind::Split => (108, 220, 255),
-            BoonKind::Pierce => (180, 200, 255),
-            BoonKind::Crit => (255, 92, 168),
-            BoonKind::Leech => (120, 240, 140),
-            BoonKind::Aegis => (86, 176, 255),
-            BoonKind::Sprint => (170, 130, 255),
-        }
-    }
+    pub fn label(self) -> &'static str { self.spec().label }
+    pub fn detail(self) -> &'static str { self.spec().detail }
+    pub fn flavour(self) -> &'static str { self.spec().flavour }
+    pub fn family(self) -> BoonFamily { self.spec().family }
+    pub fn potency(self) -> f32 { self.spec().potency }
+    pub fn max(self) -> u32 { self.spec().max }
+    pub fn color(self) -> (u8, u8, u8) { self.spec().color }
 }
 
 /// Shop stock.  Four rows, each buyable once per visit.
@@ -2110,7 +2740,22 @@ impl Game {
             .find(|enemy| enemy.is_boss() && enemy.hp > 0)
     }
 
-    pub fn boon(&self, kind: BoonKind) -> u32 {        self.boons[kind.index()]
+    /// Levels of one exact card.  Mostly used by the readout and by tests.
+    pub fn boon(&self, kind: BoonKind) -> u32 {
+        self.boons[kind.index()]
+    }
+
+    /// Total points in one effect family.  Gameplay reads this, not a single
+    /// card, so any card in the family can deliver the same effect with a
+    /// different strength and stack depth.
+    pub fn boon_family(&self, family: BoonFamily) -> f32 {
+        let mut points = 0.0;
+        for (index, spec) in BOONS.iter().enumerate() {
+            if spec.family == family {
+                points += self.boons[index] as f32 * spec.potency;
+            }
+        }
+        points
     }
 
     pub fn boon_total(&self) -> u32 {
@@ -2140,9 +2785,10 @@ impl Game {
             return;
         }
         self.boons[index] += 1;
-        if kind == BoonKind::Aegis {
-            self.player.shield_cap += 2;
-            self.player.shield = (self.player.shield + 2).min(self.player.shield_cap);
+        if kind.family() == BoonFamily::Aegis {
+            let gain = (2.0 * kind.potency()).round() as i32;
+            self.player.shield_cap += gain;
+            self.player.shield = (self.player.shield + gain).min(self.player.shield_cap);
         }
         self.toast = format!("增幅：{} Lv{}", kind.label(), self.boons[index]);
         self.toast_timer = 2.0;
@@ -2524,7 +3170,7 @@ impl Game {
             let move_x = (input.right as i32 - input.left as i32) as f32;
             // Sprint stacks on top of the base speed, so the build is felt in
             // the feet and not only in the damage numbers.
-            let sprint = 1.0 + 0.15 * self.boon(BoonKind::Sprint) as f32;
+            let sprint = 1.0 + 0.15 * self.boon_family(BoonFamily::Sprint);
             p.vx = move_x * 240.0 * sprint;
         }
 
@@ -2710,14 +3356,14 @@ impl Game {
         let muzzle_y = p.rect.y + p.rect.h * 0.54 + by * 12.0 * ACTOR_SCALE;
 
         // The build is resolved here, per shot, so no buff needs a cached stat.
-        let power = self.boon(BoonKind::Power) as i32;
+        let power = self.boon_family(BoonFamily::Power).round() as i32;
         let base_damage = p.damage + weapon.damage_bonus() + power;
-        let crit_level = self.boon(BoonKind::Crit);
-        let crit = crit_level > 0 && self.next_rand() < 0.12 * crit_level as f32;
+        let crit_points = self.boon_family(BoonFamily::Crit);
+        let crit = crit_points > 0.0 && self.next_rand() < 0.12 * crit_points;
         let damage = if crit { base_damage * 2 } else { base_damage };
-        let pierce = self.boon(BoonKind::Pierce) as u8;
-        let split = self.boon(BoonKind::Split);
-        let rapid = 0.86_f32.powi(self.boon(BoonKind::Rapid) as i32);
+        let pierce = self.boon_family(BoonFamily::Pierce).round() as u8;
+        let split = self.boon_family(BoonFamily::Split).round() as u32;
+        let rapid = 0.86_f32.powf(self.boon_family(BoonFamily::Rapid));
 
         for offset in weapon.offsets() {
             for k in 0..=split {
@@ -2831,10 +3477,10 @@ impl Game {
         self.coins_earned += coins;
 
         // Leech: kills trickle health back, more often at higher levels.
-        let leech = self.boon(BoonKind::Leech);
-        if leech > 0 {
+        let leech = self.boon_family(BoonFamily::Leech);
+        if leech > 0.0 {
             self.kills_since_heal += 1;
-            let need = 16 - 3 * leech;
+            let need = (16.0 - 3.0 * leech).max(4.0).round() as u32;
             if self.kills_since_heal >= need {
                 self.kills_since_heal = 0;
                 if self.player.hp < self.player.max_hp {
@@ -4221,5 +4867,79 @@ mod tests {
         let a = Rect::new(0.0, 0.0, 10.0, 10.0);
         let b = Rect::new(5.0, 5.0, 10.0, 10.0);
         assert!(a.overlaps(b) && b.overlaps(a));
+    }
+
+    #[test]
+    fn sixty_cards_are_all_cards_have_text_and_cover_every_family() {
+        assert_eq!(BoonKind::ALL.len(), 60);
+        for (index, kind) in BoonKind::ALL.iter().enumerate() {
+            assert_eq!(kind.index(), index, "table drifted at {}", index);
+            let spec = kind.spec();
+            assert!(!spec.label.is_empty(), "card {} has no label", index);
+            assert!(!spec.detail.is_empty(), "card {} has no rule line", index);
+            assert!(!spec.flavour.is_empty(), "card {} has no flavour", index);
+            assert!(spec.potency > 0.0, "card {} has no effect", index);
+            assert!(spec.max >= 2, "card {} cannot stack", index);
+        }
+        for family in [
+            BoonFamily::Power,
+            BoonFamily::Rapid,
+            BoonFamily::Split,
+            BoonFamily::Pierce,
+            BoonFamily::Crit,
+            BoonFamily::Leech,
+            BoonFamily::Aegis,
+            BoonFamily::Sprint,
+        ] {
+            let count = BOONS.iter().filter(|spec| spec.family == family).count();
+            assert!(count >= 6, "family has only {} cards", count);
+        }
+    }
+
+    #[test]
+    fn family_points_follow_each_cards_potency() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        for kind in &BoonKind::ALL {
+            game.boons[kind.index()] = 0;
+        }
+        assert_eq!(game.boon_family(BoonFamily::Power), 0.0);
+        // 弹芯超载: 1 point per level, 钨钢弹芯: half a point per level.
+        game.boons[BoonKind::Overcharge.index()] = 2;
+        game.boons[BoonKind::Tungsten.index()] = 3;
+        assert_eq!(game.boon_family(BoonFamily::Power), 3.5);
+        assert_eq!(game.boon_family(BoonFamily::Rapid), 0.0);
+    }
+
+    #[test]
+    fn a_weak_card_and_a_strong_card_are_not_the_same_buff() {
+        let mut weak = Game::new(SaveData::default());
+        weak.start_run();
+        weak.boons = [0; BOON_COUNT];
+        weak.boons[BoonKind::Tungsten.index()] = 4;
+        let mut strong = Game::new(SaveData::default());
+        strong.start_run();
+        strong.boons = [0; BOON_COUNT];
+        strong.boons[BoonKind::Shaped.index()] = 2;
+        assert_eq!(weak.boon_family(BoonFamily::Power), 2.0);
+        assert_eq!(strong.boon_family(BoonFamily::Power), 4.0);
+    }
+
+    #[test]
+    fn every_card_can_be_offered() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        let mut seen = vec![false; BOON_COUNT];
+        // The offer pool has no weights, so repeated rolls must eventually
+        // surface every card unless one is stuck at max.
+        for _ in 0..900 {
+            game.roll_boons();
+            for kind in &game.boon_choices {
+                seen[kind.index()] = true;
+            }
+        }
+        for (index, found) in seen.iter().enumerate() {
+            assert!(*found, "card {} can never be offered", index);
+        }
     }
 }

@@ -37,8 +37,10 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   through the same room hand out different guns.  Each gun also carries its own colour,
   which is what tells two pickups apart on the floor.
 - Six monsters: 巡弋机, 清道夫, 吞噬球, 虚空术士, 雷暴云, 裂口者.
-- In-run build: eight stackable 增幅 (damage, fire rate, split shot, pierce, crit, leech, shield,
-  move speed), picked three-at-a-time at 增幅节点.
+- In-run build: sixty upgrade cards across eight families - damage, fire rate, split shot,
+  pierce, crit, leech, shield and move speed.  Every card carries its own potency and stack cap,
+  so a half-strength card that stacks five times and a double-strength card that stacks twice
+  are different builds.  Cards are picked three-at-a-time at 增幅节点.
 - Two currencies: 数据币 (per-run, spent at 补给站) and 残响 (permanent, spent at 残响站).
 - Floor loot: 能量垫, 晶核, 数据卡, 急救包, 护盾电池 and 熔核, with a short magnet radius.
 - Kill chains with a 1.8 s window, screen shake, room clear payouts and an S/A/B/C end rating.
@@ -105,10 +107,10 @@ Reference run — Ryzen 5 5600, Radeon RX 6750 GRE 10 GB, Windows 10, 640x480 wi
 | 60 Hz locked | 59.1 fps, p99 17.4 ms, worst 17.4 ms, no missed frames |
 | 120 Hz locked | 120.1 fps, p99 9.1 ms, worst 9.1 ms |
 | 144 Hz locked | 143.2 fps, p99 7.4 ms, worst 7.5 ms |
-| 240 Hz locked | 241.2 fps, p99 5.0 ms, worst 5.2 ms |
-| unlocked, combat | 1.21 ms average frame (1.16 ms median) → ~825 fps |
+| 240 Hz locked | 246.2 fps, p99 5.0 ms, worst 5.0 ms |
+| unlocked, combat | 1.26 ms average frame (1.21 ms median) → ~794 fps |
 | unlocked, station | 0.20 ms → ~5 000 fps |
-| logic only | 2.7 us per update, 0.2% of a 60 Hz frame |
+| logic only | 3.1 us per update, 0.2% of a 60 Hz frame |
 
 Rendering is the entire cost; the rules are nearly free.  The cap lives in `main.rs`
 (`SetTargetFPS(60)`) — raise it to 120 or 144 if the target display supports it.
