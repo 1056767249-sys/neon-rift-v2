@@ -102,7 +102,8 @@ pub unsafe fn meter(x: f32, y: f32, w: f32, h: f32, frac: f32, color: Color, bac
 /// 键帽 + 动作，例如 `[X] 释放`。返回整块占用的宽度，方便横向排版。
 pub unsafe fn key_hint(x: f32, y: f32, key: &str, label: &str, size: i32, color: Color) -> f32 {
     let kw = text_width(key, size) + 10.0;
-    let box_h = if size <= 10 { 14.0 } else { 17.0 };
+    // 14 px 的 HUD 字和 16 px 的菜单字都装得进 17 px 的键帽。
+    let box_h = 17.0;
     fill_rect(x, y - 3.0, kw, box_h, tint(color, 30));
     fill_rect(x, y - 3.0, kw, 1.0, tint(color, 110));
     outline_rect(x, y - 3.0, kw, box_h, tint(color, 130));

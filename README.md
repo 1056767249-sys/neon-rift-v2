@@ -67,13 +67,14 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   blast iris, a tomb arch, a container door, a data vortex and a platform turnstile. The gate stays
   in the same spot on the right wall, so the route reads the same but the place tells you where
   you are.
-- The whole UI is Chinese, drawn from two embedded glyph atlases (16 px for menus and cards, 12 px for
+- The whole UI is Chinese, drawn from two embedded glyph atlases (16 px for menus and cards, 14 px for
   the permanent HUD) so it renders without system fonts.
 - The HUD is two rows tall, not four.  Every top block puts its label, its bar and its number on one
-  line, the bottom bar does the same for skill, dash and gun, and both run on the 12 px atlas at 0.0
-  scale — a 40 px block instead of 76, a 38 px action bar instead of 48, leaving 24 more pixels of
-  street above the hero.  The 12 px set is re-typeset from Unifont rather than downscaled from the
-  16 px one, because a 0.75 scale drops whole one-pixel strokes out of Chinese glyphs.
+  line, the bottom bar stacks skill, dash and gun in two, and both run on the 14 px atlas — a 44 px
+  block instead of 76, a 42 px action bar instead of 48, leaving 22 more pixels of street above the
+  hero.  The 14 px set is re-typeset from Unifont rather than downscaled from the 16 px one, because
+  a 0.75 scale drops whole one-pixel strokes out of Chinese glyphs; 12 px was tried and the strokes
+  clumped, so the HUD stops at 14.
 - Every plate in the game is drawn through one shared chrome in `src/widgets.rs`: a cut top-right
   corner, a two-tone top rule, a lit left spine and a hairline edge.  The three HUD blocks, the
   build strip, the boss banner and the three action blocks sit on one fixed column grid
@@ -96,12 +97,13 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   静电码头, ending at 终章 裂隙核心.  Entering a room slides a chapter card in for two and a half
   seconds — name, region, one line of setting, and who holds the end of that region — and the pause
   board, the route bar (序/一/二/三/四/五/终) and the settlement sheet all read from that one table.
-- 第五章 is a 守门节点, the one boss the run meets before the finale.  Two ordinary waves set the
-  stage, then 亡忆集合体 — the keeper named on that chapter's card — walks in with a real boss body,
-  a real moveset and a bar of its own.  It borrows a silhouette rather than owning one (and steps to
-  the next silhouette if the finale drew the same body this run), its health is 58% of the finale's,
-  it pays 24 coins instead of 48, and it drops one implant instead of a boss's full payout.  Winning
-  opens the exit; the run keeps going.
+- Two slots are 守门节点 — chapters 二 and 四 — so the route reads fight, choice, gate, choice, gate,
+  choice, core: every time the run hands you a build decision, the next room asks whether it holds.
+  Two ordinary waves set the stage, then the keeper named on that chapter's card walks in with a real
+  boss body, a real moveset and a bar of its own.  Each gate borrows a silhouette rather than owning
+  one, steps forward if the finale or the other gate already drew that body this run, and runs at 46%
+  (第二章) or 58% (第四章) of the finale's health; the first pays 16 coins, the second 24, and both
+  drop a single implant.  Winning opens the exit; the run keeps going.
 - The last door is not a door.  Behind it the core asks the only question it has — 你还要再回来几次 —
   and three answers stand on the table.  封口 seals the rift and files every memory with it; 接管 wires
   the rift into the city and lets it stay; 不回答 is the hidden one.  The first two are choices and are
@@ -114,7 +116,7 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   stops in chapter four leaves the last three slots dark.  The 档案 stall opens the same cabinet as
   three drawers — seven chapter folders with their keeper's name, eight achievement lamps, and the
   ledger — with eight lamps lit from what the save actually recorded: first run, all seven chapters,
-  all three answers, a 20-chain, 800 echoes in one run, eight weapon swaps in one run, three gate
+  all three answers, a 20-chain, 800 echoes in one run, eight weapon swaps in one run, both gate
   bosses in one run, and the walker ending.  A lit lamp is never extinguished; an unlit one shows
   how far along it is (档案 3/7, 连击 12/20).
 - The run is settled at the shelter, not at the first door: the map board rolls the boss, the two

@@ -354,7 +354,7 @@ unsafe fn draw_title_hero(game: &Game) {
     p.rect.y = 402.0 - p.rect.h;
     p.facing = -1.0;
     p.on_ground = true;
-    p.anim = game.time * 1.2;
+    p.anim = game.time * game::IDLE_RATE;
 
     // Pool lamp: a soft cyan disc under the boots plus a cone of light.
     fill_circle(486.0, 404.0, 44.0, tint(CYAN, 20));
@@ -428,8 +428,9 @@ pub unsafe fn draw_hub(game: &Game) {
     p.rect.y = 424.0 - p.rect.h;
     p.facing = 1.0;
     p.on_ground = true;
+    // 与局内同一条呼吸曲线；拉开面板时角色站定，时钟停住。
     p.anim = if game.panel == Panel::None {
-        game.time * 1.2
+        game.time * game::IDLE_RATE
     } else {
         0.0
     };
@@ -1006,7 +1007,7 @@ unsafe fn panel_roster(game: &Game, x: f32, y: f32, w: f32) {
     p.rect.y = floor - p.rect.h;
     p.facing = 1.0;
     p.on_ground = true;
-    p.anim = game.time * 1.2;
+    p.anim = game.time * game::IDLE_RATE;
     draw_player(&p, game.hero);
     // A locked body is drawn through its own silhouette, so the roster reads
     // as "not yet mine" without hiding what the character looks like.
@@ -1336,12 +1337,20 @@ unsafe fn save_archives(game: &Game, x: f32, y: f32, w: f32) {
             16,
             if filed { TEXT } else { tint(MUTED, 135) },
         );
-        // 区主最多两行：12 px 字实际占 16 px 高，行距必须给足，否则第二
-        // 行会压在下面的归档状态上。
-        for (k, line) in wrap_cjk(CHAPTERS[i].keeper, cell_w - 8.0, 12)
-            .iter()
-            .take(2)
-            .enumerate()
+        // 区主名三到五个字。按宽度折行会折出「无人守 / 门」这种一头沉的
+        // 两段，所以对半分：四个字 2+2、五个字 3+2，两行看起来才是一块。
+        let keeper = CHAPTERS[i].keeper;
+        let letters: Vec<char> = keeper.chars().collect();
+        let lines: Vec<String> = if letters.len() <= 3 {
+            vec![keeper.to_string()]
+        } else {
+            let cut = (letters.len() + 1) / 2;
+            vec![
+                letters[..cut].iter().collect(),
+                letters[cut..].iter().collect(),
+            ]
+        };
+        for (k, line) in lines.iter().take(2).enumerate()
         {
             text_centered(
                 line,
@@ -1405,14 +1414,14 @@ unsafe fn save_lamps(game: &Game, x: f32, y: f32, w: f32) {
     let cols = 4.0;
     let gap = 10.0;
     let cell_w = (w - 56.0 - gap * (cols - 1.0)) / cols;
-    let cell_h = 104.0;
+    let cell_h = 92.0;
     let start = x + 28.0;
     let top = y + 108.0;
     for i in 0..LAMP_COUNT {
         let col = (i % 4) as f32;
         let row = (i / 4) as f32;
         let cx = start + col * (cell_w + gap);
-        let cy = top + row * (cell_h + 16.0);
+        let cy = top + row * (cell_h + 18.0);
         let lit = game.lamp_lit(i);
         let on = game.panel_cursor == i;
         let accent = if lit { YELLOW } else { tint(GRID, 205) };
@@ -1425,24 +1434,27 @@ unsafe fn save_lamps(game: &Game, x: f32, y: f32, w: f32) {
             2.0,
             if lit { tint(YELLOW, 220) } else { tint(GRID, 190) },
         );
-        // 灯座：亮的是实心灯，灭的是圆框。
-        let lx = cx + 18.0;
-        let ly = cy + 20.0;
-        fill_rect(lx - 2.0, ly + 7.0, 4.0, 5.0, tint(GRID, 200));
+        // 灯座挂在右上角，像一块牌子上的指示灯：文字从同一条左边线起排，
+        // 名字与下面几行说明永远对齐，谁也挤不着谁。
+        let lx = cx + cell_w - 18.0;
+        let ly = cy + 19.0;
+        fill_rect(lx - 1.0, ly + 6.0, 2.0, 4.0, tint(GRID, 200));
         if lit {
-            fill_circle(lx, ly, 6.0, YELLOW);
-            fill_circle(lx, ly, 13.0, tint(YELLOW, 26));
+            fill_circle(lx, ly, 5.0, YELLOW);
+            fill_circle(lx, ly, 11.0, tint(YELLOW, 26));
         } else {
-            raylib_sys::DrawCircleLines(lx as i32, ly as i32, 6.0, tint(MUTED, 150));
+            raylib_sys::DrawCircleLines(lx as i32, ly as i32, 5.0, tint(MUTED, 150));
         }
         text(
             LAMPS[i].name,
-            (cx + 32.0) as i32,
-            (cy + 12.0) as i32,
+            (cx + 10.0) as i32,
+            (cy + 10.0) as i32,
             12,
             if lit { tint(YELLOW, 250) } else { tint(MUTED, 160) },
         );
         let hint = game.lamp_hint(i);
+        // 说明区固定三行高：短的那几盏不会把卡片读成空的，长的那几盏也
+        // 不会顶到底边。宽度按格子减两侧各 10 px 折行，绝不越界。
         for (k, line) in wrap_cjk(&hint, cell_w - 20.0, 12)
             .iter()
             .take(3)
@@ -1451,7 +1463,7 @@ unsafe fn save_lamps(game: &Game, x: f32, y: f32, w: f32) {
             text(
                 line,
                 (cx + 10.0) as i32,
-                (cy + 40.0 + k as f32 * 16.0) as i32,
+                (cy + 34.0 + k as f32 * 16.0) as i32,
                 12,
                 if lit { tint(TEXT, 205) } else { tint(MUTED, 135) },
             );

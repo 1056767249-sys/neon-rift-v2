@@ -97,11 +97,12 @@ def main() -> int:
         return 1
 
     chars = atlas_characters()
-    # 两套：16 px 给所有菜单和卡片，12 px 给常驻 HUD。HUD 一缩小，
-    # 屏幕上下就各让出一条街景；菜单不动，读起来还是原来的分量。
+    # 两套：16 px 给所有菜单和卡片，14 px 给常驻 HUD。HUD 需要比菜单
+    # 轻一档（两行的预算只够 14），但 12 px 的中文笔画会糊成块，所以
+    # 取 14 —— 缩得动，也还认得出。
     for cell_size, png_name, rust_name, prefix in (
         (CELL, "ui_atlas", "ui_atlas.rs", "UI"),
-        (12, "ui_small", "ui_small_atlas.rs", "SMALL"),
+        (14, "ui_hud", "ui_hud_atlas.rs", "HUD"),
     ):
         atlas = render(chars, font_path, cell_size)
         png = ROOT / f"assets/fonts/{png_name}.png"

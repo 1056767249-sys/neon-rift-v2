@@ -1,5 +1,5 @@
 use crate::ui_atlas::{UI_ADVANCE, UI_ATLAS_COLS, UI_CELL, UI_CHARS};
-use crate::ui_small_atlas::{SMALL_ADVANCE, SMALL_ATLAS_COLS, SMALL_CELL, SMALL_CHARS};
+use crate::ui_hud_atlas::{HUD_ADVANCE, HUD_ATLAS_COLS, HUD_CELL, HUD_CHARS};
 use raylib_sys::{
     Color, DrawTexturePro, LoadImageFromMemory, LoadTextureFromImage, Rectangle, SetTextureFilter,
     Texture2D, TextureFilter, UnloadImage, Vector2,
@@ -8,10 +8,11 @@ use std::ffi::{c_int, c_uchar, CString};
 
 // Embedded so the same binary works on desktop and inside the Gizlet package.
 static ATLAS_PNG: &[u8] = include_bytes!("../assets/fonts/ui_atlas.png");
-// 12 px 的一套专门给常驻 HUD：缩小后的面板放 16 px 的字会撑破两行的预算。
-static SMALL_PNG: &[u8] = include_bytes!("../assets/fonts/ui_small.png");
+// 14 px 的一套专门给常驻 HUD：两行的预算放不下 16 px，而 12 px 的中文
+// 笔画会糊成块。14 是这两条线之间还能认字的那一档。
+static HUD_PNG: &[u8] = include_bytes!("../assets/fonts/ui_hud.png");
 
-/// 一张点阵字图集。16 px 与 12 px 两套共用这一份实现，只有格子大小、
+/// 一张点阵字图集。16 px 与 14 px 两套共用这一份实现，只有格子大小、
 /// 字宽表和字符表不同；绘制路径完全一致，所以两边永远同步。
 pub struct UiFont {
     texture: Texture2D,
@@ -26,13 +27,13 @@ impl UiFont {
         Self::load_atlas(ATLAS_PNG, UI_CELL, UI_ATLAS_COLS, UI_CHARS, UI_ADVANCE)
     }
 
-    pub unsafe fn load_small() -> Self {
+    pub unsafe fn load_hud() -> Self {
         Self::load_atlas(
-            SMALL_PNG,
-            SMALL_CELL,
-            SMALL_ATLAS_COLS,
-            SMALL_CHARS,
-            SMALL_ADVANCE,
+            HUD_PNG,
+            HUD_CELL,
+            HUD_ATLAS_COLS,
+            HUD_CHARS,
+            HUD_ADVANCE,
         )
     }
 
