@@ -13,7 +13,8 @@ pub const SCREEN_H: i32 = 480;
 pub const WORLD_W: f32 = SCREEN_W as f32 * 2.0;
 pub const WORLD_H: f32 = SCREEN_H as f32;
 pub const MAX_BULLETS: usize = 260;
-pub const ROOM_COUNT: usize = 24;
+/// Seven painted themes crossed with nine platform skeletons.
+pub const ROOM_COUNT: usize = 63;
 /// How many combat rooms a single run can clear at most: three fixed
 /// fights, three gamble slots and the boss.  This is what the station's
 /// "best" readout counts, so it is separate from the room count.
@@ -2243,7 +2244,6 @@ const MAGNET_RANGE: f32 = 54.0;
 const MAGNET_SPEED: f32 = 240.0;
 
 struct RoomDef {
-    name: &'static str,
     platforms: Vec<Rect>,
     /// The bestiary this room draws its waves from.
     cast: &'static [EnemyKind],
@@ -2251,21 +2251,22 @@ struct RoomDef {
     /// every time the room loads, so the same room hands out different guns
     /// on different runs.
     weapon_pool: &'static [WeaponKind],
-    /// Where the weapon pickups sit.
-    pickup_spots: &'static [(f32, f32)],
+    /// Where the weapon pickups sit, already in world coordinates.
+    pickup_spots: Vec<(f32, f32)>,
     /// Hand-placed loot, besides whatever the monsters scatter on death.
     drops: Vec<(DropKind, f32, f32)>,
 }
 
-fn base_room_def(index: usize) -> RoomDef {
-    match index {
-        0 => RoomDef {
-            name: "霓虹街道",
-            platforms: vec![
-                Rect::new(0.0, FLOOR_Y, 640.0, 56.0),
-                Rect::new(160.0, 344.0, 150.0, 16.0),
-                Rect::new(400.0, 300.0, 124.0, 16.0),
-            ],
+/// What lives and shoots in a painted theme.  Layout and loot come from the
+/// skeleton, so a theme only has to name its roster.
+struct ThemeRoster {
+    cast: &'static [EnemyKind],
+    weapon_pool: &'static [WeaponKind],
+}
+
+fn theme_roster(theme: usize) -> ThemeRoster {
+    match theme {
+        0 => ThemeRoster {
             cast: &[EnemyKind::Drone, EnemyKind::Cleaner, EnemyKind::Orb],
             weapon_pool: &[
                 WeaponKind::Pulse,
@@ -2275,21 +2276,8 @@ fn base_room_def(index: usize) -> RoomDef {
                 WeaponKind::Buzz,
                 WeaponKind::Rail,
             ],
-            pickup_spots: &[(416.0, 268.0), (190.0, 320.0), (330.0, 398.0)],
-            drops: vec![
-                (DropKind::Medkit, 92.0, 400.0),
-                (DropKind::Shard, 462.0, 400.0),
-                (DropKind::Cell, 236.0, 314.0),
-            ],
         },
-        1 => RoomDef {
-            name: "崩塌晶格",
-            platforms: vec![
-                Rect::new(0.0, FLOOR_Y, 640.0, 56.0),
-                Rect::new(96.0, 348.0, 140.0, 16.0),
-                Rect::new(300.0, 286.0, 140.0, 16.0),
-                Rect::new(492.0, 344.0, 110.0, 16.0),
-            ],
+        1 => ThemeRoster {
             cast: &[
                 EnemyKind::Orb,
                 EnemyKind::Mage,
@@ -2304,21 +2292,8 @@ fn base_room_def(index: usize) -> RoomDef {
                 WeaponKind::Lens,
                 WeaponKind::Bead,
             ],
-            pickup_spots: &[(330.0, 262.0), (118.0, 322.0), (420.0, 398.0)],
-            drops: vec![
-                (DropKind::Pad, 74.0, 400.0),
-                (DropKind::Medkit, 306.0, 400.0),
-                (DropKind::Card, 540.0, 314.0),
-                (DropKind::Shard, 168.0, 258.0),
-            ],
         },
-        2 => RoomDef {
-            name: "熔核圣坛",
-            platforms: vec![
-                Rect::new(0.0, FLOOR_Y, 640.0, 56.0),
-                Rect::new(140.0, 340.0, 130.0, 16.0),
-                Rect::new(360.0, 300.0, 140.0, 16.0),
-            ],
+        2 => ThemeRoster {
             cast: &[
                 EnemyKind::Maw,
                 EnemyKind::Mage,
@@ -2333,27 +2308,9 @@ fn base_room_def(index: usize) -> RoomDef {
                 WeaponKind::Triple,
                 WeaponKind::Coil,
             ],
-            pickup_spots: &[(168.0, 314.0), (300.0, 398.0), (450.0, 274.0)],
-            drops: vec![
-                (DropKind::Cell, 60.0, 400.0),
-                (DropKind::Meltdown, 236.0, 398.0),
-                (DropKind::Card, 402.0, 274.0),
-                (DropKind::Medkit, 520.0, 400.0),
-            ],
         },
-        3 => RoomDef {
-            name: "静谧墓园",
-            platforms: vec![
-                Rect::new(0.0, FLOOR_Y, 640.0, 56.0),
-                Rect::new(80.0, 352.0, 120.0, 16.0),
-                Rect::new(260.0, 312.0, 120.0, 16.0),
-                Rect::new(450.0, 336.0, 120.0, 16.0),
-            ],
-            cast: &[
-                EnemyKind::Maw,
-                EnemyKind::Mage,
-                EnemyKind::Cloud,
-            ],
+        3 => ThemeRoster {
+            cast: &[EnemyKind::Maw, EnemyKind::Mage, EnemyKind::Cloud],
             weapon_pool: &[
                 WeaponKind::Edge,
                 WeaponKind::Tendril,
@@ -2362,26 +2319,9 @@ fn base_room_def(index: usize) -> RoomDef {
                 WeaponKind::Orb,
                 WeaponKind::Arc,
             ],
-            pickup_spots: &[(118.0, 322.0), (490.0, 310.0), (300.0, 286.0)],
-            drops: vec![
-                (DropKind::Shard, 130.0, 400.0),
-                (DropKind::Pad, 300.0, 400.0),
-                (DropKind::Medkit, 510.0, 400.0),
-            ],
         },
-        4 => RoomDef {
-            name: "雷暴港区",
-            platforms: vec![
-                Rect::new(0.0, FLOOR_Y, 640.0, 56.0),
-                Rect::new(120.0, 346.0, 150.0, 16.0),
-                Rect::new(330.0, 296.0, 120.0, 16.0),
-                Rect::new(500.0, 340.0, 100.0, 16.0),
-            ],
-            cast: &[
-                EnemyKind::Drone,
-                EnemyKind::Cleaner,
-                EnemyKind::Orb,
-            ],
+        4 => ThemeRoster {
+            cast: &[EnemyKind::Drone, EnemyKind::Cleaner, EnemyKind::Orb],
             weapon_pool: &[
                 WeaponKind::Storm,
                 WeaponKind::Arc,
@@ -2390,26 +2330,9 @@ fn base_room_def(index: usize) -> RoomDef {
                 WeaponKind::Plasma,
                 WeaponKind::Beacon,
             ],
-            pickup_spots: &[(360.0, 272.0), (150.0, 322.0), (430.0, 398.0)],
-            drops: vec![
-                (DropKind::Cell, 84.0, 400.0),
-                (DropKind::Card, 250.0, 400.0),
-                (DropKind::Shard, 520.0, 400.0),
-            ],
         },
-        5 => RoomDef {
-            name: "漩涡回廊",
-            platforms: vec![
-                Rect::new(0.0, FLOOR_Y, 640.0, 56.0),
-                Rect::new(100.0, 350.0, 130.0, 16.0),
-                Rect::new(290.0, 302.0, 120.0, 16.0),
-                Rect::new(460.0, 336.0, 120.0, 16.0),
-            ],
-            cast: &[
-                EnemyKind::Mage,
-                EnemyKind::Cloud,
-                EnemyKind::Maw,
-            ],
+        5 => ThemeRoster {
+            cast: &[EnemyKind::Mage, EnemyKind::Cloud, EnemyKind::Maw],
             weapon_pool: &[
                 WeaponKind::Beacon,
                 WeaponKind::Ray,
@@ -2418,20 +2341,8 @@ fn base_room_def(index: usize) -> RoomDef {
                 WeaponKind::Flare,
                 WeaponKind::Neutron,
             ],
-            pickup_spots: &[(320.0, 278.0), (490.0, 312.0), (140.0, 324.0)],
-            drops: vec![
-                (DropKind::Pad, 140.0, 400.0),
-                (DropKind::Meltdown, 330.0, 400.0),
-                (DropKind::Medkit, 520.0, 400.0),
-            ],
         },
-        _ => RoomDef {
-            name: "废弃站台",
-            platforms: vec![
-                Rect::new(0.0, FLOOR_Y, 640.0, 56.0),
-                Rect::new(150.0, 342.0, 140.0, 16.0),
-                Rect::new(370.0, 296.0, 130.0, 16.0),
-            ],
+        _ => ThemeRoster {
             cast: &[
                 EnemyKind::Drone,
                 EnemyKind::Cleaner,
@@ -2446,108 +2357,272 @@ fn base_room_def(index: usize) -> RoomDef {
                 WeaponKind::Edge,
                 WeaponKind::Trigger,
             ],
-            pickup_spots: &[(180.0, 318.0), (400.0, 272.0), (200.0, 398.0)],
-            drops: vec![
-                (DropKind::Shard, 90.0, 400.0),
-                (DropKind::Cell, 300.0, 400.0),
-                (DropKind::Card, 540.0, 400.0),
-            ],
         },
+    }
+}
+
+/// Anything above this height counts as the upper tier and is mirrored into
+/// the same band on the far side; below it the ledges stay near the floor.
+const TIER_SPLIT: f32 = 296.0;
+/// Mirroring clamps the two tiers into these bands so a catwalk can never be
+/// dragged down to head height, nor a step lifted out of a jump.
+const TIER_TOP: f32 = 288.0;
+const TIER_BOTTOM: f32 = 300.0;
+
+// Near-half skeletons, in 640 px space, floor excluded.  A jump clears roughly
+// 170 px, so every ledge here is either reachable from the floor or from the
+// step before it.
+const LEDGES: [(f32, f32, f32); 2] = [(160.0, 344.0, 150.0), (400.0, 300.0, 124.0)];
+const TWIN_TIER: [(f32, f32, f32); 4] = [
+    (108.0, 352.0, 130.0),
+    (470.0, 352.0, 110.0),
+    (206.0, 258.0, 170.0),
+    (430.0, 264.0, 140.0),
+];
+const STAIRS: [(f32, f32, f32); 4] = [
+    (64.0, 360.0, 110.0),
+    (206.0, 314.0, 110.0),
+    (348.0, 268.0, 110.0),
+    (490.0, 306.0, 104.0),
+];
+const PIT: [(f32, f32, f32); 3] = [
+    (104.0, 350.0, 124.0),
+    (424.0, 350.0, 124.0),
+    (252.0, 262.0, 136.0),
+];
+const TOWERS: [(f32, f32, f32); 4] = [
+    (136.0, 352.0, 104.0),
+    (136.0, 286.0, 104.0),
+    (404.0, 342.0, 104.0),
+    (404.0, 272.0, 104.0),
+];
+const BRIDGE: [(f32, f32, f32); 1] = [(148.0, 308.0, 344.0)];
+// A canopy with no way up would be scenery: two perches at jump range carry
+// the climb to the roof walk.
+const CANOPY: [(f32, f32, f32); 4] = [
+    (44.0, 336.0, 98.0),
+    (498.0, 336.0, 98.0),
+    (56.0, 266.0, 200.0),
+    (330.0, 266.0, 214.0),
+];
+const SPLIT: [(f32, f32, f32); 4] = [
+    (56.0, 352.0, 140.0),
+    (300.0, 352.0, 140.0),
+    (516.0, 340.0, 108.0),
+    (176.0, 260.0, 132.0),
+];
+const NEST: [(f32, f32, f32); 3] = [
+    (196.0, 340.0, 244.0),
+    (52.0, 310.0, 92.0),
+    (498.0, 310.0, 92.0),
+];
+
+/// Nine platform skeletons.  A room is a painted theme crossed with one of
+/// these, so the same backdrop can be walked as a single span, a staircase, a
+/// pit or a two-tier gallery without repainting it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Layout {
+    Ledges,
+    TwinTier,
+    Stairs,
+    Pit,
+    Towers,
+    Bridge,
+    Canopy,
+    Split,
+    Nest,
+}
+
+impl Layout {
+    pub const ALL: [Layout; 9] = [
+        Layout::Ledges,
+        Layout::TwinTier,
+        Layout::Stairs,
+        Layout::Pit,
+        Layout::Towers,
+        Layout::Bridge,
+        Layout::Canopy,
+        Layout::Split,
+        Layout::Nest,
+    ];
+
+    /// The skeleton a room wears.  Themes rotate the order, so two themes that
+    /// share a variant number never share a silhouette on the route.
+    pub fn of(theme: usize, variant: usize) -> Layout {
+        Layout::ALL[(theme + variant) % Layout::ALL.len()]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Layout::Ledges => "单层台地",
+            Layout::TwinTier => "双层回廊",
+            Layout::Stairs => "阶梯井",
+            Layout::Pit => "断口坑",
+            Layout::Towers => "双塔台",
+            Layout::Bridge => "长桥",
+            Layout::Canopy => "高层天棚",
+            Layout::Split => "三段台",
+            Layout::Nest => "环巢",
+        }
+    }
+
+    pub fn near(self) -> &'static [(f32, f32, f32)] {
+        match self {
+            Layout::Ledges => &LEDGES,
+            Layout::TwinTier => &TWIN_TIER,
+            Layout::Stairs => &STAIRS,
+            Layout::Pit => &PIT,
+            Layout::Towers => &TOWERS,
+            Layout::Bridge => &BRIDGE,
+            Layout::Canopy => &CANOPY,
+            Layout::Split => &SPLIT,
+            Layout::Nest => &NEST,
+        }
+    }
+
+    /// A room with something to climb gets a second connector across the seam,
+    /// so both tiers run the full width of the world.
+    pub fn has_upper(self) -> bool {
+        self.near().iter().any(|&(_, y, _)| y < TIER_SPLIT)
     }
 }
 
 /// The painted themes were authored for one screen.  A room now covers two
 /// screens: keep the hand-placed near half, mirror its ledges into the far
-/// half, and add two connectors across the middle so the walk between them
-/// has its own jumps.
-fn expand_platforms(near: Vec<Rect>, variant: usize) -> Vec<Rect> {
-    let mut out = Vec::with_capacity(near.len() * 2 + 2);
+/// half inside their own tier, and add the connectors that make the walk
+/// between the halves its own set of jumps.
+fn expand_platforms(layout: Layout, variant: usize) -> Vec<Rect> {
+    let near = layout.near();
+    let mut out = Vec::with_capacity(near.len() * 2 + 3);
     out.push(Rect::new(0.0, FLOOR_Y, WORLD_W, 56.0));
-    for rect in near.iter().skip(1) {
-        out.push(*rect);
+    for &(x, y, w) in near {
+        out.push(Rect::new(x, y, w, 16.0));
     }
-    for (index, rect) in near.iter().skip(1).enumerate() {
-        let x = WORLD_W - rect.x - rect.w - 28.0;
-        let bob = ((variant + index) % 3) as f32 * 8.0 - 8.0;
+    for (index, &(x, y, w)) in near.iter().enumerate() {
+        let fx = (WORLD_W - x - w - 28.0).clamp(20.0, WORLD_W - w - 20.0);
+        let bob = ((variant + index) % 3) as f32 * 6.0 - 6.0;
+        let fy = if y < TIER_SPLIT {
+            (y + bob).clamp(244.0, TIER_TOP)
+        } else {
+            (y + bob).clamp(TIER_BOTTOM, 362.0)
+        };
+        out.push(Rect::new(fx, fy, w, 16.0));
+    }
+    out.push(Rect::new(
+        548.0 + (variant % 2) as f32 * 22.0,
+        336.0,
+        152.0,
+        16.0,
+    ));
+    if layout.has_upper() {
         out.push(Rect::new(
-            x.clamp(20.0, WORLD_W - rect.w - 20.0),
-            (rect.y + bob).clamp(272.0, 360.0),
-            rect.w,
-            rect.h,
+            790.0 - (variant % 3) as f32 * 20.0,
+            266.0,
+            144.0,
+            16.0,
         ));
     }
-    out.push(Rect::new(
-        556.0 + (variant % 2) as f32 * 28.0,
-        328.0,
-        150.0,
-        16.0,
-    ));
-    out.push(Rect::new(
-        836.0 - (variant % 3) as f32 * 22.0,
-        298.0,
-        140.0,
-        16.0,
-    ));
     out
 }
 
-/// Twenty-four named rooms built from seven painted themes.  Variants reuse
-/// the theme's bestiary and weapon pool, but move the platforms and the loot
-/// around, so learning one layout does not solve another room.
-/// Twenty-four rooms over seven themes: the first three themes get a fourth
-/// variant, the rest get three.  Keep the count in one place so rolling and
-/// resolving a variant can never disagree.
+/// Loot rides on the ledges it belongs to.  Every other ledge carries one
+/// pickup, and the rotation starts on a different kind in each theme, so a
+/// room never pays out the same way twice.
+fn auto_loot(theme: usize, variant: usize, platforms: &[Rect]) -> Vec<(DropKind, f32, f32)> {
+    const CYCLE: [DropKind; 5] = [
+        DropKind::Medkit,
+        DropKind::Shard,
+        DropKind::Cell,
+        DropKind::Card,
+        DropKind::Pad,
+    ];
+    let mut out = Vec::with_capacity(platforms.len());
+    for (index, rect) in platforms.iter().enumerate().skip(1) {
+        if (index + variant) % 2 == 0 {
+            continue;
+        }
+        // A meltdown disc is the room-wide panic button: rare, but every theme
+        // can pay one out on some variant.
+        let kind = if (theme * 3 + index + variant) % 11 == 0 {
+            DropKind::Meltdown
+        } else {
+            CYCLE[(theme + index + variant) % CYCLE.len()]
+        };
+        out.push((kind, rect.x + rect.w * 0.5 - 8.0, rect.y - 26.0));
+    }
+    if out.is_empty() {
+        let rect = platforms.get(1).copied().unwrap_or(Rect::new(0.0, FLOOR_Y, WORLD_W, 56.0));
+        out.push((DropKind::Shard, rect.x + rect.w * 0.5, rect.y - 26.0));
+    }
+    out
+}
+
+/// Three guns, one per third of the world, each sitting on the ledge nearest
+/// that third.  The player has to walk before the choice is complete.
+fn gun_spots(platforms: &[Rect]) -> Vec<(f32, f32)> {
+    let mut spots: Vec<(f32, f32)> = Vec::with_capacity(3);
+    for third in [0.16_f32, 0.5, 0.84] {
+        let target = WORLD_W * third;
+        let mut best: Option<&Rect> = None;
+        let mut best_d = f32::MAX;
+        for rect in platforms.iter().skip(1) {
+            let d = (rect.x + rect.w * 0.5 - target).abs();
+            if d < best_d {
+                best_d = d;
+                best = Some(rect);
+            }
+        }
+        if let Some(rect) = best {
+            let x = rect.x + rect.w * 0.5 - 15.0;
+            // Do not stack two guns on one ledge.
+            if spots.iter().any(|(sx, _)| (sx - x).abs() < 80.0) {
+                continue;
+            }
+            spots.push((x, rect.y - 34.0));
+        }
+    }
+    spots
+}
+
+/// Sixty-three named rooms: seven painted themes crossed with nine skeletons.
+/// A variant reuses its theme's bestiary, guns, weather, material and door but
+/// walks a different silhouette, so learning one layout does not solve another
+/// room.
 pub const fn variants_of(theme: usize) -> usize {
-    (ROOM_COUNT - 1 - theme) / BG_COUNT + 1
+    if theme < ROOM_COUNT % BG_COUNT {
+        ROOM_COUNT / BG_COUNT + 1
+    } else {
+        ROOM_COUNT / BG_COUNT
+    }
 }
 
 pub const ROOM_NAMES: [&str; ROOM_COUNT] = [
+    // Variant 0: one room per painted theme, in theme order.  A run's slot
+    // numbers still index this table the same way the pool does.
     "霓虹街道", "崩塌晶格", "熔核圣坛", "静谧墓园", "雷暴港区", "漩涡回廊", "废弃站台",
     "雨夜天桥", "晶体回廊", "熔渣通道", "骨碑林", "集装箱场", "数据洪流", "末班列车",
     "广告塔底", "碎晶穹顶", "火种祭坛", "无名墓道", "雨夜码头", "光纤迷宫", "信号塔下",
-    "霓虹后巷", "晶脉深井", "熔炉腹地",
+    "霓虹后巷", "晶脉深井", "熔炉腹地", "亡者回廊", "锈塔吊臂", "漩涡阶梯", "站台夹层",
+    "高架雨棚", "晶簇悬台", "炽流高台", "墓碑阶梯", "港区双层", "反色天井", "铁轨深井",
+    "双层骑楼", "断晶阶梯", "铁渣天桥", "瘴气天井", "龙门吊架", "数据深井", "换乘连廊",
+    "招牌夹道", "晶洞裂隙", "熔池栈道", "悬棺高台", "暴雨栈桥", "光缆双廊", "检票阶梯",
+    "霓虹深井", "晶桥残段", "焦塔双阶", "墓园残桥", "锚链井", "缓流平台", "隧道天桥",
+    "天际连廊", "晶体天井", "熔心穹室", "骨灰穹顶", "集箱天桥", "碎片回廊", "断电穹顶",
 ];
 
 fn room_def(index: usize) -> RoomDef {
     let index = index.min(ROOM_COUNT - 1);
     let theme = index % BG_COUNT;
     let variant = index / BG_COUNT;
-    let mut base = base_room_def(theme);
-    if variant == 0 {
-        base.platforms = expand_platforms(base.platforms, 0);
-        return base;
-    }
-    // Slide a variant's platforms sideways and swap their heights.  The floor
-    // stays put; only the stepping stones change, so a route is new without
-    // ever putting a ledge out of reach.
-    let shift = ((variant * 37 + theme * 19) % 61) as f32 - 30.0;
-    let mut platforms = base.platforms;
-    for (i, rect) in platforms.iter_mut().enumerate() {
-        if i == 0 {
-            continue;
-        }
-        let flip = (i + variant) % 2 == 0;
-        rect.x = (rect.x + if flip { shift } else { -shift }).clamp(24.0, 520.0);
-        rect.y -= ((variant as f32 - 1.0) * 8.0) * (1.0 + i as f32 * 0.25);
-        rect.y = rect.y.clamp(272.0, 360.0);
-    }
-    let platforms = expand_platforms(platforms, variant);
-    // Loot follows its ledge: same side, nudged by a variant-dependent amount.
-    let drops = base
-        .drops
-        .into_iter()
-        .map(|(kind, x, y)| {
-            let dx = ((x as usize + variant * 23 + theme * 11) % 47) as f32 - 23.0;
-            (kind, (x + dx).clamp(24.0, WORLD_W - 40.0), y)
-        })
-        .collect();
+    let layout = Layout::of(theme, variant);
+    let platforms = expand_platforms(layout, variant);
+    let roster = theme_roster(theme);
     RoomDef {
-        name: ROOM_NAMES[index],
+        drops: auto_loot(theme, variant, &platforms),
+        pickup_spots: gun_spots(&platforms),
         platforms,
-        cast: base.cast,
-        weapon_pool: base.weapon_pool,
-        pickup_spots: base.pickup_spots,
-        drops,
+        cast: roster.cast,
+        weapon_pool: roster.weapon_pool,
     }
 }
 
@@ -2752,7 +2827,16 @@ impl Game {
     }
 
     pub fn room_name(&self) -> &'static str {
-        room_def(self.room_index.min(ROOM_COUNT - 1)).name
+        // Straight out of the table: this is read every frame by the HUD, and
+        // building a RoomDef to fetch one string would allocate per frame.
+        ROOM_NAMES[self.room_index.min(ROOM_COUNT - 1)]
+    }
+
+    /// Which skeleton this room is walking.  Shown next to the room name, so
+    /// the player can tell "same street, different shape" at a glance.
+    pub fn room_layout(&self) -> &'static str {
+        let index = self.room_index.min(ROOM_COUNT - 1);
+        Layout::of(index % BG_COUNT, index / BG_COUNT).label()
     }
 
     fn next_rand(&mut self) -> f32 {
@@ -2802,20 +2886,12 @@ impl Game {
         self.platforms = built;
         self.enemies.clear();
         self.drops = if populate {
-            let mut drops: Vec<Drop> = def
-                .drops
+            // Loot already sits on ledges in both halves: the skeleton spans
+            // the whole world, so there is nothing to duplicate.
+            def.drops
                 .iter()
                 .map(|(kind, x, y)| Drop::new(*kind, *x, *y))
-                .collect();
-            // A second set waits in the far half, so walking the room pays.
-            for (kind, x, y) in &def.drops {
-                drops.push(Drop::new(
-                    *kind,
-                    (x + WORLD_W * 0.5).clamp(24.0, WORLD_W - 24.0),
-                    *y,
-                ));
-            }
-            drops
+                .collect()
         } else {
             Vec::new()
         };
@@ -2830,20 +2906,11 @@ impl Game {
             def.pickup_spots
                 .iter()
                 .enumerate()
-                .map(|(i, (x, y))| {
-                    // One gun in each third of the room: the player has to
-                    // move before the choice is complete.
-                    let wx = match i {
-                        0 => *x,
-                        1 => (*x + WORLD_W * 0.5).min(WORLD_W - 40.0),
-                        _ => *x + WORLD_W * 0.25,
-                    };
-                    Pickup {
-                        active: true,
-                        kind: pool[i % pool.len()],
-                        rect: Rect::new(wx, *y, 30.0, 30.0),
-                        phase: 0.0,
-                    }
+                .map(|(i, (x, y))| Pickup {
+                    active: true,
+                    kind: pool[i % pool.len()],
+                    rect: Rect::new(*x, *y, 30.0, 30.0),
+                    phase: 0.0,
                 })
                 .collect()
         } else {
@@ -4747,12 +4814,78 @@ mod tests {
         let mut names = std::collections::HashSet::new();
         for room in 0..ROOM_COUNT {
             let def = room_def(room);
-            assert!(!def.name.is_empty());
-            assert!(names.insert(def.name), "duplicate room name {}", def.name);
+            let name = ROOM_NAMES[room];
+            assert!(!name.is_empty());
+            assert!(names.insert(name), "duplicate room name {name}");
             assert!(!def.platforms.is_empty());
             assert!(!def.cast.is_empty());
         }
         assert_eq!(names.len(), ROOM_COUNT);
+        // Every skeleton is actually walked somewhere in the pool.
+        let mut layouts = std::collections::HashSet::new();
+        for room in 0..ROOM_COUNT {
+            let theme = room % BG_COUNT;
+            let variant = room / BG_COUNT;
+            layouts.insert(Layout::of(theme, variant));
+        }
+        assert_eq!(layouts.len(), Layout::ALL.len());
+    }
+
+    #[test]
+    fn every_ledge_is_reachable_and_inside_the_world() {
+        // A jump clears about 174 px.  Every ledge must either sit within that
+        // of the floor, or within reach of another ledge, and the whole
+        // skeleton has to stay inside the 1280 px world.
+        const JUMP: f32 = 168.0;
+        for room in 0..ROOM_COUNT {
+            let def = room_def(room);
+            for rect in def.platforms.iter().skip(1) {
+                assert!(rect.x >= 0.0 && rect.x + rect.w <= WORLD_W, "room {room} off-world");
+                let reachable = def.platforms.iter().any(|other| {
+                    other.y > rect.y
+                        && other.y - rect.y <= JUMP
+                        && other.x < rect.x + rect.w + 90.0
+                        && rect.x < other.x + other.w + 90.0
+                });
+                assert!(
+                    reachable,
+                    "room {room}: ledge at ({}, {}) has nothing below it within a jump",
+                    rect.x, rect.y
+                );
+            }
+            // Loot and guns have to sit on something, not float in the void.
+            for (kind, x, y) in &def.drops {
+                let _ = kind;
+                let landed = def
+                    .platforms
+                    .iter()
+                    .any(|p| *x + 8.0 >= p.x && *x + 8.0 <= p.x + p.w && (*y - (p.y - 24.0)).abs() < 8.0);
+                assert!(landed, "room {room}: drop at ({x}, {y}) floats");
+            }
+            for (x, y) in &def.pickup_spots {
+                let landed = def
+                    .platforms
+                    .iter()
+                    .any(|p| *x + 15.0 >= p.x && *x + 15.0 <= p.x + p.w && (*y + 34.0 - p.y).abs() < 2.0);
+                assert!(landed, "room {room}: gun at ({x}, {y}) floats");
+            }
+            assert!(!def.pickup_spots.is_empty(), "room {room} offers no gun");
+        }
+    }
+
+    #[test]
+    fn a_two_tier_room_has_a_ceiling_to_climb() {
+        // The point of the new skeletons: at least one of them is a real
+        // second floor, reachable from the ledges below rather than the floor.
+        let mut climbed = 0;
+        for room in 0..ROOM_COUNT {
+            let def = room_def(room);
+            let upper = def.platforms.iter().filter(|p| p.y < TIER_SPLIT).count();
+            if upper >= 2 {
+                climbed += 1;
+            }
+        }
+        assert!(climbed >= 7, "only {climbed} rooms stack a second tier");
     }
 
     #[test]

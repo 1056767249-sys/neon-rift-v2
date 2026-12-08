@@ -1521,7 +1521,10 @@ unsafe fn draw_paused(game: &Game) {
             "节点",
             format!("{}/{}  {}", game.node_index + 1, NODE_COUNT, game.node_kind.label()),
         ),
-        ("房间", game.room_name().to_string()),
+        (
+            "房间",
+            format!("{}·{}", game.room_name(), game.room_layout()),
+        ),
         (
             "波次",
             if game.node_kind.is_combat() {
@@ -2014,7 +2017,17 @@ fn main() {
                     - SCREEN_W as f32 * 0.5)
                     .clamp(0.0, WORLD_W - SCREEN_W as f32);
             }
-            // r0 .. r23: capture any room in the pool by index, for checking
+            // seam<N>: room N with the camera parked across the middle, so the
+            // mirrored far half and the connectors can be checked in one shot.
+            other if other.starts_with("seam") => {
+                let index: usize = other[4..].parse().unwrap_or(0);
+                game.start_run();
+                game.preview_room(index.min(ROOM_COUNT - 1));
+                game.player.rect.x = WORLD_W * 0.5;
+                game.player.rect.y = 424.0 - game.player.rect.h;
+                game.camera_x = (WORLD_W - SCREEN_W as f32) * 0.5;
+            }
+            // r0 .. rNN: capture any room in the pool by index, for checking
             // the painted variants and their weather layers.
             other if other.starts_with('r')
                 && other.len() > 1
@@ -2107,7 +2120,14 @@ fn main() {
                 game.player.shield = 2;
             }
             "paused" => {
+                // Pause panel: also checks the room/layout readout, so the
+                // capture can walk the skeleton names against the atlas.
                 game.start_run();
+                let index: usize = args
+                    .get(3)
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(0);
+                game.preview_room(index.min(ROOM_COUNT - 1));
                 game.kills = 7;
                 game.best_combo = 9;
                 game.boons[BoonKind::Power.index()] = 2;

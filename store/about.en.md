@@ -1,6 +1,6 @@
 # Neon Rift V2
 
-Walk a seven-slot route with three forks through twenty-four neon rooms drawn from seven hand-painted themes, switch weapons mid-run, and spend banked echoes on permanent upgrades at the Echo Station.
+Walk a seven-slot route with three forks through sixty-three neon rooms drawn from seven hand-painted themes and nine platform skeletons, switch weapons mid-run, and spend banked echoes on permanent upgrades at the Echo Station.
 
 ## What to do
 

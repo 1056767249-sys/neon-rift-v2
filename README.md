@@ -7,13 +7,20 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
 ## Scope
 
 - Seven character sheets, all usable from 残响站, each animated from its own pose track.
-- Twenty-four named rooms built from seven painted themes, each backdrop pixelised onto the same 3x3 grid as the actors.  Variants of a theme keep its weather, material and exit, but mirror or re-grade the painting and move the platforms and loot; a seven-slot run rolls an independent variant for each slot
-  and paired with its own weather layer: 霓虹街道 (rain), 崩塌晶格 (falling rubble), 熔核圣坛
-  (embers), 静谧墓园 (fog), 雷暴港区 (lightning), 漩涡回廊 (data motes), 废弃站台 (dust).
-- Every room is a flat floor two viewports wide (1280x480 world, 640x480 camera window) — one
-  ground line, no second tier — with mirrored ledges and two connectors above it. The camera
-  follows the hero, the painted backdrop scrolls at quarter speed, and a slim bar under the route
-  readout shows the visible window, the hero and the distant exit.
+- Sixty-three named rooms: seven painted themes crossed with nine platform skeletons (单层台地,
+  双层回廊, 阶梯井, 断口坑, 双塔台, 长桥, 高层天棚, 三段台, 环巢).  Each backdrop is pixelised onto
+  the same 3x3 grid as the actors.  A variant keeps its theme's weather, material, bestiary and
+  guns, but walks a different silhouette and re-grades the painting; the theme rotates the skeleton
+  order, so two themes never share a layout at the same variant number.  A seven-slot run rolls an
+  independent variant for each slot and is paired with its own weather layer: 霓虹街道 (rain),
+  崩塌晶格 (falling rubble), 熔核圣坛 (embers), 静谧墓园 (fog), 雷暴港区 (lightning),
+  漩涡回廊 (data motes), 废弃站台 (dust).
+- Every room is two viewports wide (1280x480 world, 640x480 camera window).  Each skeleton mirrors
+  its ledges into the far half inside their own tier and puts a connector across the seam at every
+  height it uses, so a two-tier room is climbable on both sides.  Floor loot rides the ledge it
+  belongs to and the three guns sit one per third of the world.  The camera follows the hero, the
+  painted backdrop scrolls at quarter speed, and a slim bar under the route readout shows the
+  visible window, the hero and the distant exit.
 - Each room owns a material, and each platform picks a shape from it: 霓虹街道 gets neon steel
   slabs, crates and grates, 崩塌晶格 gets crystal rings, pillars and slabs, 熔核圣坛 gets slag
   slabs, grates and pillars, and so on for bone, rusted steel, data and concrete. The shapes are
@@ -126,7 +133,9 @@ whole world — and still sits at roughly a tenth of a 60 Hz budget.  The cap li
 
 - `gizlet.toml` — Store metadata and package declarations.
 - `src/main.rs` — Application entry, render loop and input.
-- `src/game.rs` — Pure game state and rules, with unit tests.
+- `src/game.rs` — Pure game state and rules, with unit tests.  The room generator lives here too:
+  `Layout` (the nine skeletons) crossed with the seven themes gives `ROOM_COUNT` rooms, and
+  `auto_loot` / `gun_spots` place pickups on the ledges the skeleton actually produces.
 - `src/save.rs` — Versioned save load/store.
 - `src/sprites.rs` — Embedded sprite textures and the sliced-frame draw helpers.
 - `src/backgrounds.rs` — Painted room backdrops and their procedural weather layers.
