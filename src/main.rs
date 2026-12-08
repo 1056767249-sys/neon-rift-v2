@@ -18,8 +18,8 @@ mod widgets;
 use game::{
     gate_rect, BoonFamily, BoonKind, BossKind, BossOmen, Enemy, EnemyKind, Game, InputState,
     NodeKind, Panel, Scene, WeaponKind, BOSS_BREAK_TIME, BOSS_POSE_TIME, BOSS_VARIANT_COUNT,
-    FAMILY_STEPS, MAX_ROOMS_PER_RUN, NODE_COUNT, ROOM_COUNT, SCREEN_H, SCREEN_W, WAVE_SIZE,
-    WORLD_W,
+    CHAPTER_CARD_TIME, ENDINGS, ENDING_COUNT, FAMILY_STEPS, MAX_ROOMS_PER_RUN, NODE_COUNT, ROOM_COUNT, SCREEN_H,
+    SCREEN_W, WAVE_SIZE, WORLD_W,
 };
 use actor_frames::HERO_NAMES;
 use particles::{Fx, LAYER_BACK, LAYER_FRONT, LAYER_UI};
@@ -94,6 +94,26 @@ pub(crate) unsafe fn text_width(value: &str, size: i32) -> f32 {
 pub(crate) unsafe fn text_centered(value: &str, center_x: f32, y: i32, size: i32, c: Color) {
     let scale = text_scale(size);
     assets().ui.draw_centered(value, center_x, y as f32, scale, c);
+}
+
+/// Break a sentence to fit `max_w`.  The UI font is fixed-width and Chinese has
+/// no word gaps, so measuring one character at a time is both the simplest and
+/// the only correct way to wrap it.
+pub(crate) unsafe fn wrap_cjk(value: &str, max_w: f32, size: i32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for ch in value.chars() {
+        line.push(ch);
+        if text_width(&line, size) > max_w && line.chars().count() > 1 {
+            line.pop();
+            lines.push(std::mem::take(&mut line));
+            line.push(ch);
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
 }
 
 unsafe fn draw_backdrop(game: &Game) {
@@ -751,8 +771,15 @@ unsafe fn draw_hud(game: &Game) {
 
     if game.gate_open {
         let near_gate = game.player.rect.x + game.player.rect.w > gate_rect().x - 72.0;
-        let label = if near_gate { "按 A 进入出口" } else { "出口已开启 >" };
-        widgets::banner(320.0, 396.0, label, if near_gate { YELLOW } else { CYAN });
+        let label = if game.at_core() {
+            if near_gate { "按 A 走进核心" } else { "核心在等你 >" }
+        } else if near_gate {
+            "按 A 进入出口"
+        } else {
+            "出口已开启 >"
+        };
+        let color = if near_gate { YELLOW } else { CYAN };
+        widgets::banner(320.0, 396.0, label, color);
     }
     // A gun on the floor is taken with a press, so it needs the same prompt a
     // door gets.  The exit keeps the lower slot when both are in reach.
@@ -963,6 +990,41 @@ unsafe fn draw_world(game: &Game) {
 unsafe fn draw_combat(game: &Game) {
     draw_world(game);
     draw_hud(game);
+    draw_chapter_card(game);
+}
+
+/// 章节卡：进站那两秒里报一次站名。 七格路线就是七个章节，所以这一条是
+/// 这趟下行唯一的"目录"，比一条 toast 更有分量，但只在开头出现，不挡视线。
+unsafe fn draw_chapter_card(game: &Game) {
+    if game.chapter_t <= 0.0 || game.scene != Scene::Combat {
+        return;
+    }
+    let chapter = game.chapter();
+    // 0.3 秒淡入，0.55 秒淡出，中间停住。
+    let fade = ((CHAPTER_CARD_TIME - game.chapter_t) / 0.3)
+        .clamp(0.0, 1.0)
+        .min((game.chapter_t / 0.55).clamp(0.0, 1.0));
+    if fade <= 0.0 {
+        return;
+    }
+    let a = |v: f32| (v * fade).clamp(0.0, 255.0) as u8;
+    let title = game.chapter_line();
+    let keeper = format!("守门 · {}", chapter.keeper);
+    let w = text_width(&title, 24)
+        .max(text_width(chapter.line, 12))
+        .max(text_width(&keeper, 12))
+        + 72.0;
+    let x = 320.0 - w * 0.5;
+    // 画面上三分之一：脚下那块地是唯一不能挡的东西，怪从哪边来全靠看得见。
+    let y = 140.0;
+
+    widgets::slab(x, y, w, 78.0, tint(DARK, a(214.0)));
+    widgets::outline_slab(x, y, w, 78.0, tint(CYAN, a(170.0)));
+    fill_rect(x, y, 3.0, 78.0, tint(CYAN, a(230.0)));
+    fill_rect(x + 3.0, y, w - 3.0 - widgets::CUT, 2.0, tint(CYAN, a(200.0)));
+    text_centered(&title, 320.0, (y + 8.0) as i32, 24, tint(CYAN, a(255.0)));
+    text_centered(chapter.line, 320.0, (y + 42.0) as i32, 12, tint(MUTED, a(225.0)));
+    text_centered(&keeper, 320.0, (y + 60.0) as i32, 12, tint(MAGENTA, a(205.0)));
 }
 
 /// One glyph per build piece, so three cards never read as three blocks of
@@ -1663,6 +1725,148 @@ unsafe fn draw_route(game: &Game) {
     text(&summary, (fx + 28.0) as i32, (foot_y + 28.0) as i32, 12, tint(MUTED, 220));
 }
 
+/// One colour per answer: cold for sealing, warm for taking the rift into the
+/// city, and the character's own violet for the one that is not a person any
+/// more.
+fn ending_color(index: usize) -> Color {
+    match index {
+        0 => CYAN,
+        1 => ORANGE,
+        _ => MAGENTA,
+    }
+}
+
+/// 终章之后: the core asks, and three answers stand on the table.  Same card
+/// language as the fork picker, except each card is a whole ending and the body
+/// is what it costs.
+unsafe fn draw_ending(game: &Game) {
+    draw_world(game);
+    fill_rect(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32, tint(DARK, 222));
+
+    let (px, py, pw, ph) = (44.0, 22.0, 552.0, 408.0);
+    widgets::plate(px, py, pw, ph, MAGENTA, 253);
+    widgets::masthead(
+        px,
+        py + 11.0,
+        pw,
+        "裂隙核心",
+        "它不恨你，只是一直在问：你还要再回来几次？",
+        MAGENTA,
+    );
+
+    let (cw, ch, gap) = (168.0, 252.0, 16.0);
+    let left = px + (pw - (cw * 3.0 + gap * 2.0)) * 0.5;
+    let card_y = 112.0;
+
+    for index in 0..ENDING_COUNT {
+        let ending = &ENDINGS[index];
+        let open = game.ending_available(index);
+        let selected = index == game.ending_cursor;
+        let color = if open { ending_color(index) } else { tint(MUTED, 200) };
+        let x = left + index as f32 * (cw + gap);
+        widgets::card(x, card_y, cw, ch, color, selected && open);
+        if !open {
+            // A locked answer keeps the card, greys the art: the shape of the
+            // hidden ending should be visible before it can be taken.
+            fill_rect(x + 2.0, card_y + 2.0, cw - 4.0, ch - 4.0, tint(DARK, 132));
+        }
+
+        let tag_w = text_width(ending.tag, 12) + 12.0;
+        fill_rect(x + 10.0, card_y + 10.0, tag_w, 18.0, tint(color, 34));
+        outline_rect(x + 10.0, card_y + 10.0, tag_w, 18.0, tint(color, 120));
+        text(ending.tag, (x + 16.0) as i32, (card_y + 13.0) as i32, 12, color);
+
+        text_centered(ending.title, x + cw * 0.5, (card_y + 40.0) as i32, 24, color);
+        fill_rect(x + 14.0, card_y + 74.0, cw - 28.0, 1.0, tint(GRID, 200));
+        text_centered(
+            ending.choice,
+            x + cw * 0.5,
+            (card_y + 84.0) as i32,
+            12,
+            if open { TEXT } else { tint(MUTED, 210) },
+        );
+
+        for (i, line) in wrap_cjk(ending.body, cw - 20.0, 12).iter().take(8).enumerate() {
+            text(
+                line,
+                (x + 10.0) as i32,
+                (card_y + 102.0 + i as f32 * 16.0) as i32,
+                12,
+                tint(MUTED, if open { 230 } else { 170 }),
+            );
+        }
+
+        let band = card_y + ch - 30.0;
+        fill_rect(x + 14.0, band, cw - 28.0, 1.0, tint(color, if selected { 90 } else { 40 }));
+        if open {
+            text_centered(ending.badge, x + cw * 0.5, (band + 8.0) as i32, 12, color);
+        } else {
+            text_centered(
+                game.ending_hint(index),
+                x + cw * 0.5,
+                (band + 8.0) as i32,
+                12,
+                tint(MUTED, 205),
+            );
+        }
+    }
+
+    text_centered("←/→ 选择    A 回答", 320.0, 386, 12, tint(MUTED, 235));
+}
+
+/// The answer, written out.  One short paragraph, the neon sign it lights, and
+/// nothing else competing for the eye.
+unsafe fn draw_epilogue(game: &Game) {
+    draw_world(game);
+    fill_rect(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32, tint(DARK, 238));
+
+    let Some(index) = ENDINGS.iter().position(|e| e.bit == game.ending_taken) else {
+        return;
+    };
+    let ending = &ENDINGS[index];
+    let color = ending_color(index);
+
+    let fade = (game.epilogue_t * 1.6).min(1.0);
+    let a = |v: f32| (v * fade).clamp(0.0, 255.0) as u8;
+    let ink = |c: Color, v: f32| Color { r: c.r, g: c.g, b: c.b, a: a(v) };
+
+    fill_rect(0.0, 74.0, SCREEN_W as f32, 1.0, ink(color, 90.0));
+    fill_rect(180.0, 74.0, 280.0, 1.0, ink(color, 220.0));
+
+    text_centered(ending.tag, 320.0, 92, 12, ink(color, 220.0));
+    text_centered(ending.title, 320.0, 108, 32, ink(color, 255.0));
+    // 32 号字实际占 48 px，所以下面这行要让到 168，否则引号会压到大字的下沿。
+    text_centered(&format!("「{}」", ending.choice), 320.0, 168, 12, ink(TEXT, 200.0));
+
+    let lines = wrap_cjk(ending.body, 420.0, 12);
+    let top = 202.0;
+    for (i, line) in lines.iter().enumerate() {
+        text_centered(line, 320.0, (top + i as f32 * 20.0) as i32, 12, ink(TEXT, 236.0));
+    }
+
+    // 点亮的灯牌：结局的实物形状，比一个勾更像个纪念品。
+    let badge_y = top + lines.len() as f32 * 20.0 + 34.0;
+    let label = format!("灯牌点亮 · {}", ending.badge);
+    let bw = text_width(&label, 12) + 46.0;
+    let bx = 320.0 - bw * 0.5;
+    widgets::slab(bx, badge_y, bw, 26.0, ink(DARK, 226.0));
+    widgets::outline_slab(bx, badge_y, bw, 26.0, ink(color, 190.0));
+    fill_rect(bx, badge_y, bw - widgets::CUT, 2.0, ink(color, 255.0));
+    // 一颗菱形灯在左端，给牌子一个"亮着"的实物感。
+    raylib_sys::DrawPoly(
+        Vec2 { x: bx + 16.0, y: badge_y + 13.0 },
+        4,
+        4.5,
+        0.0,
+        ink(color, 240.0),
+    );
+    text_centered(&label, 320.0, (badge_y + 7.0) as i32, 12, ink(color, 245.0));
+
+    if game.epilogue_t > 0.6 {
+        text_centered("A 返回残响站", 320.0, 410, 12, ink(YELLOW, 230.0));
+    }
+}
+
 unsafe fn draw_settlement(game: &Game) {
     draw_world(game);
     fill_rect(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32, tint(DARK, 184));
@@ -1676,13 +1880,18 @@ unsafe fn draw_settlement(game: &Game) {
     } else {
         text_centered("信号中断", 320.0, 62, 24, MAGENTA);
     }
-    text_centered(
-        if game.cleared { "这一轮走到最后一道门后面" } else { "这一轮的记录留在下面的表里" },
-        320.0,
-        98,
-        12,
-        tint(MUTED, 210),
-    );
+    // 通关的那一局要说清是哪一个结局：结局是这一轮唯一带到局外的东西。
+    let answered = ENDINGS.iter().position(|e| e.bit == game.ending_taken);
+    let sub = match answered {
+        Some(index) => format!("{} · {}", ENDINGS[index].tag, ENDINGS[index].title),
+        None => if game.cleared {
+            "这一轮走到最后一道门后面"
+        } else {
+            "这一轮的记录留在下面的表里"
+        }
+        .to_string(),
+    };
+    text_centered(&sub, 320.0, 98, 12, tint(MUTED, 210));
     fill_rect(px + 24.0, 120.0, pw - 48.0, 1.0, tint(accent, 70));
     fill_rect(px + 24.0, 120.0, 88.0, 1.0, tint(accent, 210));
 
@@ -1754,6 +1963,8 @@ unsafe fn draw_paused(game: &Game) {
             "节点",
             format!("{}/{}  {}", game.node_index + 1, NODE_COUNT, game.node_kind.label()),
         ),
+        // 章节在这一局里是"我在哪"，比粒子档位更该占这行。
+        ("章节", game.chapter_line()),
         (
             "房间",
             format!("{}·{}", game.room_name(), game.room_layout()),
@@ -1769,7 +1980,6 @@ unsafe fn draw_paused(game: &Game) {
         ("击杀", game.kills.to_string()),
         ("最高连击", format!("×{}", game.best_combo)),
         ("数据币", game.coins.to_string()),
-        ("粒子", if game.save.fx_lite { "精简" } else { "完整" }.to_string()),
     ];
     let lx = px + 22.0;
     let lw = pw - 44.0;
@@ -1867,6 +2077,8 @@ pub(crate) unsafe fn draw_current(game: &Game) {
         Scene::Weapon => draw_weapon_choice(game),
         Scene::Shop => draw_shop(game),
         Scene::Route => draw_route(game),
+        Scene::Ending => draw_ending(game),
+        Scene::Epilogue => draw_epilogue(game),
         Scene::Settlement => draw_settlement(game),
         Scene::Paused => draw_paused(game),
     }
@@ -2388,6 +2600,43 @@ fn main() {
                 if let Some(pickup) = game.pickups.first_mut() {
                     pickup.life = life;
                 }
+            }
+            "ending" | "ending_open" => {
+                // 终章三选一。`ending_open` 把档案补满并换成缄默，验证隐藏
+                // 结局从灰变亮的那张卡。
+                game.start_run();
+                game.enemies.clear();
+                game.bullets.clear();
+                let open = scene == "ending_open";
+                if open {
+                    game.save.archives = (1u32 << NODE_COUNT) - 1;
+                    game.hero = 2;
+                    game.save.unlocked = u32::MAX;
+                } else {
+                    game.save.archives = 0b011_0011;
+                }
+                game.ending_cursor = if open { 2 } else { 0 };
+                game.scene = Scene::Ending;
+            }
+            "epilogue" => {
+                // 结局正文：取「接管」，因为它的两句话最长，最容易撑破版面。
+                game.start_run();
+                game.enemies.clear();
+                game.bullets.clear();
+                game.ending_taken = game::ENDING_TAKE;
+                game.epilogue_t = 2.4;
+                game.scene = Scene::Epilogue;
+            }
+            "chapter" => {
+                // 章节卡停在中段：第三章的站名、环境句与守门人同时上屏。
+                game.start_run();
+                game.enemies.clear();
+                game.bullets.clear();
+                game.pickups.clear();
+                game.node_index = 3;
+                game.node_kind = NodeKind::Combat;
+                game.chapter_t = 1.9;
+                game.scene = Scene::Combat;
             }
             "room2" => {
                 game.start_run();

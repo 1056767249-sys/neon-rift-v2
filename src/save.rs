@@ -45,6 +45,15 @@ pub struct SaveData {
     pub kit_coins: u32,
     #[serde(default)]
     pub kit_health: u32,
+    /// 记忆档案柜: one bit per chapter that has been walked through.  Seven
+    /// bits, so the cabinet reads as the route itself and a run that stops in
+    /// chapter four leaves the last three slots dark.
+    #[serde(default)]
+    pub archives: u32,
+    /// 结局: bit 0 封口, bit 1 接管, bit 2 行者.  Set once, kept forever;
+    /// the walker bit also carries a permanent starting shield.
+    #[serde(default)]
+    pub endings: u32,
 }
 
 fn default_true() -> bool {
@@ -79,6 +88,8 @@ impl Default for SaveData {
             kit_shield: 0,
             kit_coins: 0,
             kit_health: 0,
+            archives: 0,
+            endings: 0,
         }
     }
 }
@@ -164,6 +175,8 @@ mod tests {
             kit_shield: 2,
             kit_coins: 1,
             kit_health: 0,
+            archives: 0b010_1011,
+            endings: 0b101,
         };
         let text = serde_json::to_string(&save).unwrap();
         let parsed: SaveData = serde_json::from_str(&text).unwrap();

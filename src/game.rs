@@ -91,6 +91,10 @@ pub enum Scene {
     Shop,
     /// Fork picker at an open gate: the run's shape is chosen here.
     Route,
+    /// 终章之后: the core asks its question and three answers are on the table.
+    Ending,
+    /// The answer, written out, before the settlement pays.
+    Epilogue,
     Settlement,
     Paused,
 }
@@ -802,6 +806,8 @@ impl Drop {
 /// is a gamble, and the last slot is always the boss: the shape of a run is
 /// decided while playing instead of being a fixed table.
 pub const NODE_COUNT: usize = 7;
+/// How long the chapter card stays up on entering a room.
+pub const CHAPTER_CARD_TIME: f32 = 2.6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NodeKind {
@@ -2718,7 +2724,11 @@ impl Player {
         let mut p = Player::default();
         p.max_hp = (5 + save.vitality as i32 + spec.hp).max(2);
         p.hp = p.max_hp;
-        p.shield_cap = (6 + spec.shield).max(1);
+        p.shield_cap = (6 + spec.shield).max(1)
+            // 行者: the one ending you cannot un-answer.  It leaves a permanent
+            // cell of rift energy on the frame, so a walker's runs start one
+            // shield wider for good.
+            + i32::from(save.endings & ENDING_WALKER != 0);
         p.shield = (2 + spec.shield).min(p.shield_cap);
         p.damage = 1 + save.damage as i32;
         p.dash_cd_max = (0.9 * 0.92_f32.powi(save.dash as i32) * spec.dash).max(0.4);
@@ -2931,7 +2941,9 @@ pub static HEROES: [HeroSpec; HERO_COUNT] = [
 /// Named indices for the passives that hook into the damage path, so a call
 /// site says which hero it means instead of carrying a bare number.
 pub const HERO_GHOST: usize = 2;
-pub const HERO_WARP: usize = 4;
+/// 4 = 增幅（裂隙共鸣）.  Named for the passive it keys, not for 夜刃's blink:
+/// the constant used to be `HERO_WARP`, which read like the wrong hero.
+pub const HERO_SURGE: usize = 4;
 pub const HERO_HUNTER: usize = 5;
 
 /// The spec for a hero index, clamped so a hand-edited save cannot panic.
@@ -3354,6 +3366,114 @@ pub const ROOM_NAMES: [&str; ROOM_COUNT] = [
     "天际连廊", "晶体天井", "熔心穹室", "骨灰穹顶", "集箱天桥", "碎片回廊", "断电穹顶",
 ];
 
+/// One stop on the route.  The plan calls for a chapter-by-chapter descent:
+/// seven regions, each with its own keeper named in the brief, ending at the
+/// core.  A run visits one room per stop, so the route bar is the table of
+/// contents and the room's toast is the section header.
+pub struct Chapter {
+    /// 序章 / 第一章 … 终章
+    pub name: &'static str,
+    /// The region this stop is set in.
+    pub region: &'static str,
+    /// One line of setting, short enough for a handheld banner.
+    pub line: &'static str,
+    /// Who stands at the end of the region.  Only the core is actually fought
+    /// as a boss today; the rest are named here so the descent reads as a
+    /// route through a place rather than seven anonymous rooms.
+    pub keeper: &'static str,
+}
+
+pub const CHAPTERS: [Chapter; NODE_COUNT] = [
+    Chapter {
+        name: "序章",
+        region: "末班车",
+        line: "第一次睁眼，灯还没亮。",
+        keeper: "无人守门",
+    },
+    Chapter {
+        name: "第一章",
+        region: "霓虹街巷",
+        line: "雨夜招牌一亮一灭，无人机在数人头。",
+        keeper: "广告巡猎者",
+    },
+    Chapter {
+        name: "第二章",
+        region: "缓存废区",
+        line: "被删掉的街区堆在一起，楼倒着长。",
+        keeper: "删除执刀人",
+    },
+    Chapter {
+        name: "第三章",
+        region: "欲望熔炉",
+        line: "消费、赌局、直播，颜色艳得刺眼。",
+        keeper: "狂欢主神",
+    },
+    Chapter {
+        name: "第四章",
+        region: "记忆坟场",
+        line: "同一个死亡现场，循环播放。",
+        keeper: "亡忆集合体",
+    },
+    Chapter {
+        name: "第五章",
+        region: "静电码头",
+        line: "倒着下的雨，和一整片静电雾。",
+        keeper: "码头无面者",
+    },
+    Chapter {
+        name: "终章",
+        region: "裂隙核心",
+        line: "一座一直重复运行的车站。",
+        keeper: "原始回响",
+    },
+];
+
+/// 结局: the three answers the core accepts.  Bits live in `SaveData.endings`.
+pub const ENDING_SEAL: u32 = 0b001;
+pub const ENDING_TAKE: u32 = 0b010;
+pub const ENDING_WALKER: u32 = 0b100;
+pub const ENDING_COUNT: usize = 3;
+
+pub struct Ending {
+    pub bit: u32,
+    /// 结局 A / 结局 B / 隐藏结局
+    pub tag: &'static str,
+    pub title: &'static str,
+    /// What the core is told, shown on the card face.
+    pub choice: &'static str,
+    /// What it costs, shown under the choice.
+    pub body: &'static str,
+    /// The neon sign this answer lights in the station.
+    pub badge: &'static str,
+}
+
+pub const ENDINGS: [Ending; ENDING_COUNT] = [
+    Ending {
+        bit: ENDING_SEAL,
+        tag: "结局 A",
+        title: "封口",
+        choice: "关闭裂隙",
+        body: "所有残响者的记忆一起被封存。城恢复正常，你成了普通市民，却总觉得自己在等一班不存在的车。",
+        badge: "平静的灯",
+    },
+    Ending {
+        bit: ENDING_TAKE,
+        tag: "结局 B",
+        title: "接管",
+        choice: "把裂隙接进城市",
+        body: "不关闭它，让城学会与它共存。代价是所有人都会偶尔看见另一个世界。",
+        badge: "不熄的城",
+    },
+    Ending {
+        bit: ENDING_WALKER,
+        tag: "隐藏结局",
+        title: "行者",
+        choice: "不回答",
+        body: "你不再是人，也不再是探员，成为裂隙与现实之间的引路人——无铭。",
+        badge: "无铭",
+    },
+];
+
 fn room_def(index: usize) -> RoomDef {
     let index = index.min(ROOM_COUNT - 1);
     let theme = index % BG_COUNT;
@@ -3445,6 +3565,16 @@ pub struct Game {
     /// Which route slot the run is standing on.
     pub node_index: usize,
     pub node_kind: NodeKind,
+    /// Which of the three answers is highlighted on the core's card table.
+    pub ending_cursor: usize,
+    /// The bit of the answer that was given this run; zero until the core is
+    /// answered.  Kept separate from `save.endings` so the epilogue can show
+    /// "this one" even when it was already lit.
+    pub ending_taken: u32,
+    /// Seconds the epilogue has been on screen.
+    pub epilogue_t: f32,
+    /// Countdown on the chapter card that slides in when a room loads.
+    pub chapter_t: f32,
     /// Which boss the finale draws, and which of the 233 palettes it wears.
     pub boss: BossKind,
     pub boss_variant: u32,
@@ -3583,6 +3713,10 @@ impl Game {
             wave_bonus_paid: false,
             node_index: 0,
             node_kind: NodeKind::Combat,
+            ending_cursor: 0,
+            ending_taken: 0,
+            epilogue_t: 0.0,
+            chapter_t: 0.0,
             boss: BossKind::Bell,
             boss_variant: 0,
             boss_omen: BossOmen::Swift,
@@ -3673,6 +3807,36 @@ impl Game {
     pub fn room_layout(&self) -> &'static str {
         let index = self.room_index.min(ROOM_COUNT - 1);
         Layout::of(index % BG_COUNT, index / BG_COUNT).label()
+    }
+
+    /// The chapter this stop belongs to.  The route is seven slots and the plan
+    /// is seven chapters, so the slot number is the chapter number.
+    pub fn chapter(&self) -> &'static Chapter {
+        &CHAPTERS[self.node_index.min(NODE_COUNT - 1)]
+    }
+
+    /// "第三章 · 欲望熔炉", for banners and the pause sheet.
+    pub fn chapter_line(&self) -> String {
+        let chapter = self.chapter();
+        format!("{} · {}", chapter.name, chapter.region)
+    }
+
+    /// True on the last slot: the only stop whose keeper is actually fought.
+    pub fn at_core(&self) -> bool {
+        self.node_index + 1 >= NODE_COUNT
+    }
+
+    /// Point one bit of the archive cabinet.  Called when a chapter is left
+    /// behind, and for the core when an ending is chosen.
+    fn archive_chapter(&mut self, slot: usize) {
+        if slot >= NODE_COUNT {
+            return;
+        }
+        let bit = 1u32 << slot;
+        if self.save.archives & bit == 0 {
+            self.save.archives |= bit;
+            self.save_dirty = true;
+        }
     }
 
     fn next_rand(&mut self) -> f32 {
@@ -3772,6 +3936,8 @@ impl Game {
         let kind = self.route[index];
         self.node_index = index;
         self.node_kind = kind;
+        // 章节卡：每一格都是这趟下行里的一站，进站时报一次站名。
+        self.chapter_t = CHAPTER_CARD_TIME;
         // 轮回记忆 is a room-long promise, so it breaks at the door.
         self.kill_streak = 0;
         let variant = self.room_variants[index];
@@ -4372,6 +4538,7 @@ pub fn start_wave(&mut self) {
         self.time += dt;
         self.toast_timer = (self.toast_timer - dt).max(0.0);
         self.hub_greet_t = (self.hub_greet_t - dt).max(0.0);
+        self.chapter_t = (self.chapter_t - dt).max(0.0);
 
         if input.fx_toggle {
             self.toggle_fx();
@@ -4416,6 +4583,15 @@ pub fn start_wave(&mut self) {
             Scene::Boon | Scene::Weapon => self.update_boon(input),
             Scene::Shop => self.update_shop(input),
             Scene::Route => self.update_route(input),
+            Scene::Ending => self.update_ending(input),
+            Scene::Epilogue => {
+                self.epilogue_t += dt;
+                // A beat before the confirm is allowed, so a held A from the
+                // last gate cannot skip the answer it just chose.
+                if self.epilogue_t > 0.6 && (input.confirm || input.jump) {
+                    self.close_epilogue();
+                }
+            }
             Scene::Settlement => {
                 if input.confirm {
                     // Back at the shelter the board has to promise the *next*
@@ -4916,6 +5092,29 @@ pub fn start_wave(&mut self) {
         self.load_node(next);
     }
 
+    /// Three answers, one row.  Locked answers still take the cursor, so the
+    /// requirement written under them is the thing the player reads.
+    fn update_ending(&mut self, input: InputState) {
+        let last = ENDING_COUNT - 1;
+        if input.left_pressed || input.up_pressed {
+            self.ending_cursor = (self.ending_cursor + last) % ENDING_COUNT;
+            self.fx_burst(Fx::Sweep, 200.0, 250.0, 6);
+        }
+        if input.right_pressed || input.down_pressed {
+            self.ending_cursor = (self.ending_cursor + 1) % ENDING_COUNT;
+            self.fx_burst(Fx::Sweep, 440.0, 250.0, 6);
+        }
+        if !input.confirm {
+            return;
+        }
+        if self.ending_available(self.ending_cursor) {
+            self.choose_ending(self.ending_cursor);
+        } else {
+            self.toast = self.ending_hint(self.ending_cursor).to_string();
+            self.toast_timer = 2.0;
+        }
+    }
+
     fn leave_shop(&mut self) {
         self.scene = Scene::Combat;
         self.gate_open = true;
@@ -5344,7 +5543,7 @@ pub fn start_wave(&mut self) {
         let mut base_damage = p.damage + weapon.damage_bonus() + power + spec.power;
         // 裂隙共鸣 and 轮回记忆 both turn something the run already counts into
         // damage: the build for one, the room's body count for the other.
-        if spec.id == HERO_WARP {
+        if spec.id == HERO_SURGE {
             base_damage += (self.boon_total() / 8) as i32;
         }
         if spec.id == HERO_HUNTER {
@@ -5612,13 +5811,81 @@ pub fn start_wave(&mut self) {
 
     fn advance_node(&mut self) {
         if self.node_index + 1 >= NODE_COUNT {
-            self.finish_run(true);
+            self.open_core();
             return;
         }
+        // Walking out of a chapter files it in the cabinet.
+        self.archive_chapter(self.node_index);
         if self.open_fork() {
             return;
         }
         self.load_node(self.node_index + 1);
+    }
+
+    /// The last door in the run is not a door.  Behind it the core asks the one
+    /// question the whole descent was building to, so instead of paying out
+    /// straight away the run stops on three answers.
+    fn open_core(&mut self) {
+        self.archive_chapter(NODE_COUNT - 1);
+        self.ending_cursor = 0;
+        self.ending_taken = 0;
+        self.epilogue_t = 0.0;
+        self.scene = Scene::Ending;
+        self.save_dirty = true;
+        self.fx_burst(Fx::Victory, 320.0, 200.0, 30);
+    }
+
+    /// Which answers the core will accept this run.  Sealing and taking are
+    /// always on the table — they are a choice, not a prize.  The walker is the
+    /// hidden one: it wants every file in the cabinet and a hero who has
+    /// already learned how not to be seen (缄默).
+    pub fn ending_available(&self, index: usize) -> bool {
+        match ENDINGS[index.min(ENDING_COUNT - 1)].bit {
+            ENDING_WALKER => {
+                self.save.archives.count_ones() as usize == NODE_COUNT
+                    && self.hero == HERO_GHOST
+            }
+            _ => true,
+        }
+    }
+
+    /// Why an answer is greyed out, so the card is never a dead end.
+    pub fn ending_hint(&self, index: usize) -> &'static str {
+        if self.ending_available(index) {
+            return "";
+        }
+        let have = self.save.archives.count_ones() as usize;
+        if have < NODE_COUNT {
+            "档案未集齐"
+        } else {
+            "需要缄默走完终章"
+        }
+    }
+
+    /// Answer the core.  Pays the ending once, files the cabinet, and hands
+    /// over to the epilogue.
+    pub fn choose_ending(&mut self, index: usize) {
+        let index = index.min(ENDING_COUNT - 1);
+        if !self.ending_available(index) {
+            return;
+        }
+        let bit = ENDINGS[index].bit;
+        self.ending_taken = bit;
+        self.ending_cursor = index;
+        if self.save.endings & bit == 0 {
+            self.save.endings |= bit;
+        }
+        self.epilogue_t = 0.0;
+        self.scene = Scene::Epilogue;
+        self.save_dirty = true;
+        self.fx_burst(Fx::Victory, 320.0, 210.0, 44);
+    }
+
+    /// Leave the epilogue for the settlement screen, which pays the run.
+    pub fn close_epilogue(&mut self) {
+        if self.scene == Scene::Epilogue {
+            self.finish_run(true);
+        }
     }
 
     /// One kill: chain counter, chain bonus, coins, loot.  Keep this the only
@@ -6577,6 +6844,31 @@ mod tests {
                         },
                     );
                 }
+                // 最后一道门后面是核心的问话：走通全程的测试按第一张答，
+                // 也就是「封口」，这样普通的清关测试不必逐个写结局分支。
+                Scene::Ending => {
+                    game.update(
+                        1.0 / 60.0,
+                        InputState {
+                            confirm: true,
+                            ..InputState::default()
+                        },
+                    );
+                }
+                Scene::Epilogue => {
+                    // 结局页停留 0.6 秒才认确认键，免得最后一道门的 A
+                    // 一路带过去把自己刚选的结局跳掉。
+                    for _ in 0..45 {
+                        game.update(1.0 / 60.0, InputState::default());
+                    }
+                    game.update(
+                        1.0 / 60.0,
+                        InputState {
+                            confirm: true,
+                            ..InputState::default()
+                        },
+                    );
+                }
                 Scene::Route => {
                     if pick > 0 {
                         game.update(
@@ -6659,9 +6951,91 @@ mod tests {
         walk_route(&mut game, 0);
         assert_eq!(game.scene, Scene::Settlement);
         assert!(game.cleared);
+        assert_eq!(
+            game.save.endings & ENDING_SEAL,
+            ENDING_SEAL,
+            "the core was answered but no ending was filed"
+        );
+        assert_eq!(
+            game.save.archives.count_ones() as usize,
+            NODE_COUNT,
+            "a full clear should file every chapter"
+        );
         assert_eq!(game.rooms_cleared, game.combat_number(NODE_COUNT - 1));
         assert!(game.echoes_gained >= 35);
         assert!(game.coins_earned > 0, "a cleared run must have paid coins");
+    }
+
+    #[test]
+    fn the_hidden_answer_asks_for_the_whole_cabinet() {
+        let mut game = Game::new(SaveData::default());
+        // Sealing and taking are choices, so they are never locked.
+        assert!(game.ending_available(0));
+        assert!(game.ending_available(1));
+        assert!(!game.ending_available(2), "the walker was open from the start");
+        assert_eq!(game.ending_hint(2), "档案未集齐");
+
+        // A full cabinet is not enough on its own: the walker wants the hero
+        // who already knows how to disappear.
+        game.save.archives = (1u32 << NODE_COUNT) - 1;
+        game.hero = HERO_HUNTER;
+        assert!(!game.ending_available(2));
+        assert_eq!(game.ending_hint(2), "需要缄默走完终章");
+
+        game.hero = HERO_GHOST;
+        assert!(game.ending_available(2));
+        assert_eq!(game.ending_hint(2), "");
+    }
+
+    #[test]
+    fn choosing_an_ending_files_it_once() {
+        let mut game = Game::new(SaveData::default());
+        game.save.endings = ENDING_TAKE;
+        game.choose_ending(0);
+        assert_eq!(game.ending_taken, ENDING_SEAL);
+        assert_eq!(game.scene, Scene::Epilogue);
+        assert_eq!(game.save.endings, ENDING_TAKE | ENDING_SEAL);
+
+        // Answering the same way twice is not a second payout.
+        let before = game.save.endings;
+        game.choose_ending(0);
+        assert_eq!(game.save.endings, before);
+    }
+
+    #[test]
+    fn a_locked_answer_cannot_be_taken() {
+        let mut game = Game::new(SaveData::default());
+        game.choose_ending(2);
+        assert_eq!(game.ending_taken, 0, "the walker answered a shut door");
+        assert_eq!(game.save.endings, 0);
+        assert_ne!(game.scene, Scene::Epilogue);
+    }
+
+    #[test]
+    fn walking_out_of_a_chapter_files_it() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        assert_eq!(game.save.archives, 0, "arriving filed the chapter early");
+        clear_to_the_exit(&mut game);
+        use_the_gate(&mut game);
+        assert!(
+            game.save.archives & 1 != 0,
+            "leaving chapter one did not file it"
+        );
+        assert_eq!(
+            game.save.archives & !1,
+            0,
+            "chapters ahead were filed before they were walked"
+        );
+    }
+
+    #[test]
+    fn the_walker_leaves_a_cell_of_rift_energy() {
+        let mut save = SaveData::default();
+        let plain = Player::from_save(&save, 0).shield_cap;
+        save.endings = ENDING_WALKER;
+        let walker = Player::from_save(&save, 0).shield_cap;
+        assert_eq!(walker, plain + 1);
     }
 
     #[test]

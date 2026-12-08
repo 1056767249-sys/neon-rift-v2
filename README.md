@@ -82,6 +82,20 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   as a split cell until the pick is made.  A 武器房 offers three guns, a 诅咒房 grants a stronger
   boon at the cost of one shield cap, a 试炼房 pays double only if its rule is kept, and a 藏宝房
   scatters four guaranteed drops after a short guard wave.
+- The seven slots are the plan's seven chapters: 序章 末班车, then 第一章 霓虹街巷 through 第五章
+  静电码头, ending at 终章 裂隙核心.  Entering a room slides a chapter card in for two and a half
+  seconds — name, region, one line of setting, and who holds the end of that region — and the pause
+  board, the route bar (序/一/二/三/四/五/终) and the settlement sheet all read from that one table.
+- The last door is not a door.  Behind it the core asks the only question it has — 你还要再回来几次 —
+  and three answers stand on the table.  封口 seals the rift and files every memory with it; 接管 wires
+  the rift into the city and lets it stay; 不回答 is the hidden one.  The first two are choices and are
+  always open.  The hidden answer stays locked until the archive cabinet holds all seven chapters and
+  the run was walked by 缄默.  Each answer lights one neon sign in the station (平静的灯 / 不熄的城 /
+  无铭) and is written to the save once; the walker also leaves a permanent cell of rift energy, so
+  every later run starts one shield wider.
+- The archive cabinet is the route itself: one filed bit per chapter left behind, drawn as 序..终 on
+  the map board with a lit dot once filed, and a 档案 n/7 readout on the finale band.  A run that
+  stops in chapter four leaves the last three slots dark.
 - The run is settled at the shelter, not at the first door: the map board rolls the boss, the two
   cards of every fork and the variant of each room when the hero walks up to it, and the departure
   button walks that plan instead of rolling again.  Wandering back to the title keeps the plan, and

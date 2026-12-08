@@ -853,6 +853,9 @@ fn short_node(kind: crate::game::NodeKind) -> String {
     kind.label().chars().take(2).collect()
 }
 
+/// 序 + 五章 + 终章，一章一格。
+const CHAPTER_MARKS: [&str; NODE_COUNT] = ["序", "一", "二", "三", "四", "五", "终"];
+
 unsafe fn panel_map(game: &Game, x: f32, y: f32, w: f32) {
     // 七格链整条居中：左右边距相等，最后一个格子的标签才不会贴到面板边。
     let top = y + 108.0;
@@ -874,7 +877,20 @@ unsafe fn panel_map(game: &Game, x: f32, y: f32, w: f32) {
         fill_circle(cx, top, 4.0, c);
         raylib_sys::DrawCircleLines(cx as i32, top as i32, 9.0, tint(c, 220));
         text_centered(&short_node(kind), cx, (top + 16.0) as i32, 12, tint(c, 225));
-        text_centered(&format!("{}", i + 1), cx, (top - 30.0) as i32, 12, tint(MUTED, 160));
+        // 章节号兼档案灯：走过的那一章是亮的，没走到的是灰的。七份档案就是
+        // 这七格，所以不需要另开一页去查。
+        let filed = game.save.archives & (1u32 << i) != 0;
+        let mark = CHAPTER_MARKS[i];
+        text_centered(
+            mark,
+            cx,
+            (top - 30.0) as i32,
+            12,
+            if filed { tint(c, 245) } else { tint(MUTED, 130) },
+        );
+        if filed {
+            fill_circle(cx, top - 40.0, 1.6, tint(c, 220));
+        }
         // 分叉标记：两个去处，所以画一个 Y。
         if game.route_options[i][0] != game.route_options[i][1] {
             line(cx, top - 12.0, cx - 5.0, top - 22.0, tint(MAGENTA, 215));
@@ -909,6 +925,15 @@ unsafe fn panel_map(game: &Game, x: f32, y: f32, w: f32) {
         (band_y + 10.0) as i32,
         12,
         omen_color,
+    );
+    // 档案柜的读数：这一行的七个灯里已经点亮几份。
+    let filed = game.save.archives.count_ones();
+    widgets::text_right(
+        &format!("档案 {}/{}", filed, NODE_COUNT),
+        bx + bw - 12.0,
+        band_y + 10.0,
+        12,
+        if filed as usize == NODE_COUNT { YELLOW } else { tint(MUTED, 215) },
     );
 
 
