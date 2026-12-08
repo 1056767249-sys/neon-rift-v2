@@ -147,6 +147,11 @@ pub const HUB_STATIONS: [(&str, Panel, &str); 6] = [
     ("设置", Panel::Options, "调校"),
 ];
 
+/// How long a keeper bows when the hero walks up to the stall.  Matches the
+/// four-frame `greet` track at 5 fps, so the bow lands exactly once and the
+/// keeper settles back into their idle loop afterwards.
+pub const HUB_GREET_LEN: f32 = 0.8;
+
 /// How long the boot animation runs before the title fades in.
 pub const BOOT_LEN: f32 = 3.4;
 
@@ -2712,6 +2717,9 @@ pub struct Game {
     pub panel_armed: bool,
     /// Which stall the hero is standing at in the shelter.
     pub hub_focus: usize,
+    /// Seconds left in the keeper's greeting bow.  Counts down on its own, so
+    /// a keeper bows once when the hero arrives and then goes back to idling.
+    pub hub_greet_t: f32,
     pub cleared: bool,
     pub room_index: usize,
     pub rooms_cleared: usize,
@@ -2822,6 +2830,7 @@ impl Game {
             panel_cursor: 0,
             panel_armed: false,
             hub_focus: 0,
+            hub_greet_t: 0.0,
             cleared: false,
             room_index: 0,
             rooms_cleared: 0,
@@ -3489,6 +3498,7 @@ impl Game {
         let dt = dt.clamp(0.0, 1.0 / 30.0);
         self.time += dt;
         self.toast_timer = (self.toast_timer - dt).max(0.0);
+        self.hub_greet_t = (self.hub_greet_t - dt).max(0.0);
 
         if input.fx_toggle {
             self.toggle_fx();
@@ -3536,6 +3546,7 @@ impl Game {
             Scene::Settlement => {
                 if input.confirm {
                     self.scene = Scene::Station;
+                    self.hub_greet_t = HUB_GREET_LEN;
                 }
             }
             Scene::Paused => {}
@@ -3564,6 +3575,7 @@ impl Game {
             0 => {
                 self.scene = Scene::Station;
                 self.hub_focus = 0;
+                self.hub_greet_t = HUB_GREET_LEN;
                 self.toast = "已抵达 · 灾民临时聚集地".into();
                 self.toast_timer = 2.4;
             }
@@ -3976,10 +3988,12 @@ impl Game {
         let count = HUB_STATIONS.len();
         if input.left_pressed {
             self.hub_focus = (self.hub_focus + count - 1) % count;
+            self.hub_greet_t = HUB_GREET_LEN;
             self.fx_burst(Fx::Sweep, 320.0, 300.0, 6);
         }
         if input.right_pressed {
             self.hub_focus = (self.hub_focus + 1) % count;
+            self.hub_greet_t = HUB_GREET_LEN;
             self.fx_burst(Fx::Sweep, 320.0, 300.0, 6);
         }
         if input.confirm {
@@ -6216,6 +6230,39 @@ mod tests {
     }
 
     #[test]
+    fn a_keeper_bows_once_when_the_hero_walks_up() {
+        let mut game = Game::new(SaveData::default());
+        game.scene = Scene::Title;
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.scene, Scene::Station);
+        assert!(game.hub_greet_t > 0.0, "arriving starts the first bow");
+
+        // Walking to the next stall starts that keeper's bow.
+        game.hub_greet_t = 0.0;
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                right_pressed: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.hub_focus, 1);
+        assert!(game.hub_greet_t > 0.0, "a new stall bows again");
+
+        // And it ends on its own: standing still must not loop the bow.
+        for _ in 0..(HUB_GREET_LEN * 60.0) as usize + 2 {
+            game.update(1.0 / 60.0, InputState::default());
+        }
+        assert_eq!(game.hub_greet_t, 0.0);
+    }
+
+    #[test]
     fn shelter_kits_are_spent_at_the_start_of_a_run() {
         let mut save = SaveData::default();
         save.kit_shield = 1;
@@ -6274,5 +6321,27 @@ mod tests {
         assert!(!game.save.shake);
         assert!(!game.save.weather);
         assert_eq!(game.player.max_hp, 5);
+    }
+
+    #[test]
+    fn every_stall_is_answered_by_a_vendor() {
+        use crate::vendor_frames::{VENDORS, VENDOR_COUNT, VENDOR_NAMES};
+        // One keeper per counter: the hub offers six faces, not six signs.
+        assert_eq!(VENDOR_COUNT, HUB_STATIONS.len());
+        assert_eq!(VENDOR_NAMES.len(), VENDOR_COUNT);
+        for sheet in VENDORS.iter() {
+            assert!(sheet.frame_w > 0.0 && sheet.frame_h > 0.0);
+            assert!(sheet.anchor_y > 0.0 && sheet.anchor_y <= sheet.frame_h);
+            // Idle while the hero is away, greeting while the hero stands here.
+            assert_eq!(sheet.track("idle").count, 4);
+            assert_eq!(sheet.track("greet").count, 4);
+            // Tracks must tile the sheet from frame zero, or the frame table
+            // in vendor_frames.rs and the packed PNG drift apart.
+            let mut cursor = 0u16;
+            for track in sheet.tracks {
+                assert_eq!(track.start, cursor);
+                cursor += track.count;
+            }
+        }
     }
 }

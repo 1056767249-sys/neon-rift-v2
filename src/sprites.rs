@@ -10,6 +10,7 @@ use crate::actor_frames::{
     ORB,
 };
 use crate::boss_frames::BOSS_COUNT;
+use crate::vendor_frames::{VENDOR_COUNT, VENDORS};
 use crate::game::{
     BossKind, Drop, DropKind, Enemy, EnemyKind, Pickup, Player, WeaponKind, BOSS_DEATH_TIME,
     BOSS_POSE_TIME,
@@ -53,6 +54,16 @@ static ITEM_PNGS: [&[u8]; 10] = [
     include_bytes!("../assets/sprites/item_wp08.png"),
     include_bytes!("../assets/sprites/item_wp09.png"),
     include_bytes!("../assets/sprites/item_wp10.png"),
+];
+
+/// One sheet per shelter vendor, in `HUB_STATIONS` order.
+static VENDOR_PNGS: [&[u8]; VENDOR_COUNT] = [
+    include_bytes!("../assets/sprites/npc_guide.png"),
+    include_bytes!("../assets/sprites/npc_archivist.png"),
+    include_bytes!("../assets/sprites/npc_keeper.png"),
+    include_bytes!("../assets/sprites/npc_merchant.png"),
+    include_bytes!("../assets/sprites/npc_scribe.png"),
+    include_bytes!("../assets/sprites/npc_tinker.png"),
 ];
 
 /// Loot icons, in `DropKind::ALL` order.  Deliberately 80% of the weapon
@@ -224,6 +235,7 @@ impl BossArt {
 
 pub struct SpriteBank {
     pub player: [Texture2D; HERO_COUNT],
+    pub vendors: [Texture2D; VENDOR_COUNT],
     enemies: [Texture2D; ENEMY_COUNT],
     items: [Texture2D; 10],
     drops: [Texture2D; 6],
@@ -241,6 +253,14 @@ impl SpriteBank {
                 load_png(HERO_PNGS[4]),
                 load_png(HERO_PNGS[5]),
                 load_png(HERO_PNGS[6]),
+            ],
+            vendors: [
+                load_png(VENDOR_PNGS[0]),
+                load_png(VENDOR_PNGS[1]),
+                load_png(VENDOR_PNGS[2]),
+                load_png(VENDOR_PNGS[3]),
+                load_png(VENDOR_PNGS[4]),
+                load_png(VENDOR_PNGS[5]),
             ],
             enemies: [
                 load_png(ENEMY_PNGS[0]),
@@ -279,6 +299,7 @@ impl SpriteBank {
             .player
             .iter()
             .copied()
+            .chain(self.vendors.iter().copied())
             .chain(self.enemies.iter().copied())
             .chain(self.items.iter().copied())
             .chain(self.drops.iter().copied())
@@ -377,6 +398,34 @@ const ATTACK_ANIM: f32 = 0.22;
 const SKILL_ANIM: f32 = 0.40;
 /// Actor sheets share one 224x128 frame with the feet on y=120.
 const GEOM_HERO: (f32, f32, f32) = (224.0, 128.0, 120.0);
+
+/// A shelter vendor.  Same frame pipeline as the heroes, but each vendor keeps
+/// its own sheet geometry, so a heavy supplier and a slight archivist can stand
+/// at neighbouring stalls without sharing a hitbox or a baseline.
+pub unsafe fn draw_vendor(
+    bank: &SpriteBank,
+    index: usize,
+    track: &str,
+    time: f32,
+    center_x: f32,
+    bottom: f32,
+    scale: f32,
+) {
+    let index = index.min(VENDOR_COUNT - 1);
+    let sheet = &VENDORS[index];
+    let track = sheet.track(track);
+    draw_frame(
+        bank.vendors[index],
+        (sheet.frame_w, sheet.frame_h, sheet.anchor_y),
+        &track,
+        time,
+        center_x,
+        bottom,
+        false,
+        WHITE,
+        scale,
+    );
+}
 
 pub unsafe fn draw_player(bank: &SpriteBank, player: &Player, hero: usize) {
     if player.invuln > 0.0 && (player.invuln * 20.0) as i32 % 2 == 0 {

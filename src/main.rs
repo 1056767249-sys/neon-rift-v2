@@ -12,6 +12,7 @@ mod screens;
 mod sprites;
 mod ui;
 mod ui_atlas;
+mod vendor_frames;
 
 use game::{
     gate_rect, BoonFamily, BoonKind, BossKind, Enemy, EnemyKind, Game, InputState, NodeKind, Panel,
@@ -195,6 +196,27 @@ unsafe fn draw_gate(game: &Game) {
 /// to the body: the gun only exists as a floor pickup and as projectiles.
 pub(crate) unsafe fn draw_player(player: &game::Player, hero: usize) {
     sprites::draw_player(&assets().sprites, player, hero);
+}
+
+/// Stall vendor: `track` is "idle" while the hero is elsewhere and "greet"
+/// while the hero is standing at that counter.
+pub(crate) unsafe fn draw_vendor(
+    index: usize,
+    track: &str,
+    time: f32,
+    center_x: f32,
+    bottom: f32,
+    scale: f32,
+) {
+    sprites::draw_vendor(
+        &assets().sprites,
+        index,
+        track,
+        time,
+        center_x,
+        bottom,
+        scale,
+    );
 }
 
 unsafe fn draw_enemy(enemy: &Enemy) {
@@ -1774,12 +1796,16 @@ fn main() {
             }
             "station" | "hub" => {
                 demo_shelter(&mut game);
-                // station [seconds]: hold the camp at a given clock, so the
-                // idle loops of the six residents can be checked frame by frame.
+                // station [seconds] [greet]: hold the camp at a given clock, so
+                // the idle loops of the six residents can be checked frame by
+                // frame.  The optional greet offset pins the bow mid-way.
                 game.time = args
                     .get(3)
                     .and_then(|value| value.parse().ok())
                     .unwrap_or(0.0);
+                if let Some(greet) = args.get(4).and_then(|v| v.parse::<f32>().ok()) {
+                    game.hub_greet_t = (crate::game::HUB_GREET_LEN - greet).max(0.0);
+                }
                 game.toast.clear();
                 game.toast_timer = 0.0;
                 game.scene = Scene::Station;

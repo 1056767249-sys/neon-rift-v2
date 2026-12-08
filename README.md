@@ -12,11 +12,15 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   each one opens a terminal panel over the camp instead of pushing a menu onto a list.  The hub is
   where a run is armed: the map board shows the seven slots, the forks, the boss and the supplies
   waiting for you, and its button walks you through the rift.
-- The camp is inhabited, not just furnished.  Six survivors stand in the gaps between the stalls —
-  a man hunched over a tin-can fire, a veteran propped against a post with a cigarette, a child on a
-  folded blanket, a mechanic on his knees with a toolbox, a guard with a rifle and a visor that
-  sweeps, someone perched on a crate with a mug.  They breathe on their own phase, turn their heads
-  as the hero walks past, and can never be opened: they are scenery, and that is the point.
+- Every stall has a keeper, and the keeper is the option.  One person stands at the right end of
+  each counter: the route guide with a rolled survey map, the archivist with a clipboard and a data
+  monocle, the hooded firekeeper holding a talent shard, the supplier behind a supply tin, the scribe
+  with a field terminal and the tinker with a wrench.  They are built by `scripts/gen_vendors.py`
+  with the same rig as the cast — chibi proportions, fat outline, two or three tones per material,
+  cyan rim light — so a vendor reads as the same art as the hero standing across from them.  Each
+  one idles while the hero is elsewhere, and bows once — hand to chest, weight forward, head down —
+  when the hero walks up to their counter, then settles back into the idle loop; the footer names
+  who you are talking to.
 - Seven character sheets, all usable from the roster terminal, each animated from its own pose track.
   The pick is saved with the profile, so the shelter, the title and the run all show the same hero.
 - Sixty-three named rooms: seven painted themes crossed with nine platform skeletons (单层台地,
@@ -168,6 +172,8 @@ applies a saved value on the next frame.
 - `assets/sprites/`, `assets/fonts/` — Embedded sprites and the Unifont-derived atlas.
 - `scripts/build_sprites.py` — Regenerates `assets/sprites/*.png` from the concept sheets.
 - `scripts/build_backgrounds.py` — Regenerates `assets/backgrounds/*.png` from the painted sheets.
+- `scripts/gen_vendors.py` — Draws the six shelter vendors (idle + greeting) on the cast's rig and
+  regenerates `src/vendor_frames.rs`.
 - `scripts/gen_font_atlas.py` — Regenerates the glyph atlas from `scripts/` sources and Unifont.
 - `scripts/dev.sh` — Common command entry point.
 - `scripts/package.sh` — Gizlet OS package assembly.
