@@ -312,6 +312,8 @@ pub(crate) fn node_color(kind: NodeKind) -> Color {
         NodeKind::Risk => ORANGE,
         NodeKind::Elite => RED,
         NodeKind::Boss => BOSS,
+        // 与首领同族、暗一档：守门人是小一号的首领，配色上就该看得出关系。
+        NodeKind::Gate => Color { r: 0xd0, g: 0x5a, b: 0xa0, a: 255 },
         NodeKind::Weapon => Color { r: 0x9a, g: 0xe0, b: 0xff, a: 255 },
         NodeKind::Reward => YELLOW,
         NodeKind::Trial => Color { r: 0xff, g: 0x6a, b: 0xc8, a: 255 },
@@ -408,22 +410,30 @@ unsafe fn draw_boss_gauge(game: &Game) {
     let Some(enemy) = game.boss_enemy() else {
         return;
     };
-    let Some(kind) = enemy.boss else {
+    if enemy.boss.is_none() {
         return;
-    };
+    }
     let (x, y, w, h) = (hud_x(1), 88.0, HUD_W * 2.0 + HUD_GAP, 32.0);
     // The second half is a different fight, so it gets a different reading:
     // the pink chrome turns hot and the label says which half this is.
     let phase = if enemy.boss_broken { ORANGE } else { BOSS };
     widgets::plate(x, y, w, h, phase, 246);
 
-    let name = format!("首领 · {}", kind.label());
+    // 守门战读章节表的守门人，终章读剪影的代号：血条上的字是玩家
+    // 唯一能确认"打的到底是哪一位"的地方。
+    let name = if game.boss_is_gate() {
+        format!("守门 · {}", game.boss_title())
+    } else {
+        format!("首领 · {}", game.boss_title())
+    };
     text(&name, (x + 9.0) as i32, (y + 6.0) as i32, 12, phase);
     if enemy.boss_broken {
         let nw = text_width(&name, 12);
         text("二阶段", (x + 15.0 + nw) as i32, (y + 6.0) as i32, 12, tint(ORANGE, 240));
     }
-    let tag = format!("样式 {:03}/{}", enemy.boss_variant + 1, BOSS_VARIANT_COUNT);
+    // 「样式」两字在这里被右边界切掉过一半：中文字宽比 text_width 估得宽，
+    // 换成 # 前缀既短又能读成编号。
+    let tag = format!("#{:03}/{}", enemy.boss_variant + 1, BOSS_VARIANT_COUNT);
     widgets::text_right(&tag, x + w - 9.0, y + 6.0, 12, tint(MUTED, 220));
     // The omen sits beside the palette tag: both answer "which fight is this",
     // and both were already named at the shelter, so the player arrives with
@@ -581,9 +591,21 @@ unsafe fn draw_hud(game: &Game) {
                 ),
                 if remaining == 0 { GREEN } else { tint(RED, 235) },
             ),
-            NodeKind::Boss => (
-                format!("首领 {} · 剩余 {}", game.boss.label(), remaining),
-                if remaining == 0 { GREEN } else { BOSS },
+            NodeKind::Boss | NodeKind::Gate => (
+                // 名字和血条已经在同一屏上了，这里只报"这一房是什么"，
+                // 省下来的宽度正好让这行不再贴边。
+                if game.boss_is_gate() {
+                    "守门战 · 一位".to_string()
+                } else {
+                    "首领战 · 一位".to_string()
+                },
+                if remaining == 0 {
+                    GREEN
+                } else if game.boss_is_gate() {
+                    node_color(NodeKind::Gate)
+                } else {
+                    BOSS
+                },
             ),
             _ => ("读档中".to_string(), tint(MUTED, 220)),
         }
@@ -804,10 +826,13 @@ unsafe fn draw_hud(game: &Game) {
         let x = 320.0 - w / 2.0;
         let fade = (game.toast_timer * 3.0).min(1.0);
         let a = |v: f32| (v * fade) as u8;
-        widgets::slab(x, 104.0, w, 22.0, tint(DARK, a(218.0)));
-        widgets::outline_slab(x, 104.0, w, 22.0, tint(YELLOW, a(155.0)));
-        fill_rect(x, 104.0, w - widgets::CUT, 2.0, tint(YELLOW, a(180.0)));
-        text_centered(&game.toast, 320.0, 109, 12, tint(YELLOW, a(255.0)));
+        // 首领血条占了 88..120，平时那一条 toast 会正好压在血条的名字上。
+        // 有血条时往下让 20 px，把"打的是谁"留给血条自己说。
+        let ty = if game.boss_enemy().is_some() { 124.0 } else { 104.0 };
+        widgets::slab(x, ty, w, 22.0, tint(DARK, a(218.0)));
+        widgets::outline_slab(x, ty, w, 22.0, tint(YELLOW, a(155.0)));
+        fill_rect(x, ty, w - widgets::CUT, 2.0, tint(YELLOW, a(180.0)));
+        text_centered(&game.toast, 320.0, (ty + 5.0) as i32, 12, tint(YELLOW, a(255.0)));
     }
 }
 
@@ -1009,14 +1034,22 @@ unsafe fn draw_chapter_card(game: &Game) {
     }
     let a = |v: f32| (v * fade).clamp(0.0, 255.0) as u8;
     let title = game.chapter_line();
-    let keeper = format!("守门 · {}", chapter.keeper);
+    // 有守门战的那一章说「守门」，其余的只是这一区的主宰，说「区主」：
+    // 卡片上写下的字，玩家会当成承诺。
+    let keeper = if game::gate_spec(game.node_index).is_some() {
+        format!("守门 · {}", chapter.keeper)
+    } else {
+        format!("区主 · {}", chapter.keeper)
+    };
     let w = text_width(&title, 24)
         .max(text_width(chapter.line, 12))
         .max(text_width(&keeper, 12))
         + 72.0;
     let x = 320.0 - w * 0.5;
     // 画面上三分之一：脚下那块地是唯一不能挡的东西，怪从哪边来全靠看得见。
-    let y = 140.0;
+    // 有首领血条的那一房，血条和让位后的 toast 占掉了 88..146，卡片再往下
+    // 挪 12 px，三者才不会叠成一团。
+    let y = if game.boss_enemy().is_some() { 152.0 } else { 140.0 };
 
     widgets::slab(x, y, w, 78.0, tint(DARK, a(214.0)));
     widgets::outline_slab(x, y, w, 78.0, tint(CYAN, a(170.0)));
@@ -1733,6 +1766,16 @@ unsafe fn route_icon(cx: f32, cy: f32, kind: NodeKind, color: Color) {
             fill_circle(cx, cy - 3.0, 4.0, color);
             fill_rect(cx - 2.0, cy - 3.0, 4.0, 9.0, color);
         }
+        NodeKind::Gate => {
+            // 守门：落下的闸门（门框 + 闸齿 + 底梁），最后一只眼。
+            // 不复用首领的冠：冠是"终点"，闸是"你过不去"。
+            outline_rect(cx - 13.0, cy - 14.0, 26.0, 24.0, tint(color, 210));
+            for i in 0..4 {
+                fill_rect(cx - 11.0 + i as f32 * 6.0, cy - 12.0, 4.6, 11.0, tint(color, 150));
+            }
+            fill_rect(cx - 13.0, cy + 1.0, 26.0, 3.0, color);
+            fill_circle(cx, cy + 9.0, 3.0, tint(color, 235));
+        }
     }
 }
 
@@ -1768,6 +1811,11 @@ fn route_copy(kind: NodeKind) -> (&'static str, [&'static str; 2], &'static str)
             "一位首领，一条血槽",
             ["有招式，也有破绽", "打完就是结算"],
             "首领",
+        ),
+        NodeKind::Gate => (
+            "两波杂兵，然后守门人到场",
+            ["血条比终章短一截", "赢了掉一件增幅"],
+            "守门",
         ),
         NodeKind::Weapon => (
             "三把枪里挑一把",
@@ -2807,6 +2855,43 @@ fn main() {
                 }
                 game.scene = Scene::Event;
             }
+            "keeper" => {
+                // 守门战：清掉两波杂兵让守门人出场，把血条、名字与站姿
+                // 一起截下来。章节卡在这里收掉——它进房只停 2.6 秒，截图
+                // 要验的是血条那一块。
+                game.start_run();
+                game.load_node(4);
+                let mut guard = 0;
+                while !game.gate_woken && guard < 400 {
+                    for enemy in &mut game.enemies {
+                        if !enemy.is_boss() {
+                            enemy.hp = 0;
+                        }
+                    }
+                    game.player.hp = game.player.max_hp;
+                    game.player.shield = game.player.shield_cap;
+                    game.update(1.0 / 30.0, InputState::default());
+                    guard += 1;
+                }
+                game.chapter_t = 0.0;
+                // 出场动画走一段，但别让 boss 把玩家打死，截图里要有人站着。
+                for _ in 0..26 {
+                    game.update(1.0 / 30.0, InputState::default());
+                    game.player.hp = game.player.max_hp;
+                }
+                // 把镜头挪到守门人身上：它落在房间偏右，默认相机看不到。
+                let keeper_x = game
+                    .enemies
+                    .iter()
+                    .find(|enemy| enemy.is_boss())
+                    .map(|enemy| enemy.rect.x + enemy.rect.w * 0.5)
+                    .unwrap_or(WORLD_W * 0.66);
+                game.player.rect.x = keeper_x - 170.0;
+                game.player.rect.y = 424.0 - game.player.rect.h;
+                game.player.facing = 1.0;
+                game.camera_x = (keeper_x - SCREEN_W as f32 * 0.5)
+                    .clamp(0.0, WORLD_W - SCREEN_W as f32);
+            }
             "ending" | "ending_open" => {
                 // 终章三选一。`ending_open` 把档案补满并换成缄默，验证隐藏
                 // 结局从灰变亮的那张卡。
@@ -3006,6 +3091,22 @@ fn main() {
                 game.coins = 21;
                 game.scene = Scene::Paused;
             }
+            "paused_gate" => {
+                // 暂停面板里的路线板：第五格换成了守门节点，顺便验图标与配色。
+                game.start_run();
+                game.load_node(4);
+                for enemy in &mut game.enemies {
+                    enemy.hp = 0;
+                }
+                game.enemies.clear();
+                game.chapter_t = 0.0;
+                game.kills = 26;
+                game.best_combo = 12;
+                game.coins = 31;
+                game.boons[BoonKind::Power.index()] = 3;
+                game.boons[BoonKind::Tungsten.index()] = 2;
+                game.scene = Scene::Paused;
+            }
             "route" => {
                 // Fork picker: first gate cleared, both destinations on screen.
                 game.start_run();
@@ -3133,7 +3234,7 @@ fn main() {
                     }
                 }
                 if roaring {
-                    game.toast = format!("{} · 二阶段", game.boss.label());
+                    game.toast = format!("{} · 二阶段", game.boss_title());
                     game.toast_timer = 1.8;
                 } else {
                     game.toast.clear();

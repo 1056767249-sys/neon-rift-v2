@@ -90,6 +90,12 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   静电码头, ending at 终章 裂隙核心.  Entering a room slides a chapter card in for two and a half
   seconds — name, region, one line of setting, and who holds the end of that region — and the pause
   board, the route bar (序/一/二/三/四/五/终) and the settlement sheet all read from that one table.
+- 第五章 is a 守门节点, the one boss the run meets before the finale.  Two ordinary waves set the
+  stage, then 亡忆集合体 — the keeper named on that chapter's card — walks in with a real boss body,
+  a real moveset and a bar of its own.  It borrows a silhouette rather than owning one (and steps to
+  the next silhouette if the finale drew the same body this run), its health is 58% of the finale's,
+  it pays 24 coins instead of 48, and it drops one implant instead of a boss's full payout.  Winning
+  opens the exit; the run keeps going.
 - The last door is not a door.  Behind it the core asks the only question it has — 你还要再回来几次 —
   and three answers stand on the table.  封口 seals the rift and files every memory with it; 接管 wires
   the rift into the city and lets it stay; 不回答 is the hidden one.  The first two are choices and are

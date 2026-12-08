@@ -825,6 +825,9 @@ pub enum NodeKind {
     Elite,
     /// One boss, one gauge, and the run's last door.
     Boss,
+    /// Two ordinary waves, then the region's keeper walks in.  A checkpoint
+    /// rather than a finale: the body is a real boss, the health bar is not.
+    Gate,
     /// Pick one of three guns and swap it for the current one.
     Weapon,
     /// Immediate payout: coins, health and shield.
@@ -847,6 +850,7 @@ impl NodeKind {
                 | NodeKind::Risk
                 | NodeKind::Elite
                 | NodeKind::Boss
+                | NodeKind::Gate
                 | NodeKind::Trial
                 | NodeKind::Vault
         )
@@ -860,6 +864,7 @@ impl NodeKind {
             NodeKind::Risk => "风险节点",
             NodeKind::Elite => "精英节点",
             NodeKind::Boss => "首领节点",
+            NodeKind::Gate => "守门节点",
             NodeKind::Weapon => "武器房",
             NodeKind::Reward => "奖励房",
             NodeKind::Trial => "试炼房",
@@ -954,7 +959,8 @@ pub const ROUTE_SLOTS: [RouteSlot; NODE_COUNT] = [
         ],
         4,
     ),
-    RouteSlot::fixed(NodeKind::Combat, 6),
+    // 五章中段：打到这儿 build 已经成型，守门人下来验一次成色。
+    RouteSlot::fixed(NodeKind::Gate, 6),
     // 第三次分叉：进首领房前的最后选择，含试炼与藏宝。
     RouteSlot::from_pool(
         NodeKind::Shop,
@@ -3269,6 +3275,11 @@ pub const OMEN_SWARM_FIRST: f32 = 6.0;
 pub const OMEN_SWARM_PERIOD: f32 = 8.0;
 /// A boss pays like six rooms: it is the run's payday before the wheel spins.
 const BOSS_COINS: u32 = ROOM_COINS * 6;
+/// 守门房先走两波普通怪，守门人自己就是压轴。波次表不再单独塞精英：
+/// 一个血条加十个杂兵挤在同一间房里，读不出"守门"这件事。
+const GATE_WAVES: u32 = 2;
+/// 守门人付终章的一半。它是路上的一道关，不是这趟的终点。
+const GATE_COINS: u32 = ROOM_COINS * 3;
 /// Loot magnetism: pulls within this radius at this speed (px/s).
 const MAGNET_RANGE: f32 = 54.0;
 const MAGNET_SPEED: f32 = 240.0;
@@ -3638,6 +3649,29 @@ pub const CHAPTERS: [Chapter; NODE_COUNT] = [
     },
 ];
 
+/// 中途守门战：哪一章的收尾站着人，借哪副身体，血条压到多少。
+///
+/// BOSS_COUNT 只有五副剪影，守门人并不各画一套：名字从章节表读，身体
+/// 借一副来用。这样加的是一段节奏，不是一批新素材。
+pub struct GateSpec {
+    /// 章节下标：keeper 名字与环境句都从 `CHAPTERS` 取。
+    pub chapter: usize,
+    /// 首选的剪影。若终章这一局恰好也抽到同一副，会顺延一副。
+    pub body: BossKind,
+    /// 血量系数，终章同身体记 1.0。中途的墙要比终章矮一截。
+    pub scale: f32,
+}
+
+static GATES: [GateSpec; 1] = [GateSpec {
+    chapter: 4,
+    body: BossKind::Crown,
+    scale: 0.58,
+}];
+
+pub fn gate_spec(node: usize) -> Option<&'static GateSpec> {
+    GATES.iter().find(|spec| spec.chapter == node)
+}
+
 /// 结局: the three answers the core accepts.  Bits live in `SaveData.endings`.
 pub const ENDING_SEAL: u32 = 0b001;
 pub const ENDING_TAKE: u32 = 0b010;
@@ -3775,6 +3809,9 @@ pub struct Game {
     /// Which route slot the run is standing on.
     pub node_index: usize,
     pub node_kind: NodeKind,
+    /// 守门房的守门人是否已经出场。 波次清空与守门人出场是同一条分支，
+    /// 这个标记决定那一次是"放人进来"还是"开门"。
+    pub gate_woken: bool,
     /// Which of the three answers is highlighted on the core's card table.
     pub ending_cursor: usize,
     /// The bit of the answer that was given this run; zero until the core is
@@ -3927,6 +3964,7 @@ impl Game {
             wave_bonus_paid: false,
             node_index: 0,
             node_kind: NodeKind::Combat,
+            gate_woken: false,
             ending_cursor: 0,
             ending_taken: 0,
             epilogue_t: 0.0,
@@ -4193,6 +4231,21 @@ impl Game {
                 self.spawn_boss();
                 self.scene = Scene::Combat;
             }
+            NodeKind::Gate => {
+                // 两波清场，然后守门人自己走进来。 名额先留好，出场放在
+                // 波次真正清空的那一帧，这样玩家读到的顺序是"打杂兵 →
+                // 安静 → 有人来了"。
+                self.wave = 0;
+                self.wave_total = GATE_WAVES;
+                self.gate_woken = false;
+                self.start_wave();
+                self.scene = Scene::Combat;
+                self.toast = format!(
+                    "守门节点 · {} 守在出口前",
+                    CHAPTERS[self.node_index.min(NODE_COUNT - 1)].keeper
+                );
+                self.toast_timer = 2.8;
+            }
             NodeKind::Boon => {
                 self.room_cleared = true;
                 self.gate_open = true;
@@ -4351,6 +4404,64 @@ impl Game {
             self.boss_omen.note()
         );
         self.toast_timer = 3.4;
+    }
+
+    /// 守门人到场：一副首领的身体，一条比终章矮一截的血条。
+    ///
+    /// 走的是同一个 `Enemy::new_boss`，所以招式、破防、二阶段全部照旧；
+    /// 不同的只有名字（从章节表读）、血量（按 `GateSpec::scale` 压）、
+    /// 和它什么时候进来（波次清空之后）。
+    fn spawn_gate(&mut self) {
+        let chapter = self.node_index.min(NODE_COUNT - 1);
+        let spec = gate_spec(chapter);
+        let mut body = spec.map(|s| s.body).unwrap_or(BossKind::Crown);
+        let scale = spec.map(|s| s.scale).unwrap_or(0.58);
+        // 终章这一局若恰好抽到同一副剪影就顺延一副：一局里同一个身体
+        // 连打两遍，会让人以为自己走回了上一间房。
+        if body == self.boss {
+            body = BossKind::ALL[(body.index() + 1) % BOSS_COUNT];
+        }
+        // 落地避开玩家的当前位置：两波打完人可能在任意一侧，守门人不该
+        // 直接踩在脸上。
+        let hero_c = self.player.rect.x + self.player.rect.w / 2.0;
+        let mut x = WORLD_W * 0.66;
+        if (x - hero_c).abs() < 200.0 {
+            x = if hero_c > WORLD_W * 0.5 {
+                WORLD_W * 0.26
+            } else {
+                WORLD_W * 0.74
+            };
+        }
+        let mut enemy = Enemy::new_boss(body, x, self.boss_variant);
+        let hp = ((enemy.max_hp as f32) * scale).round().max(90.0) as i32;
+        enemy.hp = hp;
+        enemy.max_hp = hp;
+        enemy.spawn_fx = 0.9;
+        enemy.fire_timer = 1.8;
+        enemy.omen_clock = OMEN_SWARM_FIRST;
+        self.enemies.push(enemy);
+        self.shake = self.shake.max(6.0);
+        self.gate_woken = true;
+        self.toast = format!(
+            "守门 · {}   预兆 {} · {}",
+            CHAPTERS[chapter].keeper,
+            self.boss_omen.label(),
+            self.boss_omen.note()
+        );
+        self.toast_timer = 3.2;
+    }
+
+    /// 场上的这位该叫什么。 守门战读章节表的守门人，其余读身体表代号。
+    pub fn boss_title(&self) -> &'static str {
+        if self.node_kind == NodeKind::Gate {
+            CHAPTERS[self.node_index.min(NODE_COUNT - 1)].keeper
+        } else {
+            self.boss.label()
+        }
+    }
+
+    pub fn boss_is_gate(&self) -> bool {
+        self.node_kind == NodeKind::Gate
     }
 
     /// The boss on the field, if one is still standing.  The gauge reads from
@@ -4638,7 +4749,9 @@ fn clear_of_hero(x: f32, hero_x: f32, facing: f32) -> f32 {
 pub fn start_wave(&mut self) {
         self.wave += 1;
         self.wave_timer = WAVE_GAP;
-        let last = self.wave >= self.wave_total;
+        // 守门房不走"最后一波带精英"那套：这一房的压轴是守门人自己，
+        // 再塞一只紫名进来只会让人以为同时要打两个 boss。
+        let last = self.wave >= self.wave_total && self.node_kind != NodeKind::Gate;
         let cast = room_def(self.room_index.min(ROOM_COUNT - 1)).cast;
         let kinds = cast.len();
         // Where the hero stands right now: no body is dealt into the space
@@ -5803,6 +5916,13 @@ pub fn start_wave(&mut self) {
                     self.wave_bonus_paid = true;
                     self.bonus_echoes += WAVE_CLEAR_BONUS;
                 }
+            } else if self.node_kind == NodeKind::Gate && !self.gate_woken {
+                // 清完最后一波、守门人还没到：这一帧把人放进来。
+                // 还在地上的尸体留着演完，但不再开新波次。
+                self.enemies
+                    .retain(|enemy| enemy.hp > 0 || enemy.death_t > 0.0);
+                self.spawn_gate();
+                self.wave_timer = WAVE_GAP;
             } else {
                 // Keep any body that is still playing its death pose; a boss
                 // that vanishes on the killing frame reads as a bug.
@@ -5813,12 +5933,17 @@ pub fn start_wave(&mut self) {
                 self.bonus_echoes += ROOM_CLEAR_BONUS;
                 let risk = self.node_kind == NodeKind::Risk;
                 let boss = self.node_kind == NodeKind::Boss;
+                // 守门战：真正的 boss 身体，但结算只有终章的一半，掉落也
+                // 只给一件。它不是这一趟的终点，是路上验成色的一道关。
+                let keeper = self.node_kind == NodeKind::Gate;
                 let trial = self.node_kind == NodeKind::Trial;
                 let trial_kept = !self.trial_hit_taken && (!self.trial_no_skill || !self.trial_used_skill);
                 let coins = if risk {
                     ROOM_COINS * 2
                 } else if boss {
                     BOSS_COINS
+                } else if keeper {
+                    GATE_COINS
                 } else if trial {
                     if trial_kept { ROOM_COINS * 2 } else { ROOM_COINS / 2 }
                 } else {
@@ -5856,6 +5981,7 @@ pub fn start_wave(&mut self) {
                     NodeKind::Elite => "精英已清空",
                     NodeKind::Risk => "风险已兑现",
                     NodeKind::Boss => "首领已击破",
+                    NodeKind::Gate => "守门人已击破",
                     NodeKind::Trial if trial_kept => "试炼达成 · 双倍结算",
                     NodeKind::Trial => "试炼失败 · 结算减半",
                     NodeKind::Vault => "藏宝房已开启",
@@ -5868,13 +5994,14 @@ pub fn start_wave(&mut self) {
                     }
                 }
                 // A boss drops one last implant on the floor of its arena, so
-                // the finale pays something the player can see.
-                if boss {
+                // the finale pays something the player can see.  A keeper pays
+                // the same way, one size smaller.
+                if boss || keeper {
                     if let Some(kind) = self.random_boon() {
                         self.apply_boon(kind);
                     }
-                    self.shake = self.shake.max(9.0);
-                    self.fx_burst(Fx::Victory, 320.0, 300.0, 40);
+                    self.shake = self.shake.max(if boss { 9.0 } else { 6.0 });
+                    self.fx_burst(Fx::Victory, 320.0, 300.0, if boss { 40 } else { 28 });
                 }
                 self.toast = format!(
                     "{}  残响 +{}  数据币 +{}",
@@ -6580,7 +6707,8 @@ pub fn start_wave(&mut self) {
             }
             self.shake = self.shake.max(7.0);
             self.fx_burst(Fx::Warp, x, y, 24);
-            self.toast = format!("{} · 二阶段", self.boss.label());
+            // 守门战要报章节里的名字，而不是剪影的代号。
+            self.toast = format!("{} · 二阶段", self.boss_title());
             self.toast_timer = 1.8;
         }
         // Corpses leave once their death pose finishes.
@@ -7695,9 +7823,11 @@ mod tests {
     }
 
     #[test]
-    fn all_twelve_node_types_are_reachable() {
+    fn all_thirteen_node_types_are_reachable() {
         let mut game = Game::new(SaveData::default());
-        let mut seen = [false; 12];
+        // 十二种房间 + 守门节点：守门是固定槽，但路线板读的是同一张
+        // options 表，所以它也必须在这里出现。
+        let mut seen = [false; 13];
         for _ in 0..120 {
             game.plan_run();
             for pair in game.route_options.iter().take(NODE_COUNT) {
@@ -7710,6 +7840,7 @@ mod tests {
         }
         assert_eq!(NodeKind::Weapon.label(), "武器房");
         assert_eq!(NodeKind::Vault.label(), "藏宝房");
+        assert_eq!(NodeKind::Gate.label(), "守门节点");
     }
 
     #[test]
@@ -8272,6 +8403,131 @@ mod tests {
         assert!(!game.pickups[0].active, "an expired gun stayed on the floor");
         assert_eq!(game.near_pickup, None, "the prompt outlived the gun");
         assert_eq!(game.weapon, kept, "an expired gun still changed the weapon");
+    }
+
+    #[test]
+    fn the_route_has_one_gate_and_it_sits_in_the_fifth_slot() {
+        let gates: Vec<usize> = ROUTE_SLOTS
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| slot.options[0] == NodeKind::Gate)
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(gates, vec![4], "守门战应该只有一格，而且在中段");
+        assert!(NodeKind::Gate.is_combat(), "守门房必须能开打");
+        // 守门人属于某一章，名字从章节表读，不另立一张名册。
+        assert!(gate_spec(4).is_some());
+        assert!(gate_spec(0).is_none());
+    }
+
+    #[test]
+    fn a_gate_room_summons_its_keeper_after_the_waves() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.load_node(4);
+        assert_eq!(game.node_kind, NodeKind::Gate);
+        // 进场只有杂兵：守门人还没到，血条也不该出现。
+        assert!(!game.gate_woken, "the keeper was waiting in the doorway");
+        assert!(game.boss_enemy().is_none(), "a bar showed up before the keeper");
+
+        // 清掉杂兵（守门人不动），直到有人走进来。
+        let mut guard = 0;
+        while !game.gate_woken && guard < 400 {
+            for enemy in &mut game.enemies {
+                if !enemy.is_boss() {
+                    enemy.hp = 0;
+                }
+            }
+            game.player.hp = game.player.max_hp;
+            game.update(1.0 / 30.0, InputState::default());
+            guard += 1;
+        }
+        assert!(game.gate_woken, "the keeper never walked in");
+        assert!(game.boss_enemy().is_some(), "no boss on the field");
+        assert_eq!(
+            game.boss_title(),
+            CHAPTERS[game.node_index].keeper,
+            "the keeper should wear the chapter's name"
+        );
+        // 门在守门人还在的时候不能开。
+        assert!(!game.gate_open, "the exit opened with the keeper alive");
+
+        for enemy in &mut game.enemies {
+            enemy.hp = 0;
+        }
+        for _ in 0..40 {
+            game.update(1.0 / 30.0, InputState::default());
+        }
+        assert!(game.gate_open, "the exit stayed shut after the keeper fell");
+    }
+
+    #[test]
+    fn a_keeper_is_shorter_than_the_finale() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.load_node(4);
+        let mut guard = 0;
+        while !game.gate_woken && guard < 400 {
+            for enemy in &mut game.enemies {
+                if !enemy.is_boss() {
+                    enemy.hp = 0;
+                }
+            }
+            game.player.hp = game.player.max_hp;
+            game.update(1.0 / 30.0, InputState::default());
+            guard += 1;
+        }
+        let keeper = game.boss_enemy().expect("no keeper");
+        let body = keeper.boss.expect("a keeper still has a body");
+        let full = body.stats().2;
+        assert!(
+            keeper.max_hp < full,
+            "a keeper should be shorter than the finale's {} hp, got {}",
+            full,
+            keeper.max_hp
+        );
+        assert!(
+            keeper.max_hp > full / 3,
+            "a keeper is a wall, not a speed bump: {}",
+            keeper.max_hp
+        );
+    }
+
+    #[test]
+    fn a_keeper_never_wears_the_finale_body() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        // 终章这一局恰好抽到守门人的首选剪影：守门人必须顺延一副，
+        // 否则一局里同一个身体要打两遍。
+        game.boss = BossKind::Crown;
+        game.load_node(4);
+        let mut guard = 0;
+        while !game.gate_woken && guard < 400 {
+            for enemy in &mut game.enemies {
+                if !enemy.is_boss() {
+                    enemy.hp = 0;
+                }
+            }
+            game.player.hp = game.player.max_hp;
+            game.update(1.0 / 30.0, InputState::default());
+            guard += 1;
+        }
+        let keeper = game.boss_enemy().expect("no keeper");
+        assert_ne!(
+            keeper.boss,
+            Some(BossKind::Crown),
+            "the keeper reused the finale's silhouette"
+        );
+    }
+
+    #[test]
+    fn a_keeper_pays_less_than_the_finale() {
+        assert!(
+            GATE_COINS < BOSS_COINS,
+            "a checkpoint should not pay like the ending"
+        );
+        assert!(GATE_COINS > ROOM_COINS, "a keeper is worth more than a room");
+        assert_eq!(GATE_WAVES, 2, "the keeper needs two waves to set the stage");
     }
 
     #[test]

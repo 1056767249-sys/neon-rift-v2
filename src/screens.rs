@@ -874,7 +874,13 @@ unsafe fn panel_map(game: &Game, x: f32, y: f32, w: f32) {
             fill_rect(cx - 1.0, top - 6.0, 2.0, 12.0, tint(TEXT, 210));
         }
         fill_circle(cx, top, 10.0, tint(DARK, 245));
-        fill_circle(cx, top, 4.0, c);
+        if kind == crate::game::NodeKind::Gate {
+            // 守门是一道闸：方块比圆点更像"过不去"，缩到 8 px 也读得出。
+            fill_rect(cx - 4.0, top - 4.0, 8.0, 8.0, c);
+            fill_rect(cx - 5.0, top - 0.5, 10.0, 1.5, tint(DARK, 240));
+        } else {
+            fill_circle(cx, top, 4.0, c);
+        }
         raylib_sys::DrawCircleLines(cx as i32, top as i32, 9.0, tint(c, 220));
         text_centered(&short_node(kind), cx, (top + 16.0) as i32, 12, tint(c, 225));
         // 章节号兼档案灯：走过的那一章是亮的，没走到的是灰的。七份档案就是
