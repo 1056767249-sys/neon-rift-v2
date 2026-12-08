@@ -96,7 +96,8 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   floor is written on the wall instead of in a menu.  Every empty cell rolls one of twelve room
   types, so a floor can hold 武器房, 奖励房, 试炼房, 事件房, 诅咒房 or 藏宝房 beside the usual
   combat and 增幅 rooms; the first floor deals from a shorter table (no risk, no curse) and the
-  deep floors widen theirs.  A 武器房 offers three guns, a 诅咒房 grants a stronger
+  deep floors widen theirs.  A 武器房 offers three rolled guns of different models,
+  all at least 调校 and one of them guaranteed 稀有, a 诅咒房 grants a stronger
   boon at the cost of one shield cap, a 试炼房 pays double only if its rule is kept, and a 藏宝房
   scatters four guaranteed drops after a short guard wave.  事件房 no longer opens a shop: it draws one
   of four faces — 漂泊商人, 迷路探员, 裂隙祭坛, 记忆终端 — and every face sells two trades with the
@@ -186,8 +187,14 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   陨石核, 裂地榴炮, 液氮弹丸, 电弧穿刺, 离子串珠, 磁暴线圈, 闪耀棱镜, 虚空触须, 双生刃,
   电浆球, 黑洞核, 太阳耀斑, 中子脉冲, 虚空裂片, 光棱透镜, 持续射线, 棱晶穿透.
   Every room offers a pool of six and deals three of them out on each visit, so two runs
-  through the same room hand out different guns.  Each gun also carries its own colour,
-  which is what tells two pickups apart on the floor.
+  through the same room hand out different guns.  Each gun also carries its own colour.
+  On top of the model, every pickup rolls a rarity and up to three affixes: 过载核心 (damage),
+  伺服击发 (fire rate), 磁轨膛线 (shot speed), 并联弹膛 (extra pellets), 穿甲弹芯 (pierce),
+  校准瞄具 (crit chance), 虹吸导管 (health per N kills) and 脉冲电容 (EMP cooldown).  Rarity
+  runs 制式 / 调校 / 稀有 / 原型 (zero to three affixes), is drawn from the floor's own table,
+  and never drops below 调校 on an elite or in a 武器房, where the shelf also guarantees at least
+  one 稀有.  The shop's 改装台 spends coins to reroll the gun in hand, so a good model with bad
+  lines is worth fixing instead of replacing.
 - Six monsters, and every one of them is a machine: 巡弋机, 清道夫, 吞噬球, 虚空术士,
   雷暴云, 裂口者.  Each fills one behaviour slot (flying raider, ground charger, roller, caster,
   wide flyer, brawler) and each is hand-pixeled on a 32x32 grid, blown up 3x with NEAREST and
@@ -209,6 +216,8 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   破风 turning a dash into a shove).  The 增幅 cards print their family progress and call out the
   unlock before you commit, and the pause board keeps all eight pips on one row.
 - Two currencies: 数据币 (per-run, spent at 补给站) and 残响 (permanent, spent at the 天赋 terminal).
+  The stall now carries five rows: 急救包, 护盾电池, 弹道校准, 增幅芯片 and 改装台 — the last one
+  rerolls the affixes on the gun in hand, turning coins into a second chance at a good roll.
 - Floor loot: 能量垫, 晶核, 数据卡, 急救包, 护盾电池 and 熔核, all of it off a body, with a short
   magnet radius.
 - Kill chains with a 1.8 s window, screen shake, room clear payouts and an S/A/B/C end rating.
@@ -327,6 +336,8 @@ applies a saved value on the next frame.
 - `src/save.rs` — Versioned save load/store.
 - `src/sprites.rs` — Embedded sprite textures and the sliced-frame draw helpers.
 - `src/backgrounds.rs` — Painted room backdrops and their procedural weather layers.
+- `src/loadout.rs` — Gun rolls: rarity, the eight affixes, the numbers `fire_weapon` reads,
+  and the seeded generator that decides what a body leaves behind.
 - `src/bullets.rs` — The projectile renderer: one silhouette per weapon.
 - `src/palette.rs` — The colours the whole game draws with.
 - `src/platforms.rs` — Room materials, platform shapes and the ground drawn under each room.

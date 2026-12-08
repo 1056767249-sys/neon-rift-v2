@@ -1,5 +1,6 @@
 use crate::actor_frames::{ACTOR_SCALE, HERO_COUNT, HERO_NAMES};
 use crate::boss_frames::{BossSheet, BOSS_COUNT, BOSS_SHEETS};
+use crate::loadout::{Rarity, Roll};
 use crate::particles::{Fx, ParticlePool, WeatherField};
 use crate::platforms::{Material, PlatformSkin};
 use crate::save::SaveData;
@@ -1743,6 +1744,9 @@ pub enum ShopItem {
     Shield,
     Power,
     Boon,
+    /// 改装台: reroll the gun in hand.  A 制式 gun walks out 调校, so the row
+    /// is never a dead purchase.
+    Reforge,
 }
 
 impl ShopItem {
@@ -1752,6 +1756,7 @@ impl ShopItem {
             ShopItem::Shield => "护盾电池",
             ShopItem::Power => "弹道校准",
             ShopItem::Boon => "增幅芯片",
+            ShopItem::Reforge => "改装台",
         }
     }
 
@@ -1761,6 +1766,7 @@ impl ShopItem {
             ShopItem::Shield => "护盾补满",
             ShopItem::Power => "本局伤害 +1",
             ShopItem::Boon => "随机增幅 +1",
+            ShopItem::Reforge => "重掷手中枪的词缀",
         }
     }
 
@@ -1772,6 +1778,9 @@ impl ShopItem {
             ShopItem::Shield => 14,
             ShopItem::Power => 36,
             ShopItem::Boon => 48,
+            // Priced above a chip: a second good roll on a gun you already
+            // chose is worth more than one more card in the build.
+            ShopItem::Reforge => 34,
         }
     }
 }
@@ -2817,12 +2826,26 @@ impl Default for Bullet {
 #[derive(Clone, Debug)]
 pub struct Pickup {
     pub active: bool,
-    pub kind: WeaponKind,
+    /// The gun itself: model, rarity and the affixes it rolled.  Two pickups
+    /// sharing a sprite are still two different guns.
+    pub roll: Roll,
     pub rect: Rect,
     pub phase: f32,
     /// Seconds left on the floor.  A gun nobody wants is clutter: it fades out
     /// after twenty seconds so a long room does not end up carpeted in spares.
     pub life: f32,
+}
+
+impl Pickup {
+    pub fn new(roll: Roll, x: f32, y: f32) -> Self {
+        Self {
+            active: true,
+            roll,
+            rect: Rect::new(x, y, 30.0, 30.0),
+            phase: 0.0,
+            life: PICKUP_LIFE,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -2844,6 +2867,9 @@ pub struct Player {
     pub dash_cd_max: f32,
     pub dash_time: f32,
     pub skill_cd: f32,
+    /// The length of the current cooldown, so the HUD meter still reads full
+    /// after 脉冲电容 shortens it.
+    pub skill_cd_max: f32,
     pub fire_cd: f32,
     pub damage: i32,
     /// Walk-cycle clock. Advances with movement speed so the frame sequence
@@ -2877,6 +2903,7 @@ impl Default for Player {
             dash_cd_max: 0.9,
             dash_time: 0.0,
             skill_cd: 0.0,
+            skill_cd_max: 0.0,
             fire_cd: 0.0,
             damage: 1,
             anim: 0.0,
@@ -3938,7 +3965,10 @@ pub struct Game {
     /// load, so a kill can roll a weapon without rebuilding the room.
     pub gun_pool: Vec<WeaponKind>,
     pub platforms: Vec<Platform>,
-    pub weapon: WeaponKind,
+    /// The gun in hand, with the affixes it was found with.  `gun.kind` is what
+    /// the old `weapon` field used to hold; everything that only needs the
+    /// model reads through it.
+    pub gun: Roll,
     pub time: f32,
     pub kills: u32,
     pub echoes_gained: u32,
@@ -4013,8 +4043,9 @@ pub struct Game {
     pub boons: [u32; BOON_COUNT],
     /// The three cards currently offered.
     pub boon_choices: Vec<BoonKind>,
-    /// The three guns a 武器房 offers.
-    pub weapon_choices: [WeaponKind; 3],
+    /// The three guns a 武器房 offers.  Each one is already rolled, so the card
+    /// shows the exact gun the player would walk out with.
+    pub weapon_choices: [Roll; 3],
     pub weapon_cursor: usize,
     /// Rules for the 试炼房, checked when the wave clears.
     pub trial_no_skill: bool,
@@ -4029,6 +4060,9 @@ pub struct Game {
     pub event_taken: [bool; EVENT_OFFERS],
     /// Kills since the last Leech payout.
     pub kills_since_heal: u32,
+    /// Kills since the last 虹吸导管 payout.  Kept apart from the Leech counter
+    /// so a gun and a build can each heal on their own schedule.
+    pub kills_since_siphon: u32,
     /// Seconds toward the next 自愈镀层 shield cell.
     pub shield_regen: f32,
     // ---- hero state -------------------------------------------------------
@@ -4107,7 +4141,7 @@ impl Game {
             drops: Vec::new(),
             gun_pool: Vec::new(),
             platforms: Vec::new(),
-            weapon: WeaponKind::Pulse,
+            gun: Roll::stock(WeaponKind::Pulse),
             time: 0.0,
             kills: 0,
             echoes_gained: 0,
@@ -4151,7 +4185,7 @@ impl Game {
             coins_earned: 0,
             boons: [0; BOON_COUNT],
             boon_choices: Vec::new(),
-            weapon_choices: [WeaponKind::Pulse; 3],
+            weapon_choices: [Roll::stock(WeaponKind::Pulse); 3],
             weapon_cursor: 0,
             trial_no_skill: false,
             trial_used_skill: false,
@@ -4163,6 +4197,7 @@ impl Game {
             event_cursor: 0,
             event_taken: [false; EVENT_OFFERS],
             kills_since_heal: 0,
+            kills_since_siphon: 0,
             shield_regen: 0.0,
             kill_streak: 0,
             phantom_used: false,
@@ -4489,12 +4524,42 @@ impl Game {
             NodeKind::Weapon => {
                 self.room_cleared = true;
                 self.gate_open = true;
-                let mut picks = [WeaponKind::Pulse; 3];
-                for slot in picks.iter_mut() {
-                    let roll = self.next_rand();
-                    *slot = WeaponKind::ALL[(roll * 36.0) as usize % WeaponKind::ALL.len()];
+                // Three different models, and never a bare 制式 one: walking
+                // into a 武器房 has to beat what the floor already handed out.
+                let mut kinds: Vec<WeaponKind> = Vec::with_capacity(3);
+                while kinds.len() < 3 {
+                    let pick =
+                        WeaponKind::ALL[(self.next_rand() * 36.0) as usize % WeaponKind::ALL.len()];
+                    if !kinds.contains(&pick) {
+                        kinds.push(pick);
+                    }
+                }
+                let luck = self.hero_spec().luck;
+                let depth = self.node_index;
+                let mut picks = [Roll::stock(WeaponKind::Pulse); 3];
+                for (slot, kind) in picks.iter_mut().zip(kinds.iter()) {
+                    let seed = (self.next_rand() * 1_000_000.0) as u32;
+                    *slot = Roll::generate_at_least(*kind, depth, luck, seed, Rarity::Tuned);
                 }
                 self.weapon_choices = picks;
+                // A shelf of three 调校 guns is a boring shelf: if the roll left
+                // nothing above that, one of the three is lifted to 稀有.  The
+                // room is rare enough that the trip has to be worth it.
+                if self
+                    .weapon_choices
+                    .iter()
+                    .all(|roll| roll.rarity.index() < Rarity::Rare.index())
+                {
+                    let slot = (self.next_rand() * 3.0) as usize % 3;
+                    let seed = (self.next_rand() * 1_000_000.0) as u32;
+                    self.weapon_choices[slot] = Roll::generate_at_least(
+                        self.weapon_choices[slot].kind,
+                        depth,
+                        luck,
+                        seed,
+                        Rarity::Rare,
+                    );
+                }
                 self.weapon_cursor = 0;
                 self.scene = Scene::Weapon;
                 self.toast = "武器房 · 三选一，换掉手中的枪".into();
@@ -4778,6 +4843,7 @@ impl Game {
             ShopItem::Shield,
             ShopItem::Power,
             ShopItem::Boon,
+            ShopItem::Reforge,
         ]
         .iter()
         .map(|item| ShopEntry {
@@ -4803,6 +4869,10 @@ impl Game {
                 if let Some(kind) = self.random_boon() {
                     self.apply_boon(kind);
                 }
+            }
+            ShopItem::Reforge => {
+                let seed = (self.next_rand() * 1_000_000.0) as u32;
+                self.gun.reforge(seed);
             }
         }
     }
@@ -4896,7 +4966,16 @@ impl Game {
             self.gun_pool.clone()
         };
         let index = (self.next_rand() * pool.len() as f32) as usize % pool.len();
-        self.weapon = pool[index];
+        // A trade is a gift, not a line gun: the box never hands over a plain
+        // 制式 model, and the affixes are rolled the moment the lid opens.
+        let seed = (self.next_rand() * 1_000_000.0) as u32;
+        self.gun = Roll::generate_at_least(
+            pool[index],
+            self.node_index,
+            self.hero_spec().luck,
+            seed,
+            Rarity::Tuned,
+        );
     }
 
 /// Slide a spawn point out of the hero's quiet zone without stacking bodies.
@@ -5084,7 +5163,8 @@ pub fn start_wave(&mut self) {
         // left on a character that was never confirmed.
         self.hero = self.save.hero;
         self.player = Player::from_save(&self.save, self.hero);
-        self.weapon = WeaponKind::Pulse;
+        // The run opens on a plain service pistol; everything better is found.
+        self.gun = Roll::stock(WeaponKind::Pulse);
         self.kills = 0;
         self.echoes_gained = 0;
         self.rooms_cleared = 0;
@@ -5104,6 +5184,7 @@ pub fn start_wave(&mut self) {
         self.apply_kit();
         self.boons = [0; BOON_COUNT];
         self.kills_since_heal = 0;
+        self.kills_since_siphon = 0;
         // The hero's own bookkeeping resets with the build: a cheat-death is
         // once per run, and no skill buff survives the gate.
         self.kill_streak = 0;
@@ -5599,11 +5680,11 @@ pub fn start_wave(&mut self) {
                 self.fx_burst(Fx::Sweep, 320.0, 240.0, 5);
             }
             if input.confirm {
-                self.weapon = self.weapon_choices[self.weapon_cursor.min(2)];
+                self.gun = self.weapon_choices[self.weapon_cursor.min(2)];
                 self.fx_burst(Fx::PickupLine, 320.0, 240.0, 12);
                 self.scene = Scene::Combat;
                 self.gate_open = true;
-                self.toast = format!("已换装：{} · 前往出口", self.weapon.label());
+                self.toast = format!("已换装：{} · 前往出口", self.gun.name());
                 self.toast_timer = 2.4;
             }
             return;
@@ -5675,7 +5756,13 @@ pub fn start_wave(&mut self) {
         self.coins -= item.price();
         self.shop[self.shop_cursor].sold = true;
         self.buy(item);
-        self.toast = format!("购买：{}", item.label());
+        // 改装台 changes the gun rather than the purse, so the toast names the
+        // new gun instead of repeating the shelf label.
+        self.toast = if item == ShopItem::Reforge {
+            format!("改装完成：{}", self.gun.name())
+        } else {
+            format!("购买：{}", item.label())
+        };
         self.toast_timer = 1.8;
     }
 
@@ -6167,12 +6254,55 @@ pub fn start_wave(&mut self) {
         }
     }
 
+    /// The damage one non-crit shot of `roll` would land, with the build's flat
+    /// bonuses and the gun's own 过载核心 already folded in.  The HUD and the
+    /// 武器房 cards both read this, so the number a player compares is the
+    /// number the shot actually deals.
+    pub fn roll_damage(&self, roll: &Roll) -> i32 {
+        let power = self.boon_family(BoonFamily::Power).round() as i32;
+        let power_tier = self.family_tier(BoonFamily::Power);
+        let spec = self.hero_spec();
+        let mut base = self.player.damage + roll.kind.damage_bonus() + power + spec.power;
+        // 裂隙共鸣 and 轮回记忆 both turn something the run already counts into
+        // damage: the build for one, the room's body count for the other.
+        if spec.id == HERO_SURGE {
+            base += (self.boon_total() / 8) as i32;
+        }
+        if spec.id == HERO_HUNTER {
+            base += (self.kill_streak / 8) as i32;
+        }
+        if power_tier >= 1 {
+            base = (base as f32 * 1.15).round() as i32;
+        }
+        // 过载核心 lands after the family tiers, so a rolled +20% is worth the
+        // same whether or not the build is deep.
+        if roll.damage_mult() != 1.0 {
+            base = ((base as f32 * roll.damage_mult()).round() as i32).max(1);
+        }
+        base
+    }
+
+    /// Shots per second of a given gun, 伺服击发 included.  Floored at one
+    /// decimal in the card so two near-identical guns still compare.
+    pub fn roll_rate(&self, roll: &Roll) -> i32 {
+        let cd = (roll.kind.spec().cooldown * roll.cooldown_mult()).max(0.01);
+        (1.0 / cd).round() as i32
+    }
+
+    /// What the gun in hand hits for before crits and the hero windows.
+    pub fn shot_base(&self) -> i32 {
+        self.roll_damage(&self.gun)
+    }
+
     fn fire_weapon(&mut self, input: InputState) {
         if !input.fire || self.player.fire_cd > 0.0 {
             return;
         }
         let p = self.player.clone();
-        let weapon = self.weapon;
+        // The affixes are copied out with the model, so every read below is a
+        // plain value and the gun cannot change under a half-resolved shot.
+        let gun = self.gun;
+        let weapon = gun.kind;
         let len = (p.aim_x * p.aim_x + p.aim_y * p.aim_y).sqrt().max(1.0);
         let bx = p.aim_x / len;
         let by = p.aim_y / len;
@@ -6184,25 +6314,15 @@ pub fn start_wave(&mut self) {
         // The build is resolved here, per shot, so no buff needs a cached stat.
         // Family tiers are read the same way: they are thresholds over the same
         // points the family total already carries, never a second stack.
-        let power = self.boon_family(BoonFamily::Power).round() as i32;
-        let power_tier = self.family_tier(BoonFamily::Power);
-        let spec = self.hero_spec();
-        let mut base_damage = p.damage + weapon.damage_bonus() + power + spec.power;
-        // 裂隙共鸣 and 轮回记忆 both turn something the run already counts into
-        // damage: the build for one, the room's body count for the other.
-        if spec.id == HERO_SURGE {
-            base_damage += (self.boon_total() / 8) as i32;
-        }
-        if spec.id == HERO_HUNTER {
-            base_damage += (self.kill_streak / 8) as i32;
-        }
-        if power_tier >= 1 {
-            base_damage = (base_damage as f32 * 1.15).round() as i32;
-        }
+        let base_damage = self.shot_base();
         let crit_points = self.boon_family(BoonFamily::Crit);
         let crit_tier = self.family_tier(BoonFamily::Crit);
-        let crit_chance = 0.12 * crit_points + if crit_tier >= 1 { 0.08 } else { 0.0 };
-        let crit = crit_points > 0.0 && self.next_rand() < crit_chance;
+        // 校准瞄具 adds flat points on top of the family's rate, so a gun can
+        // crit on a build that never invested in 暴击.
+        let crit_bonus = gun.crit_bonus();
+        let crit_chance = (0.12 * crit_points + if crit_tier >= 1 { 0.08 } else { 0.0 } + crit_bonus)
+            .clamp(0.0, 0.95);
+        let crit = (crit_points > 0.0 || crit_bonus > 0.0) && self.next_rand() < crit_chance;
         let crit_mult = if crit_tier >= 2 { 2.5 } else { 2.0 };
         // The three hero windows all read as a multiplier on the shot, so a
         // buffed round and a normal round share every other rule.
@@ -6224,10 +6344,12 @@ pub fn start_wave(&mut self) {
             .round() as i32;
         let pierce_tier = self.family_tier(BoonFamily::Pierce);
         let pierce = self.boon_family(BoonFamily::Pierce).round() as u8
-            + if pierce_tier >= 1 { 1 } else { 0 };
+            + if pierce_tier >= 1 { 1 } else { 0 }
+            + gun.extra_pierce();
         let split_tier = self.family_tier(BoonFamily::Split);
         let split = self.boon_family(BoonFamily::Split).round() as u32
-            + if split_tier >= 1 { 1 } else { 0 };
+            + if split_tier >= 1 { 1 } else { 0 }
+            + gun.extra_shots();
         // Tier II swaps width for focus: the extra shots still fan out, they
         // just stay near the crosshair instead of spraying the room.
         let spread_step = if split_tier >= 2 { 0.07 } else { 0.10 };
@@ -6247,8 +6369,8 @@ pub fn start_wave(&mut self) {
                 let angle = offset + spread;
                 let cos = angle.cos();
                 let sin = angle.sin();
-                let vx = (bx * cos - by * sin) * weapon.speed();
-                let vy = (bx * sin + by * cos) * weapon.speed();
+                let vx = (bx * cos - by * sin) * weapon.speed() * gun.speed_mult();
+                let vy = (bx * sin + by * cos) * weapon.speed() * gun.speed_mult();
                 self.spawn_bullet(
                     muzzle_x,
                     muzzle_y,
@@ -6270,7 +6392,9 @@ pub fn start_wave(&mut self) {
         self.player.fire_cd = if free {
             0.0
         } else {
-            (weapon.cooldown() * rapid * overclock).max(0.05)
+            // 伺服击发 runs the action faster on top of whatever the build
+            // already does; the same 0.05 s floor keeps it from stalling.
+            (weapon.cooldown() * rapid * overclock * gun.cooldown_mult()).max(0.05)
         };
         self.player.recoil = 1.0;
         self.player.attack_time = 0.22;
@@ -6291,7 +6415,15 @@ pub fn start_wave(&mut self) {
         }
         let spec = self.hero_spec();
         self.trial_used_skill = true;
-        self.player.skill_cd = spec.cd;
+        // 脉冲电容 only touches the EMP: the other six verbs are the hero's, not
+        // the gun's, and a capacitor has no business shortening them.
+        let cd = if spec.kind == SkillKind::Emp {
+            spec.cd * self.gun.emp_mult()
+        } else {
+            spec.cd
+        };
+        self.player.skill_cd = cd;
+        self.player.skill_cd_max = cd;
         self.player.skill_time = 0.40;
         let cx = self.player.rect.x + self.player.rect.w / 2.0;
         let cy = self.player.rect.y + self.player.rect.h * 0.46;
@@ -6728,6 +6860,19 @@ pub fn start_wave(&mut self) {
             self.player.hp = (self.player.hp + 3).min(self.player.max_hp);
             self.fx_burst(Fx::Echo, x, y, 12);
         }
+        // 虹吸导管: the gun carries its own slow drip, so a build that never
+        // touched 汲取 still gets something back from a long room.
+        let siphon = self.gun.siphon_need();
+        if siphon > 0 {
+            self.kills_since_siphon += 1;
+            if self.kills_since_siphon >= siphon {
+                self.kills_since_siphon = 0;
+                if self.player.hp < self.player.max_hp {
+                    self.player.hp += 1;
+                    self.fx_burst(Fx::Echo, x, y, 7);
+                }
+            }
+        }
         self.roll_drop(x, y, elite);
         self.roll_weapon_drop(x, y, elite);
     }
@@ -7024,7 +7169,7 @@ pub fn start_wave(&mut self) {
         let hero_x = player_rect.x + player_rect.w * 0.5;
         let wet_street = self.room_index % 7 == 0;
         let electric = matches!(
-            self.weapon,
+            self.gun.kind,
             WeaponKind::Storm
                 | WeaponKind::Buzz
                 | WeaponKind::Arc
@@ -7277,17 +7422,17 @@ pub fn start_wave(&mut self) {
             return;
         }
         let len = self.gun_pool.len();
-        let roll = self.next_rand();
-        let kind = self.gun_pool[(roll * len as f32) as usize % len];
+        let pick = (self.next_rand() * len as f32) as usize % len;
+        let kind = self.gun_pool[pick];
         let dx = (x - 15.0).clamp(8.0, WORLD_W - 38.0);
         let dy = self.landing_y(dx, y);
-        self.pickups.push(Pickup {
-            active: true,
-            kind,
-            rect: Rect::new(dx, dy, 30.0, 30.0),
-            phase: 0.0,
-            life: PICKUP_LIFE,
-        });
+        // The body only picks the model; the rarity and the affixes are rolled
+        // from the floor's table.  An elite never leaves a bare 制式 gun, so the
+        // hardest body in the room is always worth walking over to.
+        let seed = (self.next_rand() * 1_000_000.0) as u32;
+        let least = if elite { Rarity::Tuned } else { Rarity::Stock };
+        let roll = Roll::generate_at_least(kind, self.node_index, luck, seed, least);
+        self.pickups.push(Pickup::new(roll, dx, dy));
     }
 
     /// Top-most surface below `y` at column `x`, minus the drop's height.
@@ -7352,14 +7497,20 @@ pub fn start_wave(&mut self) {
 
         let pickup = &mut self.pickups[index];
         pickup.active = false;
-        let kind = pickup.kind;
+        let roll = pickup.roll;
         let x = pickup.rect.x + 9.0;
         let y = pickup.rect.y + 9.0;
         self.near_pickup = None;
-        self.weapon = kind;
+        self.gun = roll;
         self.run_swaps += 1;
         self.sync_lamps();
-        self.toast = format!("武器：{}", kind.label());
+        // The toast names the gun and its first affix: the HUD only has room
+        // for the name, so this is the one moment the modification is spelled
+        // out before the fight swallows it.
+        self.toast = match roll.affix(0) {
+            Some(affix) => format!("武器：{} · {}", roll.name(), affix.kind.detail(affix.value)),
+            None => format!("武器：{}", roll.name()),
+        };
         self.toast_timer = 2.5;
         self.fx_burst(Fx::PickupLine, x, y, 18);
     }
@@ -7730,7 +7881,8 @@ mod tests {
         assert_eq!(game.enemies.len(), WAVE_SIZE);
         assert_eq!(game.wave, 1);
         assert!((MIN_WAVES..=MAX_WAVES).contains(&game.wave_total));
-        assert_eq!(game.weapon, WeaponKind::Pulse);
+        assert_eq!(game.gun.kind, WeaponKind::Pulse);
+        assert_eq!(game.gun.rarity, Rarity::Stock);
     }
 
     #[test]
@@ -8054,7 +8206,7 @@ mod tests {
         );
         assert_eq!(game.player.hp, hp - 2, "the gun cost no blood");
         assert!(
-            game.gun_pool.contains(&game.weapon),
+            game.gun_pool.contains(&game.gun.kind),
             "the merchant handed out a gun from another room"
         );
     }
@@ -8483,7 +8635,7 @@ mod tests {
         game.start_run();
         game.load_floor(3, NodeKind::Shop);
         assert_eq!(game.scene, Scene::Shop);
-        assert_eq!(game.shop.len(), 4);
+        assert_eq!(game.shop.len(), 5);
 
         game.coins = 40;
         game.shop_cursor = 2; // 弹道校准: +1 damage
@@ -8540,7 +8692,7 @@ mod tests {
         game.start_run();
         game.enemies.clear();
         game.bullets.clear();
-        game.weapon = WeaponKind::Pulse;
+        game.gun = Roll::stock(WeaponKind::Pulse);
         game.player.fire_cd = 0.0;
         game.boons[BoonKind::Split.index()] = 2;
         game.update(
@@ -8687,28 +8839,25 @@ mod tests {
         // Guns are no longer laid out in the room, so the test drops one the
         // same way a body would.
         let kind = game.gun_pool[0];
+        let roll = Roll::generate(kind, 3, 1.0, 424242);
         let cx = game.player.rect.x + game.player.rect.w * 0.5;
-        game.pickups.push(Pickup {
-            active: true,
-            kind,
-            rect: Rect::new(cx - 15.0, FLOOR_Y - 34.0, 30.0, 30.0),
-            phase: 0.0,
-            life: PICKUP_LIFE,
-        });
+        game.pickups
+            .push(Pickup::new(roll, cx - 15.0, FLOOR_Y - 34.0));
 
         // Standing over a gun is not picking it up: the hero may want to keep
         // the weapon they already have, so the swap waits for a press.
-        let kept = game.weapon;
+        let kept = game.gun;
         game.update(1.0 / 60.0, InputState::default());
         assert_eq!(game.near_pickup, Some(0), "the prompt never armed");
         assert!(game.pickups[0].active, "a gun was taken without a press");
-        assert_eq!(game.weapon, kept);
+        assert_eq!(game.gun.kind, kept.kind);
 
         game.update(
             1.0 / 60.0,
             InputState { confirm: true, ..InputState::default() },
         );
-        assert_eq!(game.weapon, kind);
+        assert_eq!(game.gun.kind, kind);
+        assert_eq!(game.gun.rarity, roll.rarity, "the roll was lost on pickup");
         assert!(!game.pickups[0].active);
         assert_eq!(game.near_pickup, None);
     }
@@ -8721,6 +8870,194 @@ mod tests {
             assert!(!kind.label().is_empty());
             assert!(!kind.offsets().is_empty());
         }
+    }
+
+    /// A gun built to order, so the affix tests do not depend on a roll.
+    fn gun_with(kind: WeaponKind, rows: &[(crate::loadout::Affix, u8)]) -> Roll {
+        let mut roll = Roll::stock(kind);
+        roll.count = rows.len() as u8;
+        for (slot, (affix, value)) in rows.iter().enumerate() {
+            roll.affixes[slot] = crate::loadout::AffixRoll {
+                kind: *affix,
+                value: *value,
+            };
+        }
+        roll.rarity = match rows.len() {
+            0 => Rarity::Stock,
+            1 => Rarity::Tuned,
+            2 => Rarity::Rare,
+            _ => Rarity::Prototype,
+        };
+        roll
+    }
+
+    #[test]
+    fn servo_affix_shortens_the_cooldown() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+        game.bullets.clear();
+        game.player.fire_cd = 0.0;
+        game.update(
+            1.0 / 60.0,
+            InputState { fire: true, ..InputState::default() },
+        );
+        let plain = game.player.fire_cd;
+        assert!(plain > 0.1, "the plain gun never went on cooldown: {plain}");
+
+        game.gun = gun_with(WeaponKind::Pulse, &[(crate::loadout::Affix::Servo, 20)]);
+        game.player.fire_cd = 0.0;
+        game.update(
+            1.0 / 60.0,
+            InputState { fire: true, ..InputState::default() },
+        );
+        let fast = game.player.fire_cd;
+        assert!(
+            fast < plain * 0.85,
+            "伺服击发 20% left the cooldown at {fast:.3} vs {plain:.3}"
+        );
+    }
+
+    #[test]
+    fn overcharge_affix_shows_up_in_the_damage() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        let plain = game.shot_base();
+        game.gun = gun_with(WeaponKind::Pulse, &[(crate::loadout::Affix::Overcharge, 25)]);
+        let hot = game.shot_base();
+        assert_eq!(hot, (plain as f32 * 1.25).round() as i32);
+        // The HUD reads `shot_base`, so the number on screen is the number the
+        // bullet carries.
+        assert_eq!(hot, game.roll_damage(&game.gun));
+    }
+
+    #[test]
+    fn chamber_affix_fires_extra_pellets() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+        game.bullets.clear();
+        game.gun = Roll::stock(WeaponKind::Pulse);
+        game.player.fire_cd = 0.0;
+        game.update(
+            1.0 / 60.0,
+            InputState { fire: true, ..InputState::default() },
+        );
+        let plain = game.bullets.iter().filter(|b| b.active).count();
+
+        game.bullets.clear();
+        game.bullets.shrink_to_fit();
+        game.gun = gun_with(WeaponKind::Pulse, &[(crate::loadout::Affix::Chamber, 2)]);
+        game.player.fire_cd = 0.0;
+        game.update(
+            1.0 / 60.0,
+            InputState { fire: true, ..InputState::default() },
+        );
+        let wide = game.bullets.iter().filter(|b| b.active).count();
+        assert_eq!(wide, plain + 2, "并联弹膛 did not add both pellets");
+    }
+
+    #[test]
+    fn drill_and_optics_reach_the_bullet() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+        game.bullets.clear();
+        game.gun = gun_with(
+            WeaponKind::Pulse,
+            &[
+                (crate::loadout::Affix::Drill, 2),
+                (crate::loadout::Affix::Optics, 14),
+            ],
+        );
+        game.player.fire_cd = 0.0;
+        game.update(
+            1.0 / 60.0,
+            InputState { fire: true, ..InputState::default() },
+        );
+        let shot = game.bullets.iter().find(|b| b.active).expect("no shot");
+        assert_eq!(shot.pierce, 2, "穿甲弹芯 never reached the bullet");
+    }
+
+    #[test]
+    fn siphon_affix_heals_on_its_own_count() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+        game.gun = gun_with(WeaponKind::Pulse, &[(crate::loadout::Affix::Siphon, 3)]);
+        game.player.hp = 2;
+        for _ in 0..2 {
+            game.register_kill(200.0, 300.0, false, None);
+        }
+        assert_eq!(game.player.hp, 2, "the gun healed before its third kill");
+        game.register_kill(200.0, 300.0, false, None);
+        assert_eq!(game.player.hp, 3, "the third kill never paid out");
+    }
+
+    #[test]
+    fn reforge_upgrades_a_stock_gun_and_keeps_a_rare_one() {
+        let mut gun = Roll::stock(WeaponKind::Scatter);
+        gun.reforge(99);
+        assert_eq!(gun.rarity, Rarity::Tuned, "改装台 did not tune a stock gun");
+        assert_eq!(gun.count, 1);
+        assert_eq!(gun.kind, WeaponKind::Scatter, "the model changed");
+
+        let mut rare = gun_with(WeaponKind::Scatter, &[(crate::loadout::Affix::Rail, 20), (crate::loadout::Affix::Chamber, 1)]);
+        rare.reforge(12345);
+        assert_eq!(rare.rarity, Rarity::Rare);
+        assert_eq!(rare.count, 2);
+        assert_eq!(rare.kind, WeaponKind::Scatter);
+    }
+
+    #[test]
+    fn weapon_rooms_never_offer_junk() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.load_floor(4, NodeKind::Weapon);
+        let mut models = Vec::new();
+        let mut best = Rarity::Stock;
+        for roll in game.weapon_choices.iter() {
+            assert!(
+                roll.rarity.index() >= Rarity::Tuned.index(),
+                "a 武器房 offered a 制式 gun"
+            );
+            assert!(!models.contains(&roll.kind), "the same model was offered twice");
+            if roll.rarity.index() > best.index() {
+                best = roll.rarity;
+            }
+            models.push(roll.kind);
+        }
+        assert!(
+            best.index() >= Rarity::Rare.index(),
+            "a shelf of three 调校 guns is not worth the room"
+        );
+    }
+
+    #[test]
+    fn reforge_row_tunes_the_gun_in_hand() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.load_floor(3, NodeKind::Shop);
+        game.coins = 100;
+        game.gun = Roll::stock(WeaponKind::Pulse);
+        let row = game
+            .shop
+            .iter()
+            .position(|entry| entry.item == ShopItem::Reforge)
+            .expect("the stall never stocked 改装台");
+        game.shop_cursor = row;
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.coins, 100 - ShopItem::Reforge.price());
+        assert_eq!(game.gun.rarity, Rarity::Tuned, "改装台 left a 制式 gun alone");
+        assert_eq!(game.gun.kind, WeaponKind::Pulse, "the model changed");
+        assert_eq!(game.gun.count, 1);
+        assert!(game.shop[row].sold);
     }
 
     #[test]
@@ -8746,13 +9083,8 @@ mod tests {
         game.start_run();
         let kind = game.gun_pool[0];
         let cx = game.player.rect.x + game.player.rect.w * 0.5;
-        game.pickups.push(Pickup {
-            active: true,
-            kind,
-            rect: Rect::new(cx - 15.0, FLOOR_Y - 34.0, 30.0, 30.0),
-            phase: 0.0,
-            life: PICKUP_LIFE,
-        });
+        game.pickups
+            .push(Pickup::new(Roll::stock(kind), cx - 15.0, FLOOR_Y - 34.0));
 
         game.update(1.0 / 60.0, InputState::default());
         let left = game.pickups[0].life;
@@ -8761,12 +9093,12 @@ mod tests {
             "the floor clock did not tick: {left:.2}"
         );
 
-        let kept = game.weapon;
+        let kept = game.gun.kind;
         game.pickups[0].life = 0.005;
         game.update(1.0 / 60.0, InputState::default());
         assert!(!game.pickups[0].active, "an expired gun stayed on the floor");
         assert_eq!(game.near_pickup, None, "the prompt outlived the gun");
-        assert_eq!(game.weapon, kept, "an expired gun still changed the weapon");
+        assert_eq!(game.gun.kind, kept, "an expired gun still changed the weapon");
     }
 
 
@@ -8880,7 +9212,7 @@ mod tests {
             game.register_kill(640.0, 400.0, true, None);
             assert_eq!(game.pickups.len(), 1, "an elite did not leave a gun");
             assert!(
-                game.gun_pool.contains(&game.pickups[0].kind),
+                game.gun_pool.contains(&game.pickups[0].roll.kind),
                 "a gun dropped outside the room's pool"
             );
         }
@@ -8902,7 +9234,7 @@ mod tests {
     fn bullets_carry_their_style() {
         let mut game = Game::new(SaveData::default());
         game.start_run();
-        game.weapon = WeaponKind::Ring;
+        game.gun = Roll::stock(WeaponKind::Ring);
         game.player.fire_cd = 0.0;
         game.update(
             1.0 / 60.0,

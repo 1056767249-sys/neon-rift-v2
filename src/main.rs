@@ -4,6 +4,7 @@ mod boss_frames;
 mod bullets;
 mod dungeon;
 mod game;
+mod loadout;
 mod palette;
 mod particles;
 mod platforms;
@@ -26,6 +27,7 @@ use game::{
 use actor_frames::HERO_NAMES;
 use particles::{Fx, LAYER_BACK, LAYER_FRONT, LAYER_UI};
 use gizlet_device_input::{Button, Input};
+use loadout::{Rarity, Roll};
 use platforms::Material;
 use raylib_sys::{Color, DrawEllipse, Vector2 as Vec2};
 use sprites::SpriteBank;
@@ -869,22 +871,25 @@ unsafe fn draw_hud(game: &Game) {
         tint(DARK, 248),
     );
 
-    // 武器：把增幅折算进显示伤害，HUD 与实际出伤一致
+    // 武器：名字按稀有度上色，地上那把枪的光环也是同一个颜色，两处一眼能
+    // 对上；伤害右对齐。名字只写型号 + 稀有度，不写"过载·"前缀——14 像素的
+    // HUD 字宽放不下 11 个字，硬塞会把伤害数挤出格子。
     let wx = hud_x(2) + 8.0;
-    sprites::draw_item_icon(&assets().sprites, game.weapon, wx, 435.0, 16.0);
-    let (ar, ag, ab) = game.weapon.accent();
+    sprites::draw_item_icon(&assets().sprites, game.gun.kind, wx, 435.0, 16.0);
+    let (ar, ag, ab) = game.gun.rarity_color();
     text(
-        &format!(
-            "{} · 伤害 {}",
-            game.weapon.label(),
-            game.player.damage
-                + game.weapon.damage_bonus()
-                + game.boon_family(BoonFamily::Power).round() as i32
-        ),
+        &format!("{} {}", game.gun.kind.label(), game.gun.rarity.label()),
         (wx + 26.0) as i32,
         437,
         HUD_TEXT,
         Color { r: ar, g: ag, b: ab, a: 255 },
+    );
+    widgets::text_right(
+        &format!("伤害 {}", game.shot_base()),
+        wx + HUD_W - 14.0,
+        437.0,
+        HUD_TEXT,
+        tint(TEXT, 235),
     );
     widgets::key_hint(wx, 456.0, "B", "射击", HUD_TEXT, tint(CYAN, 215));
     widgets::key_hint(wx + 62.0, 456.0, "A", "跳跃", HUD_TEXT, tint(CYAN, 215));
@@ -929,15 +934,18 @@ unsafe fn draw_hud(game: &Game) {
     let standing_on = game
         .near_pickup
         .and_then(|i| game.pickups.get(i))
-        .map(|p| p.kind);
-    if let Some(kind) = standing_on {
+        .map(|p| p.roll);
+    if let Some(roll) = standing_on {
         let at_gate = game.door_near().is_some();
         if !at_gate {
+            // The prompt wears the rarity colour, the same one the ring on the
+            // floor uses, so the banner and the gun are obviously the same gun.
+            let (r, g, b) = roll.rarity_color();
             widgets::banner(
                 320.0,
                 368.0,
-                &format!("按 A 拾取 · {}", kind.label()),
-                YELLOW,
+                &format!("按 A 拾取 · {}", roll.name()),
+                Color { r, g, b, a: 255 },
             );
         }
     }
@@ -1368,7 +1376,7 @@ unsafe fn draw_weapon_choice(game: &Game) {
 
     let (px, pw) = (44.0, 552.0);
     widgets::plate(px, 44.0, pw, 392.0, CYAN, 252);
-    widgets::masthead(px, 55.0, pw, "武器房", "三把枪里选一把，替换当前武器", CYAN);
+    widgets::masthead(px, 55.0, pw, "武器房", "三把改装枪，选一把替换手里的", CYAN);
 
     let gap = 16.0;
     let cw = 160.0;
@@ -1377,33 +1385,48 @@ unsafe fn draw_weapon_choice(game: &Game) {
     let card_y = 130.0;
     let card_h = 238.0;
 
-    for (index, kind) in game.weapon_choices.iter().enumerate() {
+    for (index, roll) in game.weapon_choices.iter().enumerate() {
         let selected = index == game.weapon_cursor;
         let x = first_x + index as f32 * (cw + gap);
-        let (r, g, b) = kind.accent();
+        // 稀有度 owns the frame; the model keeps its own accent on the icon.
+        // Same language as the ring on the floor, so a card and a pickup read
+        // as one object.
+        let (r, g, b) = roll.rarity_color();
         let color = Color { r, g, b, a: 255 };
+        let (ir, ig, ib) = roll.accent();
+        let icon_color = Color {
+            r: ir,
+            g: ig,
+            b: ib,
+            a: 255,
+        };
 
         widgets::card(x, card_y, cw, card_h, color, selected);
+        text(
+            roll.rarity.label(),
+            (x + 12.0) as i32,
+            (card_y + 10.0) as i32,
+            12,
+            color,
+        );
 
-        fill_circle(x + cw * 0.5, card_y + 52.0, 30.0, tint(color, 30));
+        fill_circle(x + cw * 0.5, card_y + 52.0, 30.0, tint(icon_color, 30));
         sprites::draw_item_icon(
             &assets().sprites,
-            *kind,
+            roll.kind,
             x + cw * 0.5 - 22.0,
             card_y + 30.0,
             44.0,
         );
-        text_centered(kind.label(), x + cw * 0.5, (card_y + 86.0) as i32, 12, color);
+        text_centered(&roll.name(), x + cw * 0.5, (card_y + 86.0) as i32, 12, color);
         fill_rect(x + 18.0, card_y + 104.0, cw - 36.0, 1.0, tint(GRID, 200));
 
-        // 两行参数直接和手里的枪比：比现在强就是绿的，弱就压暗。
-        // 三选一的价值就是"换不换"，所以这个比较必须写在卡上。
-        let spec = kind.spec();
-        let cur = game.weapon.spec();
-        let rate = (1.0 / spec.cooldown.max(0.01)).round() as i32;
-        let cur_rate = (1.0 / cur.cooldown.max(0.01)).round() as i32;
-        let dmg = spec.damage + 1;
-        let cur_dmg = cur.damage + 1;
+        // 两行参数直接和手里的枪比：比现在强就是绿的，弱就压暗。数字已经把
+        // 词缀算进去了，所以"换不换"看的就是这一行。
+        let dmg = game.roll_damage(roll);
+        let rate = game.roll_rate(roll);
+        let cur_dmg = game.shot_base();
+        let cur_rate = game.roll_rate(&game.gun);
         let better = |now: i32, before: i32| {
             if now > before {
                 GREEN
@@ -1427,13 +1450,31 @@ unsafe fn draw_weapon_choice(game: &Game) {
             12,
             better(rate, cur_rate),
         );
-        text_centered(
-            if spec.offsets.len() > 1 { "多弹道齐射" } else { "单发直射" },
-            x + cw * 0.5,
-            (card_y + 158.0) as i32,
-            12,
-            tint(MUTED, 195),
-        );
+
+        // 词缀逐条列出来，最多三条；制式枪留一句"出厂没改"，免得那块空白
+        // 被当成画错的留白。
+        let mut wrote_any = false;
+        for slot in 0..loadout::MAX_AFFIX {
+            if let Some(affix) = roll.affix(slot) {
+                wrote_any = true;
+                text_centered(
+                    &affix.kind.detail(affix.value),
+                    x + cw * 0.5,
+                    (card_y + 158.0 + slot as f32 * 16.0) as i32,
+                    12,
+                    tint(color, 225),
+                );
+            }
+        }
+        if !wrote_any {
+            text_centered(
+                "出厂未改装",
+                x + cw * 0.5,
+                (card_y + 158.0) as i32,
+                12,
+                tint(MUTED, 185),
+            );
+        }
 
         if selected {
             fill_rect(x + 18.0, card_y + 202.0, cw - 36.0, 1.0, tint(color, 80));
@@ -1442,13 +1483,13 @@ unsafe fn draw_weapon_choice(game: &Game) {
     }
 
     // 参照物：现在手里那把。卡片上的绿/灰就是相对它算的。
-    let cur = game.weapon.spec();
-    let cur_rate = (1.0 / cur.cooldown.max(0.01)).round() as i32;
+    let cur_dmg = game.shot_base();
+    let cur_rate = game.roll_rate(&game.gun);
     text(
         &format!(
             "现用 {} · 伤害 {} · 射速 {}",
-            game.weapon.label(),
-            cur.damage + 1,
+            game.gun.name(),
+            cur_dmg,
             cur_rate
         ),
         64,
@@ -1492,6 +1533,34 @@ unsafe fn shop_icon(cx: f32, cy: f32, item: game::ShopItem, color: Color) {
             outline_rect(cx - 8.0, cy - 8.0, 16.0, 16.0, color);
             fill_rect(cx - 4.0, cy - 4.0, 8.0, 8.0, color);
         }
+        game::ShopItem::Reforge => {
+            // 螺丝刀：粗柄、细杆、斜刃。28 px 里比扳手更好认，也不会和
+            // 上方的六角护盾撞形。
+            raylib_sys::DrawLineEx(
+                Vec2 { x: cx - 9.0, y: cy + 9.0 },
+                Vec2 { x: cx - 5.0, y: cy + 5.0 },
+                5.0,
+                color,
+            );
+            raylib_sys::DrawLineEx(
+                Vec2 { x: cx - 5.0, y: cy + 5.0 },
+                Vec2 { x: cx + 3.0, y: cy - 3.0 },
+                2.5,
+                color,
+            );
+            raylib_sys::DrawTriangle(
+                Vec2 { x: cx + 7.0, y: cy - 7.0 },
+                Vec2 { x: cx + 2.0, y: cy - 2.0 },
+                Vec2 { x: cx + 2.0, y: cy - 6.0 },
+                color,
+            );
+            raylib_sys::DrawTriangle(
+                Vec2 { x: cx + 7.0, y: cy - 7.0 },
+                Vec2 { x: cx + 2.0, y: cy - 2.0 },
+                Vec2 { x: cx + 6.0, y: cy - 2.0 },
+                color,
+            );
+        }
     }
 }
 
@@ -1505,9 +1574,11 @@ unsafe fn draw_shop(game: &Game) {
     // 钱包挂在标题右上：买东西的时候它必须一直在视野里。
     widgets::text_right(&format!("数据币 {}", game.coins), px + pw - 22.0, 66.0, 12, ORANGE);
 
-    let row_h = 46.0;
-    let row_gap = 6.0;
-    let top = 132.0;
+    // Five rows now, so the shelf runs tighter than it used to: 42 px keeps
+    // the exit button inside the plate.
+    let row_h = 42.0;
+    let row_gap = 5.0;
+    let top = 130.0;
     let left = px + 20.0;
     let rw = pw - 40.0;
 
@@ -1534,14 +1605,14 @@ unsafe fn draw_shop(game: &Game) {
         }
 
         // 图标住在一块小方牌里，牌子的颜色就是「买不买得起」。
-        fill_rect(left + 12.0, y + 9.0, 28.0, 28.0, tint(DARK, 205));
-        outline_rect(left + 12.0, y + 9.0, 28.0, 28.0, tint(accent, 140));
-        shop_icon(left + 26.0, y + 23.0, entry.item, accent);
+        fill_rect(left + 12.0, y + 7.0, 28.0, 28.0, tint(DARK, 205));
+        outline_rect(left + 12.0, y + 7.0, 28.0, 28.0, tint(accent, 140));
+        shop_icon(left + 26.0, y + 21.0, entry.item, accent);
 
         text(
             entry.item.label(),
             (left + 50.0) as i32,
-            (y + 7.0) as i32,
+            (y + 5.0) as i32,
             12,
             if entry.sold {
                 tint(MUTED, 150)
@@ -1554,19 +1625,19 @@ unsafe fn draw_shop(game: &Game) {
         text(
             entry.item.detail(),
             (left + 50.0) as i32,
-            (y + 25.0) as i32,
+            (y + 23.0) as i32,
             12,
             tint(MUTED, 200),
         );
 
         if entry.sold {
-            widgets::text_right("已售出", left + rw - 14.0, y + 15.0, 12, tint(MUTED, 175));
+            widgets::text_right("已售出", left + rw - 14.0, y + 13.0, 12, tint(MUTED, 175));
         } else {
             let price = format!("{} 币", entry.item.price());
             widgets::text_right(
                 &price,
                 left + rw - 14.0,
-                y + 16.0,
+                y + 14.0,
                 12,
                 if affordable { ORANGE } else { tint(RED, 205) },
             );
@@ -1585,7 +1656,7 @@ unsafe fn draw_shop(game: &Game) {
         game.shop_cursor >= game.shop.len(),
     );
 
-    text_centered("↑/↓ 选择    A 购买    B 离开", 320.0, 400, 12, tint(MUTED, 225));
+    text_centered("↑/↓ 选择    A 购买    B 离开", 320.0, 418, 12, tint(MUTED, 225));
 }
 
 
@@ -2189,7 +2260,7 @@ pub(crate) unsafe fn draw_current(game: &Game) {
 /// the bench measures the busiest frame the game can actually produce.
 fn arm_fight(game: &mut Game) {
     game.start_run();
-    game.weapon = WeaponKind::Storm;
+    game.gun = Roll::stock(WeaponKind::Storm);
     game.boons[BoonKind::Split.index()] = 3;
     game.boons[BoonKind::Rapid.index()] = 5;
     game.boons[BoonKind::Pierce.index()] = 3;
@@ -2567,7 +2638,7 @@ fn main() {
                 game.player.rect.x = gate_rect().x - 46.0;
                 game.player.rect.y = 424.0 - game.player.rect.h;
                 game.camera_x = WORLD_W - SCREEN_W as f32;
-                game.weapon = WeaponKind::Rail;
+                game.gun = Roll::stock(WeaponKind::Rail);
                 game.toast = "房间已清空".into();
                 game.toast_timer = 2.0;
             }
@@ -2671,13 +2742,11 @@ fn main() {
                     game.drops.push(game::Drop::new(*kind, x, 398.0));
                 }
                 // One gun at the end of the row, for an honest size comparison.
-                game.pickups.push(game::Pickup {
-                    active: true,
-                    kind: WeaponKind::Pulse,
-                    rect: game::Rect::new(414.0, 398.0, 30.0, 30.0),
-                    phase: 0.0,
-                    life: game::PICKUP_LIFE,
-                });
+                game.pickups.push(game::Pickup::new(
+                    Roll::stock(WeaponKind::Pulse),
+                    414.0,
+                    398.0,
+                ));
                 game.player.rect.x = 476.0;
                 // Show the pickup toast so the Chinese glyphs get checked too.
                 game.toast = format!("拾取：{}", game::DropKind::Cell.label());
@@ -2702,13 +2771,31 @@ fn main() {
                 } else {
                     game::PICKUP_LIFE
                 };
-                game.pickups.push(game::Pickup {
-                    active: true,
-                    kind: WeaponKind::Pulse,
-                    rect: game::Rect::new(cx + 18.0, 424.0 - 34.0, 30.0, 30.0),
-                    phase: 0.0,
-                    life,
-                });
+                // A 稀有 roll so the capture also proves the rarity ring and
+                // the coloured prompt, not just the plain halo.
+                let mut roll = Roll::stock(WeaponKind::Pulse);
+                roll.rarity = Rarity::Rare;
+                roll.count = 2;
+                roll.affixes = [
+                    loadout::AffixRoll { kind: loadout::Affix::Overcharge, value: 18 },
+                    loadout::AffixRoll { kind: loadout::Affix::Servo, value: 9 },
+                    loadout::EMPTY_AFFIX,
+                ];
+                game.pickups.push(game::Pickup::new(
+                    roll,
+                    cx + 18.0,
+                    424.0 - 34.0,
+                ));
+                // The HUD shows a 原型 roll so the capture also proves the
+                // longest name the weapon cell has to hold.
+                let mut held = roll;
+                held.rarity = Rarity::Prototype;
+                held.count = 3;
+                held.affixes[2] = loadout::AffixRoll {
+                    kind: loadout::Affix::Optics,
+                    value: 14,
+                };
+                game.gun = held;
                 // The clock is set after the short warm-up so the fade lands on
                 // the captured frame instead of three frames earlier.
                 for _ in 0..20 {

@@ -15,9 +15,10 @@ use crate::game::{
     BossKind, Drop, DropKind, EliteAffix, Enemy, EnemyKind, Pickup, Player, WeaponKind,
     BOSS_BREAK_TIME, BOSS_DEATH_TIME, BOSS_POSE_TIME, PICKUP_FADE, THEME_COUNT,
 };
+use crate::loadout::Rarity;
 use raylib_sys::{
     Color, DrawCircle, DrawCircleLines, DrawEllipse, DrawEllipseLines, DrawLineEx, DrawPoly,
-    DrawRectangle,
+    DrawRectangle, DrawRing,
     DrawRectangleLines, DrawTexturePro, ImageFormat, LoadImageFromMemory, LoadTextureFromImage,
     PixelFormat, Rectangle, SetTextureFilter, Texture2D, TextureFilter, UnloadImage,
     UnloadTexture, Vector2,
@@ -1016,7 +1017,7 @@ unsafe fn draw_boss(bank: &SpriteBank, enemy: &Enemy, boss: BossKind) {
 }
 
 pub unsafe fn draw_pickup(bank: &SpriteBank, pickup: &Pickup, hot: bool) {
-    let texture = bank.weapon_texture(pickup.kind);
+    let texture = bank.weapon_texture(pickup.roll.kind);
     let bob = (pickup.phase * 3.0).sin() * 2.0;
     let w = texture.width as f32;
     let h = texture.height as f32;
@@ -1033,7 +1034,7 @@ pub unsafe fn draw_pickup(bank: &SpriteBank, pickup: &Pickup, hot: bool) {
     let y = pickup.rect.y + pickup.rect.h / 2.0 - h / 2.0 + bob - lift;
     // Each gun has its own colour, so the halo tells two pickups apart even
     // when they share the same sprite.
-    let (ar, ag, ab) = pickup.kind.accent();
+    let (ar, ag, ab) = pickup.roll.accent();
 
     // The last few seconds blink, faster as the clock runs out: a gun that
     // vanishes without warning is worse than one that is obviously leaving.
@@ -1100,6 +1101,37 @@ pub unsafe fn draw_pickup(bank: &SpriteBank, pickup: &Pickup, hot: bool) {
             a: lit(70.0),
         },
     );
+    // 稀有度外环: a 制式 gun has no ring, so the plain gun on a floor still
+    // reads as plain from across the room.  Three arcs instead of a closed
+    // circle keep it from looking like a shield pickup.
+    if pickup.roll.rarity != Rarity::Stock {
+        let (rr, rg, rb) = pickup.roll.rarity.color();
+        let spin = pickup.phase * if hot { 52.0 } else { 14.0 };
+        let ring_alpha = lit(if hot { 168.0 } else { 86.0 });
+        let center = Vector2 {
+            x: cx,
+            y: y + h / 2.0,
+        };
+        let radius = w * 0.58;
+        for k in 0..3 {
+            let start = spin + k as f32 * 120.0;
+            DrawRing(
+                center,
+                radius,
+                radius + 2.0,
+                start,
+                start + 64.0,
+                18,
+                Color {
+                    r: rr,
+                    g: rg,
+                    b: rb,
+                    a: ring_alpha,
+                },
+            );
+        }
+    }
+
     DrawTexturePro(
         texture,
         Rectangle {
