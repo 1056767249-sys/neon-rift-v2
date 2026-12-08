@@ -147,6 +147,9 @@ static BOSS_PNGS: [&[u8]; BOSS_COUNT] = [
     include_bytes!("../assets/sprites/boss_wraith.png"),
     include_bytes!("../assets/sprites/boss_crown.png"),
     include_bytes!("../assets/sprites/boss_veil.png"),
+    include_bytes!("../assets/sprites/boss_rail.png"),
+    include_bytes!("../assets/sprites/boss_hive.png"),
+    include_bytes!("../assets/sprites/boss_stitch.png"),
 ];
 
 const WHITE: Color = Color {
@@ -244,21 +247,28 @@ unsafe fn recolour_boss(bytes: &[u8], variant: u32) -> Texture2D {
             let nr = m[0] * r + m[1] * g + m[2] * b;
             let ng = m[3] * r + m[4] * g + m[5] * b;
             let nb = m[6] * r + m[7] * g + m[8] * b;
-            // Saturation is applied around the rotated pixel's own luminance,
-            // so a desaturated palette greys out without flattening contrast.
-            let l = 0.299 * nr + 0.587 * ng + 0.114 * nb;
             let lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
-            // Grey pixels carry no hue to rotate: wash the variant colour in
-            // at their own brightness, so the sheet keeps its modelling.
+            // How much colour the pixel actually carries.  A boss is painted
+            // in a steel ramp plus one saturated neon, so this separates the
+            // two: the neon rotates to the variant hue, the steel stays steel.
+            // Rotating everything (the old behaviour) flattened a painted body
+            // into a single flat hue the moment a variant was rolled.
             let spread = (r.max(g).max(b) - r.min(g).min(b)) / r.max(g).max(b).max(1.0);
-            let wash = 0.72 * (1.0 - spread).clamp(0.0, 1.0);
-            let paint = |rotated: f32, target: f32| {
-                let mixed = rotated * (1.0 - wash) + target * 255.0 * lum * wash;
+            let rot_w = spread.powf(1.5);
+            // The shadow side takes a little of the variant colour even where
+            // it is grey, so the mood still changes with the palette.
+            let tint = 0.22 * (1.0 - spread);
+            let h = (hr * 255.0 * lum, hg * 255.0 * lum, hb * 255.0 * lum);
+            let paint = |rotated: f32, base: f32, target: f32| {
+                let mixed = rotated * rot_w + base * (1.0 - rot_w);
+                let mixed = mixed * (1.0 - tint) + target * tint;
+                let l = 0.299 * nr * rot_w + 0.587 * ng * rot_w + 0.114 * nb * rot_w
+                    + (0.299 * r + 0.587 * g + 0.114 * b) * (1.0 - rot_w);
                 ((l + (mixed - l) * sat) * gain).clamp(0.0, 255.0) as u8
             };
-            px[0] = paint(nr, hr);
-            px[1] = paint(ng, hg);
-            px[2] = paint(nb, hb);
+            px[0] = paint(nr, r, h.0);
+            px[1] = paint(ng, g, h.1);
+            px[2] = paint(nb, b, h.2);
         }
     }
     let texture = LoadTextureFromImage(image);
@@ -803,6 +813,13 @@ pub unsafe fn draw_enemy(bank: &SpriteBank, enemy: &Enemy) {
 /// Boss rendering.  Three things separate it from a monster pass: its own
 /// 384x256 sheet, a halo during the wind-up, and a death pose held instead of
 /// looping.
+/// Bosses are drawn at two thirds of the frame.  The sheets hold 240 px of art
+/// (80 px drawn, blown up 3x), and at 1.0 that body stood nearly twice as tall
+/// as the bosses the game shipped with -- it filled half the arena and hid the
+/// telegraphs.  Two thirds keeps the blocks on whole screen pixels (3 * 2/3 = 2)
+/// and lands the body at 160 px, which is close to the old 130 px silhouette.
+const BOSS_SCALE: f32 = 2.0 / 3.0;
+
 unsafe fn draw_boss(bank: &SpriteBank, enemy: &Enemy, boss: BossKind) {
     let sheet = boss.sheet();
     let texture = bank.boss_texture(boss, enemy.boss_variant);
@@ -936,7 +953,7 @@ unsafe fn draw_boss(bank: &SpriteBank, enemy: &Enemy, boss: BossKind) {
         );
     }
 
-    draw_frame(texture, geom, &track, time, center, bottom, false, WHITE, 1.0);
+    draw_frame(texture, geom, &track, time, center, bottom, false, WHITE, BOSS_SCALE);
 
     // A cold ring on the floor, drawn after the body so it stays crisp: the
     // one mark that says "second phase" even when the boss is mid-silhouette.
@@ -972,7 +989,7 @@ unsafe fn draw_boss(bank: &SpriteBank, enemy: &Enemy, boss: BossKind) {
                 b: 246,
                 a: ((1.0 - t).powi(2) * 165.0) as u8,
             },
-            1.0,
+            BOSS_SCALE,
         );
     }
 
@@ -993,7 +1010,7 @@ unsafe fn draw_boss(bank: &SpriteBank, enemy: &Enemy, boss: BossKind) {
                 b: 255,
                 a: 90,
             },
-            1.0,
+            BOSS_SCALE,
         );
     }
 }

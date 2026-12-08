@@ -109,8 +109,8 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   board, the map board's 序/一/二/三/四/五/终 marks and the settlement sheet all read that one table.
 - Every floor ends in its own keeper: the boss cell holds the body the run rolled, and the keeper
   is the chapter's own name — 无人守门, 广告巡猎者, 删除执刀人, 狂欢主神, 亡忆集合体, 码头无面者,
-  原始回响.  Each one says a single line when it steps in (the banner keeps it under the floor for
-  the whole fight), runs at a fraction of the finale's health that grows with depth (52% on the
+  原始回响.  Each one says a single line when it steps in (the banner holds it under the floor for
+  seven seconds, then clears out of the way of its feet), runs at a fraction of the finale's health that grows with depth (52% on the
   first floor, 100% on the last), and pays 12 → 48 coins instead of one flat boss purse.  Clearing
   it opens the way down instead of the next room, so the seven chapters are seven descents rather
   than seven doors of one corridor.
@@ -167,8 +167,17 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   between patterns while leaving the wind-up tell at full length; 回响 lands every pattern a second
   time a beat later; 群鸦 walks a body in every eight seconds whatever the script is doing; 游走
   takes the boss off its anchor so it stalks the player at a standoff instead of swaying in place.
-  Omens touch neither the five scripts nor the palette, so the five fights stay learnable while the
+  Omens touch neither the eight scripts nor the palette, so the eight fights stay learnable while the
   last door still asks a different question each run.
+- Eight boss bodies, all hand-pixeled neon machines on an 80x80 grid blown up 3x: 钟渊 (bell with a
+  lens in its mouth, violet), 阴极 (wide CRT on six crab legs, teal), 霜刃 (tall frame, armour skirt
+  and a light blade, ice), 骸冠 (cabinet crowned with steel teeth, magenta), 雨幕 (layered shroud
+  with a slit pupil, green), 轨噬 (a quadruped whose jaws *are* the rail gun, amber), 巢母 (floating
+  hive shell on a hover skirt, lime), 双生 (two machines welded at the seam, clean half and rusted
+  half, cyan).  Each carries one neon accent and one script: a slow ring, an aimed fan, a blink-cut,
+  a closing circle, rain columns, a heavy bolt over low rounds, a rotating spiral, and two fans that
+  cross in front of the body.  Every sheet is fourteen poses — four idle, four attack, two wind-up,
+  four death — so each body bobs, fires, charges and breaks apart on its own frames.
 
 - Thirty-six weapons, all of them dropped by monsters (one in fourteen trash kills, every elite),
   each with its own projectile silhouette: 脉冲手枪,

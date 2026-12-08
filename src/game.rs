@@ -2080,6 +2080,12 @@ pub enum BossKind {
     Crown,
     /// Cloaked figure in permanent rain.
     Veil,
+    /// Quadruped whose jaws are a rail gun: two rails, teeth, one eye behind.
+    Rail,
+    /// Floating hive: a panelled hex shell, one round eye, a mouth below.
+    Hive,
+    /// Two machines welded down the middle, one clean, one rusted.
+    Stitch,
 }
 
 impl BossKind {
@@ -2089,6 +2095,9 @@ impl BossKind {
         BossKind::Wraith,
         BossKind::Crown,
         BossKind::Veil,
+        BossKind::Rail,
+        BossKind::Hive,
+        BossKind::Stitch,
     ];
 
     pub fn index(self) -> usize {
@@ -2098,6 +2107,9 @@ impl BossKind {
             BossKind::Wraith => 2,
             BossKind::Crown => 3,
             BossKind::Veil => 4,
+            BossKind::Rail => 5,
+            BossKind::Hive => 6,
+            BossKind::Stitch => 7,
         }
     }
 
@@ -2119,6 +2131,9 @@ impl BossKind {
             BossKind::Wraith => EnemyKind::Mage,
             BossKind::Crown => EnemyKind::Maw,
             BossKind::Veil => EnemyKind::Mage,
+            BossKind::Rail => EnemyKind::Maw,
+            BossKind::Hive => EnemyKind::Cloud,
+            BossKind::Stitch => EnemyKind::Cleaner,
         }
     }
 
@@ -2135,6 +2150,9 @@ impl BossKind {
             BossKind::Wraith => 300,
             BossKind::Crown => 390,
             BossKind::Veil => 350,
+            BossKind::Rail => 380,
+            BossKind::Hive => 330,
+            BossKind::Stitch => 370,
         };
         (w, h, hp)
     }
@@ -2546,6 +2564,9 @@ fn boss_step(
         BossKind::Wraith => 56.0,
         BossKind::Crown => 26.0,
         BossKind::Veil => 42.0,
+        BossKind::Rail => 34.0,
+        BossKind::Hive => 18.0,
+        BossKind::Stitch => 30.0,
     };
     let (drift, pace) = if omen == BossOmen::Roam {
         // Keep a standoff rather than climbing into the player: the omen is
@@ -2629,7 +2650,7 @@ fn boss_step(
     }
 }
 
-/// The five attack scripts.  Each one answers "what do I have to *do* here?",
+/// The eight attack scripts.  Each one answers "what do I have to *do* here?",
 /// so the bosses read as different fights rather than different colours.
 fn boss_release(
     enemy: &mut Enemy,
@@ -2701,6 +2722,43 @@ fn boss_release(
                 if rage {
                     summons.push((EnemyKind::Drone, (cx + 90.0).clamp(30.0, WORLD_W - 30.0)));
                 }
+            }
+        }
+        // 轨噬: one heavy bolt down the barrel line, then two low rounds.  The
+        // answer is to leave the ground, not to step sideways.
+        BossKind::Rail => {
+            let speed = if rage { 520.0 } else { 452.0 };
+            spawns.push((cx, cy, base.cos() * speed, base.sin() * speed));
+            for k in [-1.0f32, 1.0] {
+                let angle = base + k * 0.44;
+                spawns.push((cx, cy + 16.0, angle.cos() * 188.0, angle.sin() * 188.0));
+            }
+            if !echo {
+                // a slower bolt a beat behind the first: the rail fires twice
+                spawns.push((cx, cy - 10.0, base.cos() * 300.0, base.sin() * 300.0));
+            }
+        }
+        // 巢母: a spiral.  Arms turn with the body, so the safe lane rotates
+        // instead of sitting still, and you weave rather than stand.
+        BossKind::Hive => {
+            let arms = if rage { 5 } else { 4 };
+            let spin = enemy.phase * 2.4;
+            for k in 0..arms {
+                let angle = spin + k as f32 * TAU / arms as f32;
+                spawns.push((cx, cy, angle.cos() * 152.0, angle.sin() * 152.0));
+            }
+            spawns.push((cx, cy, base.cos() * 236.0, base.sin() * 236.0));
+        }
+        // 双生: two halves, two opinions.  The upper mouth fires down, the lower
+        // fires up, so the two fans cross a third of the arena out: the gap you
+        // walk through moves as you close in.
+        BossKind::Stitch => {
+            for k in [-1.0f32, 0.0, 1.0] {
+                let spread = k * 0.18;
+                let down = base + spread + 0.11;
+                let up = base + spread - 0.11;
+                spawns.push((cx - 4.0, cy - 26.0, down.cos() * 318.0, down.sin() * 318.0));
+                spawns.push((cx - 4.0, cy + 26.0, up.cos() * 318.0, up.sin() * 318.0));
             }
         }
         // 雨幕: rain from above.  Columns bracket the player, so the safe gap
@@ -3163,6 +3221,9 @@ const AFFIX_COINS: u32 = 6;
 /// lands somewhere the previous ones did not, so the eye never meets the same
 /// boss twice.
 pub const BOSS_VARIANT_COUNT: u32 = 233;
+
+/// 区主台词在屏幕下沿停留的秒数。 够读完一行，又不至于一直压着它的脚。
+pub const BOSS_LINE_TIME: f32 = 7.0;
 const BOSS_CONTACT_DAMAGE: i32 = 2;
 /// How long the death pose and the firing pose stay on screen.
 pub const BOSS_DEATH_TIME: f32 = 0.95;
@@ -3921,6 +3982,9 @@ pub struct Game {
     pub node_kind: NodeKind,
     /// 这一层区主进门时说的那句，血条旁边读它。
     pub boss_line: &'static str,
+    /// 台词还挂在屏幕下沿的秒数。 区主现在有 160 像素高，那句台词原来
+    /// 整场都压在小腿上，所以改成进场后念一段就收走。
+    pub boss_line_t: f32,
     /// Which of the three answers is highlighted on the core's card table.
     pub ending_cursor: usize,
     /// The bit of the answer that was given this run; zero until the core is
@@ -4070,6 +4134,7 @@ impl Game {
             special: None,
             node_kind: NodeKind::Combat,
             boss_line: "",
+            boss_line_t: 0.0,
             ending_cursor: 0,
             ending_taken: 0,
             epilogue_t: 0.0,
@@ -4552,6 +4617,7 @@ impl Game {
         self.shake = self.shake.max(7.0);
         // 区主先开口，再报预兆：这一层是谁的地盘，比规则先要到。
         self.boss_line = CHAPTERS[floor].taunt;
+        self.boss_line_t = BOSS_LINE_TIME;
         self.toast = format!(
             "{} · {}   预兆 {} · {}",
             CHAPTERS[floor].keeper,
@@ -4576,6 +4642,11 @@ impl Game {
     /// 区主上场时说的那句。读取时区主已经落场，所以它对得上人。
     pub fn boss_line(&self) -> &'static str {
         self.boss_line
+    }
+
+    /// 台词是否还该挂在屏幕下沿。 读秒归零后横幅让开，露出区主的脚。
+    pub fn boss_line_visible(&self) -> bool {
+        self.boss_line_t > 0.0
     }
 
     /// The boss on the field, if one is still standing.  The gauge reads from
@@ -5056,6 +5127,7 @@ pub fn start_wave(&mut self) {
         self.toast_timer = (self.toast_timer - dt).max(0.0);
         self.hub_greet_t = (self.hub_greet_t - dt).max(0.0);
         self.chapter_t = (self.chapter_t - dt).max(0.0);
+        self.boss_line_t = (self.boss_line_t - dt).max(0.0);
 
         if input.fx_toggle {
             self.toggle_fx();

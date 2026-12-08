@@ -916,7 +916,10 @@ unsafe fn draw_hud(game: &Game) {
                 widgets::banner(320.0, 396.0, hint, tint(CYAN, 220));
             }
         }
-    } else if game.node_kind == NodeKind::Boss && !game.boss_line().is_empty() {
+    } else if game.node_kind == NodeKind::Boss
+        && !game.boss_line().is_empty()
+        && game.boss_line_visible()
+    {
         // 区主还没倒下，门还锁着：屏幕下沿挂一句它进门时说的话。台词
         // 全程在场，玩家打到一半抬头还能知道自己面对着谁。
         widgets::banner(320.0, 396.0, game.boss_line(), tint(BOSS, 235));
@@ -2940,7 +2943,8 @@ fn main() {
                 game.coins = 21;
                 game.scene = Scene::Paused;
             }
-            "boss" | "boss1" | "boss2" | "boss3" | "boss4" | "boss5" => {
+            "boss" | "boss1" | "boss2" | "boss3" | "boss4" | "boss5" | "boss6" | "boss7"
+            | "boss8" => {
                 // The finale on arrival: gauge, palette and the wind-up tell
                 // instead of a neutral idle frame.
                 let index = scene
@@ -2951,7 +2955,9 @@ fn main() {
                 let index = index.saturating_sub(1).min(BossKind::ALL.len() - 1);
                 game.start_run();
                 game.boss = BossKind::ALL[index];
-                game.boss_variant = (index as u32 * 47 + 3) % BOSS_VARIANT_COUNT;
+                // Unpaletted on purpose: the still has to show the sheet as it
+                // was drawn, not through a run's recolour.
+                game.boss_variant = 0;
                 game.coins = 64;
                 game.kills = 48;
                 game.boons[BoonKind::Power.index()] = 2;
@@ -2959,6 +2965,8 @@ fn main() {
                 game.load_floor(NODE_COUNT - 1, NodeKind::Boss);
                 game.toast.clear();
                 game.toast_timer = 0.0;
+                // The still wants the boss, not the quote slab over its feet.
+                game.boss_line_t = 0.0;
                 // The boss spawns at 66% of the room, so the still has to hold
                 // the camera there or the finale is photographed empty.
                 game.camera_x = SCREEN_W as f32 * 0.82;
