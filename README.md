@@ -38,8 +38,9 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   漩涡回廊 (data motes), 废弃站台 (dust).
 - Every room is two viewports wide (1280x480 world, 640x480 camera window).  Each skeleton mirrors
   its ledges into the far half inside their own tier and puts a connector across the seam at every
-  height it uses, so a two-tier room is climbable on both sides.  Floor loot rides the ledge it
-  belongs to and the three guns sit one per third of the world.  The camera follows the hero, the
+  height it uses, so a two-tier room is climbable on both sides.  Nothing is pre-placed on the
+  floor: loot and guns both come off a body, and a gun drawn from the room's own pool lands on the
+  surface beneath the corpse.  The camera follows the hero, the
   painted backdrop scrolls at quarter speed, and a full-width bar above the action row shows the
   visible window, the hero, the exit and every hostile still standing off screen.
 - Each room owns a material, and each platform picks a shape from it: 霓虹街道 gets neon steel
@@ -107,7 +108,8 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   Omens touch neither the five scripts nor the palette, so the five fights stay learnable while the
   last door still asks a different question each run.
 
-- Thirty-six weapons found as pickups, each with its own projectile silhouette: 脉冲手枪,
+- Thirty-six weapons, all of them dropped by monsters (one in fourteen trash kills, every elite),
+  each with its own projectile silhouette: 脉冲手枪,
   霓虹霰弹, 穿甲长枪, 三联重炮, 紫电风暴, 裂地重炮, 幻光刃, 回旋环刃, 磁轨球, 相位光塔,
   铆钉连射, 双持脉冲, 钉刺弹, 蜂鸣飞弹, 铁砂倾泻, 破片霰铳, 光矛透甲, 铬合金弹头, 曲速飞镖,
   陨石核, 裂地榴炮, 液氮弹丸, 电弧穿刺, 离子串珠, 磁暴线圈, 闪耀棱镜, 虚空触须, 双生刃,
@@ -121,7 +123,8 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   so a half-strength card that stacks five times and a double-strength card that stacks twice
   are different builds.  Cards are picked three-at-a-time at 增幅节点.
 - Two currencies: 数据币 (per-run, spent at 补给站) and 残响 (permanent, spent at the 天赋 terminal).
-- Floor loot: 能量垫, 晶核, 数据卡, 急救包, 护盾电池 and 熔核, with a short magnet radius.
+- Floor loot: 能量垫, 晶核, 数据卡, 急救包, 护盾电池 and 熔核, all of it off a body, with a short
+  magnet radius.
 - Kill chains with a 1.8 s window, screen shake, room clear payouts and an S/A/B/C end rating.
 - Permanent upgrades at the 天赋 terminal: vitality, damage and dash cooldown, five tiers each.
   The 商店 stall sells one-run supplies for 残响 — shield battery, spare magazine (+15 coins on
@@ -232,8 +235,9 @@ applies a saved value on the next frame.
 - `src/main.rs` — Application entry, render loop, input and the shared draw helpers.
 - `src/screens.rs` — Boot cut-scene, title screen, shelter hub and the six terminal panels.
 - `src/game.rs` — Pure game state and rules, with unit tests.  The room generator lives here too:
-  `Layout` (the nine skeletons) crossed with the seven themes gives `ROOM_COUNT` rooms, and
-  `auto_loot` / `gun_spots` place pickups on the ledges the skeleton actually produces.
+  `Layout` (the nine skeletons) crossed with the seven themes gives `ROOM_COUNT` rooms; each theme
+  names its own two-monster cast and its gun pool, and `roll_drop` / `roll_weapon_drop` hand
+  everything out from corpses.
 - `src/save.rs` — Versioned save load/store.
 - `src/sprites.rs` — Embedded sprite textures and the sliced-frame draw helpers.
 - `src/backgrounds.rs` — Painted room backdrops and their procedural weather layers.

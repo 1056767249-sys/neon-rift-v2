@@ -2635,6 +2635,22 @@ const FLOOR_Y: f32 = 424.0;
 /// Chance a normal monster leaves loot, and the hard cap on live drops.
 const DROP_CHANCE: f32 = 0.14;
 const MAX_DROPS: usize = 8;
+/// What a normal body can drop (shards weigh double) and what an elite pays
+/// out.  Kept as data so the drop table can be checked against `DropKind::ALL`
+/// instead of drifting away from it.
+const NORMAL_DROPS: [DropKind; 5] = [
+    DropKind::Shard,
+    DropKind::Shard,
+    DropKind::Medkit,
+    DropKind::Cell,
+    DropKind::Pad,
+];
+const ELITE_DROPS: [DropKind; 2] = [DropKind::Card, DropKind::Meltdown];
+/// Chance a normal monster gives up a gun, capped like the loot above.  One in
+/// eleven trash bodies lands roughly two guns per room, so a room never feels
+/// empty of choices, and every elite drops one for certain.
+const GUN_DROP_CHANCE: f32 = 0.09;
+const MAX_PICKUPS: usize = 3;
 /// Chain window: a kill this soon after the last one keeps the chain alive.
 const COMBO_WINDOW: f32 = 1.8;
 /// Echoes paid for finishing a wave / clearing a room.
@@ -2701,14 +2717,10 @@ struct RoomDef {
     platforms: Vec<Rect>,
     /// The bestiary this room draws its waves from.
     cast: &'static [EnemyKind],
-    /// The guns this room can offer.  Three of them are dealt out of the pool
-    /// every time the room loads, so the same room hands out different guns
-    /// on different runs.
+    /// The guns this room can hand out.  Nothing is placed on the floor any
+    /// more: a body has to fall before a gun appears, and it comes from this
+    /// list, so a room's guns still match its theme.
     weapon_pool: &'static [WeaponKind],
-    /// Where the weapon pickups sit, already in world coordinates.
-    pickup_spots: Vec<(f32, f32)>,
-    /// Hand-placed loot, besides whatever the monsters scatter on death.
-    drops: Vec<(DropKind, f32, f32)>,
 }
 
 /// What lives and shoots in a painted theme.  Layout and loot come from the
@@ -2978,65 +2990,6 @@ fn expand_platforms(layout: Layout, variant: usize) -> Vec<Rect> {
     out
 }
 
-/// Loot rides on the ledges it belongs to.  Every other ledge carries one
-/// pickup, and the rotation starts on a different kind in each theme, so a
-/// room never pays out the same way twice.
-fn auto_loot(theme: usize, variant: usize, platforms: &[Rect]) -> Vec<(DropKind, f32, f32)> {
-    const CYCLE: [DropKind; 5] = [
-        DropKind::Medkit,
-        DropKind::Shard,
-        DropKind::Cell,
-        DropKind::Card,
-        DropKind::Pad,
-    ];
-    let mut out = Vec::with_capacity(platforms.len());
-    for (index, rect) in platforms.iter().enumerate().skip(1) {
-        if (index + variant) % 2 == 0 {
-            continue;
-        }
-        // A meltdown disc is the room-wide panic button: rare, but every theme
-        // can pay one out on some variant.
-        let kind = if (theme * 3 + index + variant) % 11 == 0 {
-            DropKind::Meltdown
-        } else {
-            CYCLE[(theme + index + variant) % CYCLE.len()]
-        };
-        out.push((kind, rect.x + rect.w * 0.5 - 8.0, rect.y - 26.0));
-    }
-    if out.is_empty() {
-        let rect = platforms.get(1).copied().unwrap_or(Rect::new(0.0, FLOOR_Y, WORLD_W, 56.0));
-        out.push((DropKind::Shard, rect.x + rect.w * 0.5, rect.y - 26.0));
-    }
-    out
-}
-
-/// Three guns, one per third of the world, each sitting on the ledge nearest
-/// that third.  The player has to walk before the choice is complete.
-fn gun_spots(platforms: &[Rect]) -> Vec<(f32, f32)> {
-    let mut spots: Vec<(f32, f32)> = Vec::with_capacity(3);
-    for third in [0.16_f32, 0.5, 0.84] {
-        let target = WORLD_W * third;
-        let mut best: Option<&Rect> = None;
-        let mut best_d = f32::MAX;
-        for rect in platforms.iter().skip(1) {
-            let d = (rect.x + rect.w * 0.5 - target).abs();
-            if d < best_d {
-                best_d = d;
-                best = Some(rect);
-            }
-        }
-        if let Some(rect) = best {
-            let x = rect.x + rect.w * 0.5 - 15.0;
-            // Do not stack two guns on one ledge.
-            if spots.iter().any(|(sx, _)| (sx - x).abs() < 80.0) {
-                continue;
-            }
-            spots.push((x, rect.y - 34.0));
-        }
-    }
-    spots
-}
-
 /// Sixty-three named rooms: seven painted themes crossed with nine skeletons.
 /// A variant reuses its theme's bestiary, guns, weather, material and door but
 /// walks a different silhouette, so learning one layout does not solve another
@@ -3071,8 +3024,6 @@ fn room_def(index: usize) -> RoomDef {
     let platforms = expand_platforms(layout, variant);
     let roster = theme_roster(theme);
     RoomDef {
-        drops: auto_loot(theme, variant, &platforms),
-        pickup_spots: gun_spots(&platforms),
         platforms,
         cast: roster.cast,
         weapon_pool: roster.weapon_pool,
@@ -3116,6 +3067,9 @@ pub struct Game {
     pub weather: WeatherField,
     pub pickups: Vec<Pickup>,
     pub drops: Vec<Drop>,
+    /// Guns this room is allowed to drop.  Copied out of the room definition on
+    /// load, so a kill can roll a weapon without rebuilding the room.
+    pub gun_pool: Vec<WeaponKind>,
     pub platforms: Vec<Platform>,
     pub weapon: WeaponKind,
     pub time: f32,
@@ -3238,6 +3192,7 @@ impl Game {
             weather: WeatherField::new(),
             pickups: Vec::new(),
             drops: Vec::new(),
+            gun_pool: Vec::new(),
             platforms: Vec::new(),
             weapon: WeaponKind::Pulse,
             time: 0.0,
@@ -3409,37 +3364,12 @@ impl Game {
         }
         self.platforms = built;
         self.enemies.clear();
-        self.drops = if populate {
-            // Loot already sits on ledges in both halves: the skeleton spans
-            // the whole world, so there is nothing to duplicate.
-            def.drops
-                .iter()
-                .map(|(kind, x, y)| Drop::new(*kind, *x, *y))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        self.pickups = if populate {
-            // The room offers a pool of guns and deals three of them out of
-            // it, so the same room never hands out the same set twice.
-            let mut pool: Vec<WeaponKind> = def.weapon_pool.to_vec();
-            for index in (1..pool.len()).rev() {
-                let swap = (self.next_layout_rand() * (index + 1) as f32) as usize % (index + 1);
-                pool.swap(index, swap);
-            }
-            def.pickup_spots
-                .iter()
-                .enumerate()
-                .map(|(i, (x, y))| Pickup {
-                    active: true,
-                    kind: pool[i % pool.len()],
-                    rect: Rect::new(*x, *y, 30.0, 30.0),
-                    phase: 0.0,
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        // Nothing is pre-placed any more: no loot on the ledges, no gun lying
+        // on the floor.  Every item in a run comes off a body.  The room only
+        // remembers which guns it is allowed to give up when one falls.
+        self.drops = Vec::new();
+        self.pickups = Vec::new();
+        self.gun_pool = if populate { def.weapon_pool.to_vec() } else { Vec::new() };
         self.bullets.clear();
         self.particles.clear();
         self.weather.reset();
@@ -4585,15 +4515,18 @@ impl Game {
         let target = focus.clamp(0.0, WORLD_W - SCREEN_W as f32);
         self.camera_x += (target - self.camera_x) * (1.0 - (-9.0 * dt).exp());
 
-        // Animation clocks: the walk cycle runs at a stride rate that follows
-        // real motion, so the feet never slide against the floor.
+        // Animation clocks.  This number is seconds of animation per second of
+        // real time, NOT a stride multiplier: the run track is four frames at
+        // 14 fps, so 1.0 plays one full stride every 0.28 s.  It used to be
+        // 13.0, which drove the sheet at 182 frame flips per second and made
+        // every hero look like it was vibrating in place.
         let speed = self.player.vx.abs();
         let stride = if self.player.dash_time > 0.0 {
-            22.0
+            1.7
         } else if self.player.on_ground && speed > 12.0 {
-            13.0
+            1.0
         } else if self.player.on_ground {
-            1.2
+            0.5
         } else {
             0.0
         };
@@ -4922,6 +4855,7 @@ impl Game {
             }
         }
         self.roll_drop(x, y, elite);
+        self.roll_weapon_drop(x, y, elite);
     }
 
     /// One kill, fully resolved: particles, bookkeeping, then whatever the
@@ -5004,10 +4938,12 @@ impl Game {
             }
 
             if enemy.kind.is_flying() {
-                // Bob around the hover line the wave placed it on.
+                // Bob around the hover line the wave placed it on.  `phase` is
+                // animation seconds now, so the sway runs at 3 rad/s (about
+                // half a hertz) instead of multiplying a sped-up clock.
                 let base = enemy.floor_y - enemy.rect.h - enemy.float_lift;
-                enemy.phase += dt * 5.0;
-                enemy.rect.y = base + (enemy.phase * 0.6).sin() * 5.0;
+                enemy.phase += dt;
+                enemy.rect.y = base + (enemy.phase * 3.0).sin() * 5.0;
             }
 
             // Every body turns to face the hero on every frame.  `dir` is what
@@ -5058,7 +4994,7 @@ impl Game {
                     // Hovers in toward the hero and holds a short stand-off,
                     // then snaps a single aimed shot.  No more pinball turns
                     // at the walls: the nose stays on the player throughout.
-                    enemy.phase += dt * 8.0;
+                    // (Its clock is advanced by the hover bob above.)
                     if gap > 84.0 {
                         let speed = walk_speed(gap, 72.0, 26.0);
                         enemy.rect.x = (enemy.rect.x + enemy.dir * speed * dt)
@@ -5078,7 +5014,7 @@ impl Game {
                     // Ground brawler: a steady walk into reach.  It used to
                     // sprint at 150 px/s from across the room and drop to 58
                     // the instant it arrived, which read as a stutter.
-                    enemy.phase += dt * 7.0;
+                    enemy.phase += dt;
                     if gap > 20.0 {
                         let speed = walk_speed(gap, 104.0, 26.0);
                         enemy.rect.x = (enemy.rect.x + enemy.dir * speed * dt)
@@ -5087,7 +5023,7 @@ impl Game {
                 }
                 EnemyKind::Orb => {
                     // Rolls forward at a plod and spits a slow heavy shot.
-                    enemy.phase += dt * 6.0;
+                    enemy.phase += dt;
                     let cx = enemy.rect.x + enemy.rect.w / 2.0;
                     if gap > 22.0 {
                         let speed = walk_speed(gap, 76.0, 20.0);
@@ -5106,7 +5042,7 @@ impl Game {
                 EnemyKind::Mage => {
                     // Caster: keeps a gap and fires a three-way fan.  It backs
                     // off facing the hero, so retreat never looks like fleeing.
-                    enemy.phase += dt * 4.0;
+                    // (Clock advanced by the hover bob.)
                     let cx = enemy.rect.x + enemy.rect.w / 2.0;
                     let step = if gap < 140.0 {
                         -enemy.dir * 30.0
@@ -5130,7 +5066,7 @@ impl Game {
                 }
                 EnemyKind::Cloud => {
                     // Drifts overhead and drops paired lightning bolts.
-                    enemy.phase += dt * 5.0;
+                    // (Clock advanced by the hover bob.)
                     let cx = enemy.rect.x + enemy.rect.w / 2.0;
                     if gap > 70.0 {
                         let speed = walk_speed(gap, 78.0, 24.0);
@@ -5148,7 +5084,7 @@ impl Game {
                 }
                 EnemyKind::Maw => {
                     // Crawler: walks in, then releases a five-shot spray.
-                    enemy.phase += dt * 7.0;
+                    enemy.phase += dt;
                     let cx = enemy.rect.x + enemy.rect.w / 2.0;
                     if gap > 26.0 {
                         let speed = walk_speed(gap, 96.0, 28.0);
@@ -5416,27 +5352,43 @@ impl Game {
             return;
         }
         let pick = if elite {
-            // Elites hand out the two run-defining drops.
-            if self.next_rand() < 0.6 {
-                DropKind::Card
-            } else {
-                DropKind::Meltdown
-            }
+            // Elites hand out the two run-defining drops, cards more often.
+            let roll = self.next_rand();
+            ELITE_DROPS[if roll < 0.6 { 0 } else { 1 }]
         } else {
-            let table = [
-                DropKind::Shard,
-                DropKind::Shard,
-                DropKind::Medkit,
-                DropKind::Cell,
-                DropKind::Pad,
-            ];
-            table[(self.next_rand() * table.len() as f32) as usize % table.len()]
+            NORMAL_DROPS[(self.next_rand() * NORMAL_DROPS.len() as f32) as usize
+                % NORMAL_DROPS.len()]
         };
         let dx = (x - 13.0).clamp(8.0, WORLD_W - 32.0);
         // Loot falls to the first surface under the corpse instead of hanging
         // in mid-air where a flyer died.
         let dy = self.landing_y(dx, y);
         self.drops.push(Drop::new(pick, dx, dy));
+    }
+
+    /// A fallen body may leave a gun behind.  The gun is drawn from this
+    /// room's own pool, lands on the first surface under the corpse, and is
+    /// capped so a long fight cannot carpet the floor with pickups.
+    fn roll_weapon_drop(&mut self, x: f32, y: f32, elite: bool) {
+        let live = self.pickups.iter().filter(|pickup| pickup.active).count();
+        if live >= MAX_PICKUPS || self.gun_pool.is_empty() {
+            return;
+        }
+        let chance = if elite { 1.0 } else { GUN_DROP_CHANCE };
+        if self.next_rand() > chance {
+            return;
+        }
+        let len = self.gun_pool.len();
+        let roll = self.next_rand();
+        let kind = self.gun_pool[(roll * len as f32) as usize % len];
+        let dx = (x - 15.0).clamp(8.0, WORLD_W - 38.0);
+        let dy = self.landing_y(dx, y);
+        self.pickups.push(Pickup {
+            active: true,
+            kind,
+            rect: Rect::new(dx, dy, 30.0, 30.0),
+            phase: 0.0,
+        });
     }
 
     /// Top-most surface below `y` at column `x`, minus the drop's height.
@@ -5858,23 +5810,12 @@ mod tests {
                     rect.x, rect.y
                 );
             }
-            // Loot and guns have to sit on something, not float in the void.
-            for (kind, x, y) in &def.drops {
-                let _ = kind;
-                let landed = def
-                    .platforms
-                    .iter()
-                    .any(|p| *x + 8.0 >= p.x && *x + 8.0 <= p.x + p.w && (*y - (p.y - 24.0)).abs() < 8.0);
-                assert!(landed, "room {room}: drop at ({x}, {y}) floats");
-            }
-            for (x, y) in &def.pickup_spots {
-                let landed = def
-                    .platforms
-                    .iter()
-                    .any(|p| *x + 15.0 >= p.x && *x + 15.0 <= p.x + p.w && (*y + 34.0 - p.y).abs() < 2.0);
-                assert!(landed, "room {room}: gun at ({x}, {y}) floats");
-            }
-            assert!(!def.pickup_spots.is_empty(), "room {room} offers no gun");
+            // Nothing rides the skeleton any more: loot and guns both come off
+            // the bodies, so a room only has to keep a pool to drop from.
+            assert!(
+                def.weapon_pool.len() >= 3,
+                "room {room} has too few guns to drop"
+            );
         }
     }
 
@@ -6018,17 +5959,20 @@ mod tests {
                 .any(|platform| platform.rect.x >= SCREEN_W as f32),
             "the far half has no ledges"
         );
+        // Nothing is pre-placed, so the proof is a kill out there: the gun and
+        // the loot it leaves must stay in the half they fell in.
+        game.register_kill(WORLD_W - 120.0, 400.0, true, None);
         assert!(
             game.pickups
                 .iter()
                 .any(|pickup| pickup.rect.x >= SCREEN_W as f32),
-            "the far half has no gun to collect"
+            "a gun dropped in the far half did not stay there"
         );
         assert!(
             game.drops
                 .iter()
                 .any(|drop| drop.rect.x >= SCREEN_W as f32),
-            "the far half has no loot"
+            "loot dropped in the far half did not stay there"
         );
     }
 
@@ -6385,10 +6329,18 @@ mod tests {
     fn pickup_changes_weapon() {
         let mut game = Game::new(SaveData::default());
         game.start_run();
-        let pickup = game.pickups[0].clone();
-        game.player.rect = pickup.rect;
+        // Guns are no longer laid out in the room, so the test drops one the
+        // same way a body would.
+        let kind = game.gun_pool[0];
+        game.pickups.push(Pickup {
+            active: true,
+            kind,
+            rect: Rect::new(220.0, 376.0, 30.0, 30.0),
+            phase: 0.0,
+        });
+        game.player.rect = game.pickups[0].rect;
         game.update(1.0 / 60.0, InputState::default());
-        assert_eq!(game.weapon, pickup.kind);
+        assert_eq!(game.weapon, kind);
         assert!(!game.pickups[0].active);
     }
 
@@ -6418,23 +6370,49 @@ mod tests {
     }
 
     #[test]
-    fn a_room_deals_out_different_guns_each_time() {
-        // The pool is shuffled on every load, so two visits to the same room
-        // must not hand out the same set of weapons.
+    fn the_run_cycle_plays_at_sheet_speed() {
+        // One second of running must advance about one second of animation.
+        // The clock used to advance 13 s per real second, which flipped the
+        // four-frame run cycle 182 times a second — the character vibrated
+        // instead of running.
         let mut game = Game::new(SaveData::default());
-        let mut seen: Vec<Vec<WeaponKind>> = Vec::new();
-        for _ in 0..16 {
-            game.preview_room(0);
-            let mut guns: Vec<WeaponKind> = game.pickups.iter().map(|p| p.kind).collect();
-            guns.sort_by_key(|kind| kind.index());
-            if !seen.contains(&guns) {
-                seen.push(guns);
-            }
+        game.start_run();
+        let before = game.player.anim;
+        for _ in 0..60 {
+            game.update(
+                1.0 / 60.0,
+                InputState {
+                    right: true,
+                    ..InputState::default()
+                },
+            );
         }
+        let advanced = game.player.anim - before;
         assert!(
-            seen.len() >= 2,
-            "the street always dealt out the same guns"
+            (0.6..1.8).contains(&advanced),
+            "a second of running advanced {advanced:.2} s of animation"
         );
+    }
+
+    #[test]
+    fn guns_come_off_bodies() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        // A fresh room carries nothing: every item in a run is dropped.
+        assert!(game.pickups.is_empty(), "a fresh room pre-placed a gun");
+        assert!(game.drops.is_empty(), "a fresh room pre-placed loot");
+        assert!(!game.gun_pool.is_empty(), "the room has no guns to drop");
+
+        // An elite always leaves one, and it comes from this room's pool.
+        for _ in 0..10 {
+            game.pickups.clear();
+            game.register_kill(640.0, 400.0, true, None);
+            assert_eq!(game.pickups.len(), 1, "an elite did not leave a gun");
+            assert!(
+                game.gun_pool.contains(&game.pickups[0].kind),
+                "a gun dropped outside the room's pool"
+            );
+        }
     }
 
     #[test]
@@ -6717,10 +6695,8 @@ mod tests {
     fn every_drop_has_a_home() {
         for kind in DropKind::ALL {
             assert!(!kind.label().is_empty());
-            let listed = (0..ROOM_COUNT).any(|room| {
-                room_def(room).drops.iter().any(|(k, _, _)| *k == kind)
-            });
-            assert!(listed, "{} never appears in any room", kind.label());
+            let listed = NORMAL_DROPS.contains(&kind) || ELITE_DROPS.contains(&kind);
+            assert!(listed, "{} never drops from anything", kind.label());
         }
         assert_eq!(crate::actor_frames::ENEMY_NAMES.len(), crate::actor_frames::ENEMY_COUNT);
     }

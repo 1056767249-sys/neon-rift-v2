@@ -392,13 +392,24 @@ unsafe fn draw_frame(
     DrawTexturePro(texture, source, dest, Vector2 { x: 0.0, y: 0.0 }, 0.0, tint);
 }
 
+/// One-shot timers live in `game.rs`; these are the seconds of animation each
+/// covers.  The run cycle is four frames at 14 fps, so a full stride is 0.28 s.
+const HURT_ANIM: f32 = 0.30;
+const ATTACK_ANIM: f32 = 0.22;
+const SKILL_ANIM: f32 = 0.40;
+
 fn player_track(player: &Player) -> (&'static str, f32) {
     if player.hurt_time > 0.0 {
-        ("hit", player.anim)
+        // Two frames at 10 fps.
+        ("hit", (1.0 - player.hurt_time / HURT_ANIM).max(0.0) * 0.2)
     } else if player.attack_time > 0.0 {
-        ("attack", (1.0 - player.attack_time / ATTACK_ANIM).max(0.0) * 4.0)
+        // Four frames at 14 fps.  This used to multiply a 0..4 progress by the
+        // track's fps again, which played the whole attack fourteen times
+        // inside 0.22 s — the character vibrated instead of swinging.
+        ("attack", (1.0 - player.attack_time / ATTACK_ANIM).max(0.0) * (4.0 / 14.0))
     } else if player.skill_time > 0.0 {
-        ("skill", (1.0 - player.skill_time / SKILL_ANIM).max(0.0) * 4.0)
+        // Four frames at 10 fps: exactly 0.40 s, which is the timer itself.
+        ("skill", (1.0 - player.skill_time / SKILL_ANIM).max(0.0) * SKILL_ANIM)
     } else if !player.on_ground || player.dash_time > 0.0 {
         // The supplied sheets have no airborne pose; the second run frame reads
         // as a stride mid-air, which is what a platformer jump needs here.
@@ -410,8 +421,6 @@ fn player_track(player: &Player) -> (&'static str, f32) {
     }
 }
 
-const ATTACK_ANIM: f32 = 0.22;
-const SKILL_ANIM: f32 = 0.40;
 /// Actor sheets share one 224x128 frame with the feet on y=120.
 const GEOM_HERO: (f32, f32, f32) = (224.0, 128.0, 120.0);
 
@@ -444,7 +453,9 @@ pub unsafe fn draw_vendor(
 }
 
 pub unsafe fn draw_player(bank: &SpriteBank, player: &Player, hero: usize) {
-    if player.invuln > 0.0 && (player.invuln * 20.0) as i32 % 2 == 0 {
+    // 12 Hz, not 20: a fast strobe reads as a rendering glitch, a slower blink
+    // reads as "you are still in i-frames".
+    if player.invuln > 0.0 && (player.invuln * 12.0) as i32 % 2 == 0 {
         return;
     }
     let sheet = &HERO;
