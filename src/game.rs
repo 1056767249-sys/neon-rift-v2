@@ -1972,6 +1972,17 @@ impl EliteAffix {
             EliteAffix::Burst => (255, 158, 72),
         }
     }
+
+    /// What this affix asks of the player, short enough for a route card row.
+    /// The label names the modifier; this line says which habit it punishes.
+    pub fn note(self) -> &'static str {
+        match self {
+            EliteAffix::Aegis => "三层盾，先打破",
+            EliteAffix::Split => "倒下裂成两个",
+            EliteAffix::Caller => "定时召来援兵",
+            EliteAffix::Burst => "倒下炸一圈弹",
+        }
+    }
 }
 
 /// The affixes still standing, joined for a toast or a HUD line: two Aegises
@@ -2835,6 +2846,10 @@ pub struct Game {
     /// Seconds left in the keeper's greeting bow.  Counts down on its own, so
     /// a keeper bows once when the hero arrives and then goes back to idling.
     pub hub_greet_t: f32,
+    /// True while a rolled plan is waiting for the player to depart.  It keeps
+    /// a stroll between the shelter and the title from rerolling the boss, the
+    /// bounty and the route, and it clears as soon as the run takes it.
+    run_planned: bool,
     pub cleared: bool,
     pub room_index: usize,
     pub rooms_cleared: usize,
@@ -2894,6 +2909,10 @@ pub struct Game {
     pub room_variants: [usize; NODE_COUNT],
     /// The two cards this fork actually offers this run, drawn from its pool.
     pub route_options: [[NodeKind; 2]; NODE_COUNT],
+    /// The affixes the elite node will field, rolled once at the start of the
+    /// run.  The bounty is dealt before the last fork, so the cards can say
+    /// what waits inside instead of the room springing it on the player.
+    pub elite_marks: [EliteAffix; ELITE_PACK],
     /// Which card the fork screen is pointing at.
     pub route_cursor: usize,
     /// Data coins earned this run; wiped with the rest of the build.
@@ -2946,6 +2965,7 @@ impl Game {
             panel_armed: false,
             hub_focus: 0,
             hub_greet_t: 0.0,
+            run_planned: false,
             cleared: false,
             room_index: 0,
             rooms_cleared: 0,
@@ -2990,6 +3010,11 @@ impl Game {
             route_chosen: [false; NODE_COUNT],
             room_variants: [0; NODE_COUNT],
             route_options: initial_options(),
+            elite_marks: [
+                EliteAffix::Aegis,
+                EliteAffix::Split,
+                EliteAffix::Caller,
+            ],
             route_cursor: 0,
             coins: 0,
             coins_earned: 0,
@@ -3010,6 +3035,7 @@ impl Game {
             rng: 0x2545_F491_4F6C_DD1D,
             layout_rng: 0x9E37_79B9_7F4A_7C15,
         };
+        game.plan_run();
         game.load_node(0);
         // The host starts on the boot animation; everything the title screen
         // shows (save totals, hub focus) is already loaded behind it.
@@ -3073,6 +3099,18 @@ impl Game {
     fn next_affix(&mut self) -> EliteAffix {
         let index = (self.next_rand() * EliteAffix::ALL.len() as f32) as usize;
         EliteAffix::ALL[index % EliteAffix::ALL.len()]
+    }
+
+    /// Deals the bounty the elite node will field: three different affixes,
+    /// shuffled out of the four, so the pack always asks three questions and
+    /// the fork cards can name them before the player commits.
+    fn deal_elite_marks(&mut self) -> [EliteAffix; ELITE_PACK] {
+        let mut pool = EliteAffix::ALL;
+        for i in (1..pool.len()).rev() {
+            let swap = (self.next_rand() * (i + 1) as f32) as usize % (i + 1);
+            pool.swap(i, swap);
+        }
+        [pool[0], pool[1], pool[2]]
     }
 
     fn next_layout_rand(&mut self) -> f32 {
@@ -3309,12 +3347,12 @@ impl Game {
     }
 
     /// Three elites and a light escort: short, readable, and meaner than a wave.
-    /// The pack deals three different affixes, so the climax is three questions
-    /// at once instead of the same body three times.
+    /// The affixes come from the bounty dealt at the start of the run, so the
+    /// third fork's card was not guessing.  Three different questions at once
+    /// instead of the same body three times.
     fn spawn_elite_pack(&mut self) {
         let cast = room_def(self.room_index.min(ROOM_COUNT - 1)).cast;
         let kinds = cast.len().max(1);
-        let seed = self.next_affix().index();
         for i in 0..ELITE_PACK {
             let kind = cast[(self.next_rand() * kinds as f32) as usize % kinds];
             let x = (150.0 + i as f32 * 340.0 + self.next_rand() * 60.0)
@@ -3324,7 +3362,7 @@ impl Game {
             enemy.phase = self.next_rand() * 8.0;
             enemy.fire_timer = 0.8;
             enemy.spawn_fx = SPAWN_TIME;
-            enemy.make_elite(EliteAffix::ALL[(seed + i) % EliteAffix::ALL.len()]);
+            enemy.make_elite(self.elite_marks[i]);
             self.enemies.push(enemy);
         }
         for i in 0..ELITE_ESCORT {
@@ -3580,6 +3618,50 @@ impl Game {
         self.rooms_cleared = theme;
     }
 
+    /// Settle what the next run will be made of, without starting it.
+    ///
+    /// The shelter's map board draws this plan, so it has to be rolled while
+    /// the player is still standing in front of the board: the boss waiting
+    /// behind the last door, the elite bounty, which card each fork deals, and
+    /// which variant of each theme the run visits.  `start_run` then walks the
+    /// plan instead of rolling it, so the board is never wrong.
+    pub fn plan_run(&mut self) {
+        // A fresh route: forks are unresolved again, so a second run opens its
+        // pickers exactly like the first one did.
+        self.route = initial_route();
+        self.route_chosen = [false; NODE_COUNT];
+        // Roll the finale here, not at the last node: the run can then show
+        // which boss waits behind the last door from the first fork on.
+        self.boss = BossKind::ALL[(self.next_rand() * BOSS_COUNT as f32) as usize % BOSS_COUNT];
+        self.boss_variant =
+            ((self.next_rand() * BOSS_VARIANT_COUNT as f32) as u32) % BOSS_VARIANT_COUNT;
+        // Same reasoning for the elite node: the bounty is dealt here, so the
+        // third fork can advertise the three affixes it is asking the build to
+        // answer, and the room delivers exactly what the card promised.
+        self.elite_marks = self.deal_elite_marks();
+        // Each slot keeps its theme (so the route still reads the same city)
+        // but rolls an independent variant, spreading a run across the pool.
+        for (slot, def) in ROUTE_SLOTS.iter().enumerate() {
+            let count = variants_of(def.room);
+            self.room_variants[slot] =
+                (self.next_rand() * count as f32) as usize % count;
+            // Deal two different cards from this fork's pool.  The route bar
+            // and the picker read `options`, so the rest of the UI is unchanged.
+            if !def.pool.is_empty() {
+                let mut cards = def.pool.to_vec();
+                for i in (1..cards.len()).rev() {
+                    let swap = (self.next_rand() * (i + 1) as f32) as usize % (i + 1);
+                    cards.swap(i, swap);
+                }
+                self.route[slot] = cards[0];
+                self.route_options[slot] = [cards[0], cards[1]];
+            } else {
+                self.route_options[slot] = def.options;
+            }
+        }
+        self.run_planned = true;
+    }
+
     pub fn start_run(&mut self) {
         self.cleared = false;
         self.player = Player::from_save(&self.save);
@@ -3603,31 +3685,9 @@ impl Game {
         self.kills_since_heal = 0;
         self.toast.clear();
         self.toast_timer = 0.0;
-        // Roll the finale here, not at the last node: the run can then show
-        // which boss waits behind the last door from the first fork on.
-        self.boss = BossKind::ALL[(self.next_rand() * BOSS_COUNT as f32) as usize % BOSS_COUNT];
-        self.boss_variant =
-            ((self.next_rand() * BOSS_VARIANT_COUNT as f32) as u32) % BOSS_VARIANT_COUNT;
-        // Each slot keeps its theme (so the route still reads the same city)
-        // but rolls an independent variant, spreading a run across the pool.
-        for (slot, def) in ROUTE_SLOTS.iter().enumerate() {
-            let count = variants_of(def.room);
-            self.room_variants[slot] =
-                (self.next_rand() * count as f32) as usize % count;
-            // Deal two different cards from this fork's pool.  The route bar
-            // and the picker read `options`, so the rest of the UI is unchanged.
-            if !def.pool.is_empty() {
-                let mut cards = def.pool.to_vec();
-                for i in (1..cards.len()).rev() {
-                    let swap = (self.next_rand() * (i + 1) as f32) as usize % (i + 1);
-                    cards.swap(i, swap);
-                }
-                self.route[slot] = cards[0];
-                self.route_options[slot] = [cards[0], cards[1]];
-            } else {
-                self.route_options[slot] = def.options;
-            }
-        }
+        // The plan is spent the moment the run takes it, so the next visit to
+        // the shelter rolls a new one.
+        self.run_planned = false;
         self.load_node(0);
     }
 
@@ -3682,6 +3742,11 @@ impl Game {
             Scene::Route => self.update_route(input),
             Scene::Settlement => {
                 if input.confirm {
+                    // Back at the shelter the board has to promise the *next*
+                    // run, so the plan is rolled on arrival, not on departure.
+                    if !self.run_planned {
+                        self.plan_run();
+                    }
                     self.scene = Scene::Station;
                     self.hub_greet_t = HUB_GREET_LEN;
                 }
@@ -3710,6 +3775,12 @@ impl Game {
         self.fx_burst(Fx::PickupLine, 180.0, 300.0, 10);
         match self.title_cursor {
             0 => {
+                // The map board here shows the plan.  Bouncing back to the
+                // title keeps the plan that is already on the board, so the
+                // boss and the route cannot be rerolled by walking out.
+                if !self.run_planned {
+                    self.plan_run();
+                }
                 self.scene = Scene::Station;
                 self.hub_focus = 0;
                 self.hub_greet_t = HUB_GREET_LEN;
@@ -5518,7 +5589,7 @@ mod tests {
         let mut game = Game::new(SaveData::default());
         let mut seen = [false; 12];
         for _ in 0..120 {
-            game.start_run();
+            game.plan_run();
             for pair in game.route_options.iter().take(NODE_COUNT) {
                 seen[pair[0] as usize] = true;
                 seen[pair[1] as usize] = true;
@@ -5536,7 +5607,7 @@ mod tests {
         let mut game = Game::new(SaveData::default());
         let mut seen = [false; ROOM_COUNT];
         for _ in 0..80 {
-            game.start_run();
+            game.plan_run();
             for (slot, variant) in game.room_variants.iter().enumerate() {
                 let theme = ROUTE_SLOTS[slot].room;
                 assert!(*variant < variants_of(theme));
@@ -5774,6 +5845,7 @@ mod tests {
     fn boon_choice_applies_and_opens_the_exit() {
         let mut game = Game::new(SaveData::default());
         game.start_run();
+        game.route[1] = NodeKind::Boon;
         game.load_node(1);
         assert_eq!(game.scene, Scene::Boon);
         assert_eq!(game.boon_choices.len(), 3);
@@ -5797,6 +5869,7 @@ mod tests {
     fn shop_spends_coins_and_sells_once() {
         let mut game = Game::new(SaveData::default());
         game.start_run();
+        game.route[3] = NodeKind::Shop;
         game.load_node(3);
         assert_eq!(game.scene, Scene::Shop);
         assert_eq!(game.shop.len(), 4);
@@ -5833,6 +5906,7 @@ mod tests {
     fn shop_refuses_purchases_without_coins() {
         let mut game = Game::new(SaveData::default());
         game.start_run();
+        game.route[3] = NodeKind::Shop;
         game.load_node(3);
         game.coins = 0;
         game.shop_cursor = 3; // 增幅芯片
@@ -6682,6 +6756,131 @@ mod tests {
         ]);
         assert_eq!(marks, "护壁/爆裂");
         assert_eq!(squad_marks(&[]), "");
+    }
+
+    #[test]
+    fn the_shelter_board_promises_the_run_it_hands_over() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        // Back at the shelter, which is where the next run is planned.
+        game.scene = Scene::Settlement;
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.scene, Scene::Station);
+        let promised = (
+            game.boss,
+            game.boss_variant,
+            game.route,
+            game.route_options,
+            game.elite_marks,
+        );
+        game.start_run();
+        assert_eq!(game.boss, promised.0, "the board named the wrong boss");
+        assert_eq!(game.boss_variant, promised.1, "the board named the wrong palette");
+        assert_eq!(game.route, promised.2);
+        assert_eq!(game.route_options, promised.3);
+        assert_eq!(game.elite_marks, promised.4);
+    }
+
+    #[test]
+    fn walking_out_to_the_title_does_not_reroll_the_plan() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.scene = Scene::Settlement;
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+        let boss = game.boss;
+        let marks = game.elite_marks;
+        let route = game.route;
+        // Shelter -> title -> shelter, which must not be a free reroll.
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                pause: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.scene, Scene::Title);
+        game.title_cursor = 0;
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.scene, Scene::Station);
+        assert_eq!(game.boss, boss);
+        assert_eq!(game.elite_marks, marks);
+        assert_eq!(game.route, route);
+    }
+
+    #[test]
+    fn a_second_run_opens_its_forks_again() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.route_chosen[1] = true;
+        game.route_chosen[3] = true;
+        game.scene = Scene::Settlement;
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.scene, Scene::Station);
+        assert!(
+            !game.route_chosen.iter().any(|chosen| *chosen),
+            "a new plan starts with every fork unresolved"
+        );
+        game.start_run();
+        assert!(!game.route_chosen[1]);
+    }
+
+    #[test]
+    fn the_elite_bounty_deals_three_different_affixes() {
+        for _ in 0..24 {
+            let mut game = Game::new(SaveData::default());
+            game.start_run();
+            let marks = game.elite_marks;
+            for (index, affix) in marks.iter().enumerate() {
+                assert!(
+                    !marks[..index].contains(affix),
+                    "a pack is three different questions, got {:?}",
+                    marks
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_elite_node_fields_exactly_the_bounty_it_advertised() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        let mut promised = game.elite_marks.to_vec();
+        game.route[NODE_COUNT - 2] = NodeKind::Elite;
+        game.load_node(NODE_COUNT - 2);
+        let mut fielded: Vec<EliteAffix> = game
+            .enemies
+            .iter()
+            .filter(|enemy| enemy.elite)
+            .filter_map(|enemy| enemy.affix)
+            .collect();
+        assert_eq!(fielded.len(), ELITE_PACK);
+        promised.sort_by_key(|affix| affix.index());
+        fielded.sort_by_key(|affix| affix.index());
+        assert_eq!(fielded, promised, "the room delivers what the card sold");
     }
 
 }

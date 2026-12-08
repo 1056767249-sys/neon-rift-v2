@@ -1341,16 +1341,35 @@ unsafe fn draw_route(game: &Game) {
         text(tag, (tag_x + 6.0) as i32, (y + 13.0) as i32, 12, color);
 
         text_centered(kind.label(), x + w / 2.0, (y + 70.0) as i32, 16, color);
-        fill_rect(x + 20.0, y + 96.0, w - 40.0, 1.0, tint(GRID, 190));
-        text_centered(detail, x + w / 2.0, (y + 106.0) as i32, 12, TEXT);
-        for (i, line) in perks.iter().enumerate() {
-            let ly = (y + 128.0 + i as f32 * 18.0) as i32;
-            fill_rect(x + 26.0, (ly + 7) as f32, 4.0, 4.0, tint(color, 200));
-            text(line, x as i32 + 38, ly, 12, tint(MUTED, 225));
+        if kind == NodeKind::Elite {
+            // 悬赏：精英节点的三个词缀在开局就抽定了。卡片把这一局会遇到的
+            // 三道题写在门口，玩家可以带着构筑去挑，而不是进门才被告知。
+            // 这一块比别的卡片多两行，所以省掉分隔线换回行距。
+            text("本局悬赏", (x + 20.0) as i32, (y + 100.0) as i32, 12, tint(MUTED, 195));
+            for (index, affix) in game.elite_marks.iter().enumerate() {
+                let ly = y + 118.0 + index as f32 * 18.0;
+                let (r, g, b) = affix.color();
+                let mark = Color { r, g, b, a: 255 };
+                fill_rect(x + 20.0, ly + 4.0, 5.0, 5.0, mark);
+                text(affix.label(), (x + 32.0) as i32, ly as i32, 12, mark);
+                text(affix.note(), (x + 70.0) as i32, ly as i32, 12, tint(MUTED, 235));
+            }
+        } else {
+            fill_rect(x + 20.0, y + 96.0, w - 40.0, 1.0, tint(GRID, 190));
+            text_centered(detail, x + w / 2.0, (y + 106.0) as i32, 12, TEXT);
+            for (i, line) in perks.iter().enumerate() {
+                let ly = (y + 128.0 + i as f32 * 18.0) as i32;
+                fill_rect(x + 26.0, (ly + 7) as f32, 4.0, 4.0, tint(color, 200));
+                text(line, x as i32 + 38, ly, 12, tint(MUTED, 225));
+            }
         }
 
         if selected {
-            fill_rect(x + 30.0, y + h - 36.0, w - 60.0, 1.0, tint(color, 90));
+            // 悬赏卡片写到第三行已经到底了，再压一条线就成了下划线，所以
+            // 只留按钮不画线；两张卡片的按钮仍在同一基线上。
+            if kind != NodeKind::Elite {
+                fill_rect(x + 30.0, y + h - 36.0, w - 60.0, 1.0, tint(color, 90));
+            }
             text_centered("A 进入", x + w / 2.0, (y + h - 28.0) as i32, 12, YELLOW);
         }
     }
@@ -1362,7 +1381,23 @@ unsafe fn draw_route(game: &Game) {
         game.kills
     );
     text_centered(&summary, 320.0, 342, 12, tint(MUTED, 215));
-    text_centered("←/→ 选择    A 确认", 320.0, 366, 12, tint(MUTED, 225));
+    // 终点在开局就定了，所以这里把首领的名字和它这一版的配色一起报出来：
+    // 最后一道门后面站着谁，从第一次分叉起就不是秘密。
+    let (br, bg, bb) = sprites::boss_accent(game.boss_variant);
+    let boss_color = Color { r: br, g: bg, b: bb, a: 255 };
+    // 菱形而不是方块：方块在这个界面里已经被节点格子占用了，菱形读起来
+    // 是“标记”，不会被误认成又一个节点。
+    raylib_sys::DrawPoly(Vec2 { x: 95.0, y: 372.0 }, 4, 4.6, 0.0, boss_color);
+    text(
+        &format!("终点 · 首领 {}", game.boss.label()),
+        108,
+        366,
+        12,
+        boss_color,
+    );
+    let hint = "←/→ 选择    A 确认";
+    let hint_w = text_width(hint, 12);
+    text(hint, 548 - hint_w as i32, 366, 12, tint(MUTED, 225));
 }
 
 unsafe fn draw_settlement(game: &Game) {
@@ -2165,10 +2200,13 @@ fn main() {
                 game.player.rect.y = 424.0 - game.player.rect.h;
             }
             "route3" => {
-                // Last fork (补给 vs 风险) in the core chamber.
+                // Last fork (补给 vs 精英) in the core chamber.  Pinned to the
+                // elite pair so the bounty rows are on the card.
                 game.start_run();
                 game.route[1] = NodeKind::Risk;
                 game.route_chosen[1] = true;
+                game.route_options[5] = [NodeKind::Elite, NodeKind::Vault];
+                game.route[5] = NodeKind::Elite;
                 game.rooms_cleared = 3;
                 game.kills = 63;
                 game.coins = 52;

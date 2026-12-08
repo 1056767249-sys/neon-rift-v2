@@ -58,6 +58,10 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   as a split cell until the pick is made.  A 武器房 offers three guns, a 诅咒房 grants a stronger
   boon at the cost of one shield cap, a 试炼房 pays double only if its rule is kept, and a 藏宝房
   scatters four guaranteed drops after a short guard wave.
+- The run is settled at the shelter, not at the first door: the map board rolls the boss, the two
+  cards of every fork and the variant of each room when the hero walks up to it, and the departure
+  button walks that plan instead of rolling again.  Wandering back to the title keeps the plan, and
+  every fork is unresolved again on the next run.
 - Combat nodes roll 2–8 waves of 16 monsters and close with two violet elites; the elite node is
   three elites plus a short escort. 风险节点 strips the shield on entry, folds one elite into each
   of its two waves, and pays double coins plus a free 增幅 on clear.
@@ -67,6 +71,11 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   monster of its own kind every 6 s; 爆裂 leaves a twelve-shot ring where it fell. Each one is drawn
   above the head (a ring that tightens as cells break, a pair of bodies, a diamond, a spiked core),
   named in the wave line and in the elite node's arrival toast, and pays six extra coins.
+- The bounty is dealt at the start of the run, not in the room: 精英's fork card lists the three
+  affixes waiting inside with a one-line answer to each, so the third fork can be weighed against
+  the build instead of walked into blind. The route screen's footer names the finale the same way —
+  the boss it rolled and the flat colour of that variant's palette — so both fixed fights in a run
+  are known before the first door opens.
 
 - Thirty-six weapons found as pickups, each with its own projectile silhouette: 脉冲手枪,
   霓虹霰弹, 穿甲长枪, 三联重炮, 紫电风暴, 裂地重炮, 幻光刃, 回旋环刃, 磁轨球, 相位光塔,

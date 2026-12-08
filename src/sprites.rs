@@ -125,6 +125,20 @@ fn hue_rgb(hue: f32) -> (f32, f32, f32) {
     }
 }
 
+/// The flat colour a boss variant wears, for markers drawn before the fight.
+/// The route board can then promise the palette as well as the name: the chip
+/// on the card is the colour that walks out of the last door.
+pub fn boss_accent(variant: u32) -> (u8, u8, u8) {
+    let (hue, sat, gain) = boss_palette(variant);
+    let (r, g, b) = hue_rgb(hue);
+    let wash = |c: f32| {
+        // Lift the darkest channel so the chip reads on a near-black panel,
+        // then let saturation and gain pull it back toward the body it marks.
+        ((0.42 + 0.58 * c) * sat * gain * 255.0).clamp(0.0, 255.0) as u8
+    };
+    (wash(r), wash(g), wash(b))
+}
+
 /// Decode a boss sheet, repaint it in `variant`'s palette, upload it.
 ///
 /// The tint is a real repaint, not a `colDiffuse` multiply: a multiply can only
@@ -976,4 +990,32 @@ unsafe fn load_png(bytes: &[u8]) -> Texture2D {
     UnloadImage(image);
     SetTextureFilter(texture, TextureFilter::TEXTURE_FILTER_POINT as i32);
     texture
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_boss_variant_gets_a_readable_marker_colour() {
+        let mut seen: Vec<(u8, u8, u8)> = Vec::new();
+        for variant in 0..32 {
+            let (r, g, b) = boss_accent(variant);
+            // The chip sits on the near-black route panel, so it has to carry
+            // some light of its own rather than blend into the frame.
+            assert!(
+                r.max(g).max(b) >= 150,
+                "variant {variant} marker is too dark: {:?}",
+                (r, g, b)
+            );
+            if variant > 0 {
+                assert!(
+                    !seen.contains(&(r, g, b)),
+                    "variants share a marker colour at {variant}: {:?}",
+                    (r, g, b)
+                );
+                seen.push((r, g, b));
+            }
+        }
+    }
 }

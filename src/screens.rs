@@ -858,8 +858,8 @@ unsafe fn panel_map(game: &Game, x: f32, y: f32, w: f32) {
         GREEN,
     );
 
-    // Boss preview: rolled when the run starts, shown here to build the worry
-    // before the first fight rather than at the last door.
+    // Boss preview: rolled on arrival at the shelter, so the board promises
+    // the run it is about to hand over rather than the one just finished.
     text("终局", 82, (top + 44.0) as i32, 12, tint(MUTED, 195));
     text(game.boss.label(), 118, (top + 44.0) as i32, 12, tint(BOSS, 225));
     text("七格 · 三次分叉", 210, (top + 44.0) as i32, 12, tint(MUTED, 170));
