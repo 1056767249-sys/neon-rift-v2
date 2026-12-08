@@ -33,6 +33,67 @@ pub const CHAIN_TARGETS: usize = 2;
 /// Share of the original hit that the arc carries to each neighbour.
 pub const CHAIN_SHARE: f32 = 0.42;
 
+/// 元素之间的反应。 三种装药不是三条互不相干的直线：冻住的身体是脆的，
+/// 冻住又浇上灼热会炸开，烧着的身体再通电会引燃。 这条规则让"一把枪一种
+/// 装药"仍然有组合可打，而不是三选一之后就只剩数值。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reaction {
+    None,
+    /// 冰壳被非灼热的弹打碎：脆化，并向周围溅冰。
+    Shatter,
+    /// 冻结的身体浇上灼热：蒸汽爆开，伤害最高、溅得最远。
+    Steam,
+    /// 已经烧起来的身体被弧光点着：这一下更疼。
+    Ignite,
+}
+
+/// 反应对当次命中的伤害倍率。
+pub const SHATTER_HIT: f32 = 1.30;
+pub const STEAM_HIT: f32 = 1.75;
+pub const IGNITE_HIT: f32 = 1.20;
+/// 碎裂与蒸汽对周围身体的分摊比例。
+pub const SHATTER_SPLASH: f32 = 0.35;
+pub const STEAM_SPLASH: f32 = 0.50;
+/// 燃烧在尸体之间蔓延时，接过来的那份 dps 与时长。
+pub const BURN_SPREAD_SHARE: f32 = 0.70;
+pub const BURN_SPREAD_TIME: f32 = 2.5;
+
+/// What a hit does to a body that is already carrying a status.  Pure, so the
+/// table can be read and tested without a live room.
+pub fn react(element: Element, frozen: bool, burning: bool) -> (Reaction, f32) {
+    if frozen {
+        return if element == Element::Thermal {
+            (Reaction::Steam, STEAM_HIT)
+        } else if element.is_none() {
+            // A plain round on ice still cracks it: the shell is the opening,
+            // not a reward for owning a particular gun.
+            (Reaction::Shatter, SHATTER_HIT)
+        } else {
+            (Reaction::Shatter, SHATTER_HIT)
+        };
+    }
+    if burning && element == Element::Shock {
+        return (Reaction::Ignite, IGNITE_HIT);
+    }
+    (Reaction::None, 1.0)
+}
+
+impl Reaction {
+    /// How much of the hit the surrounding bodies take, and whether the hit
+    /// itself clears the ice.
+    pub fn splash(self) -> f32 {
+        match self {
+            Reaction::Shatter => SHATTER_SPLASH,
+            Reaction::Steam => STEAM_SPLASH,
+            Reaction::Ignite | Reaction::None => 0.0,
+        }
+    }
+
+    pub fn thaws(self) -> bool {
+        matches!(self, Reaction::Shatter | Reaction::Steam)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Element {
@@ -226,6 +287,22 @@ impl Status {
         scale: f32,
         boss: bool,
     ) -> bool {
+        self.apply_scaled(element, damage, potency, scale, boss, 1.0, 1.0)
+    }
+
+    /// Same, with the 共鸣 branch's multipliers folded in.  Kept as a separate
+    /// entry point so the dozen call sites that only need the plain version do
+    /// not have to pass two `1.0`s.
+    pub fn apply_scaled(
+        &mut self,
+        element: Element,
+        damage: i32,
+        potency: u8,
+        scale: f32,
+        boss: bool,
+        burn_boost: f32,
+        chill_boost: f32,
+    ) -> bool {
         let scale = scale.max(0.0);
         match element {
             Element::None => false,
@@ -234,7 +311,7 @@ impl Status {
                 // the top: a full burn is worth about 60-80% of one shot, so
                 // the line pays for itself without replacing a second hit.
                 let share = 0.14 + potency as f32 * 0.005;
-                let dps = damage.max(1) as f32 * share;
+                let dps = damage.max(1) as f32 * share * burn_boost.max(0.0);
                 self.burn_dps = self.burn_dps.max(dps);
                 self.burn_t = self.burn_t.max(BURN_TIME * scale);
                 false
@@ -247,7 +324,7 @@ impl Status {
                 if self.freeze > 0.0 {
                     return false;
                 }
-                self.chill += CHILL_PER_HIT * scale;
+                self.chill += CHILL_PER_HIT * scale * chill_boost.max(0.0);
                 if self.chill >= 1.0 {
                     self.chill = 0.0;
                     // A keeper cannot be locked for a full second: the room
@@ -300,11 +377,42 @@ impl Status {
         self.freeze > 0.0
     }
 
+    /// Ice clears the moment it breaks.  The chill bar starts empty too, so a
+    /// shattered body cannot be re-frozen by the very next pellet.
+    pub fn thaw(&mut self) {
+        self.freeze = 0.0;
+        self.chill = 0.0;
+    }
+
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reaction_table_reads_like_the_design() {
+        assert_eq!(react(Element::Thermal, true, false).0, Reaction::Steam);
+        assert_eq!(react(Element::Shock, true, false).0, Reaction::Shatter);
+        assert_eq!(react(Element::Cryo, false, false).0, Reaction::None);
+        assert_eq!(react(Element::Shock, false, true).0, Reaction::Ignite);
+        // Steam must hurt more than a plain shatter, or the frozen+thermal
+        // setup has no payoff over any other element.
+        assert!(react(Element::Thermal, true, false).1 > react(Element::Shock, true, false).1);
+        assert!(react(Element::Thermal, false, false).1 == 1.0);
+    }
+
+    #[test]
+    fn thaw_empties_the_bar() {
+        use crate::elements::{Status, CHILL_PER_HIT};
+        let mut s = Status::default();
+        s.chill = 0.9;
+        s.freeze = 0.5;
+        s.thaw();
+        assert!(!s.frozen());
+        assert_eq!(s.chill, 0.0);
+        assert!(CHILL_PER_HIT > 0.0);
+    }
 
     #[test]
     fn every_theme_has_one_weakness_and_one_ward() {

@@ -1,4 +1,5 @@
 mod actor_frames;
+mod audio;
 mod backgrounds;
 mod boss_frames;
 mod bullets;
@@ -13,6 +14,7 @@ mod portals;
 mod save;
 mod screens;
 mod sprites;
+mod talents;
 mod ui;
 mod ui_atlas;
 mod ui_hud_atlas;
@@ -2592,6 +2594,12 @@ fn main() {
         .unwrap_or(0x9E37_79B9_7F4A_7C15);
     game.reseed_layout(layout_seed);
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--dump-audio") {
+        let dir = args.get(1).map(String::as_str).unwrap_or("audio");
+        audio::dump(dir);
+        return;
+    }
+
     if args.first().map(String::as_str) == Some("--bench") {
         let frames: usize = args
             .get(1)
@@ -2678,6 +2686,24 @@ fn main() {
                     game.save.unlocked = 0b000_0011;
                     game.hero = 5;
                     game.save.echoes = 148;
+                }
+                if scene == "hubtalents" {
+                    // A board that has been walked a few layers, so the shop
+                    // still reads as something in progress instead of a list
+                    // of everything you cannot afford yet.
+                    let mut picks = vec![255u8; talents::BRANCHES * talents::LAYERS];
+                    for layer in 0..7 {
+                        picks[layer] = 2;
+                    }
+                    for layer in 0..4 {
+                        picks[talents::LAYERS + layer] = 0;
+                    }
+                    for layer in 0..2 {
+                        picks[talents::LAYERS * 3 + layer] = 1;
+                    }
+                    game.save.talents = picks;
+                    game.save.echoes = 412;
+                    game.refresh_player();
                 }
                 let panel = match scene {
                     "hubmap" => Panel::Map,
@@ -3656,6 +3682,10 @@ fn main() {
         return;
     }
 
+    // Audio after the window: the device is opened lazily and a machine
+    // without a sound card simply runs silent.
+    audio::init();
+    audio::set_enabled(game.save.sound);
     let mut input = Input::default();
     let started = Instant::now();
     let mut last = started;
@@ -3669,6 +3699,10 @@ fn main() {
         let time = started.elapsed().as_secs_f64();
         let state = read_input(&mut input, time);
         game.update(dt, state);
+        let boss = game.enemies.iter().any(|enemy| enemy.is_boss() && enemy.hp > 0);
+        audio::set_mood(audio::mood_for(game.scene, boss));
+        audio::set_floor(game.node_index);
+        audio::update(dt);
 
         if game.save_dirty {
             if let Err(error) = save::store(&game.save) {
@@ -3689,6 +3723,7 @@ fn main() {
         }
     }
 
+    audio::shutdown();
     unsafe {
         raylib_sys::CloseWindow();
         if let Some(assets) = ASSETS.get() {

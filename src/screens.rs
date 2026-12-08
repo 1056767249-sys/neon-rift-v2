@@ -8,9 +8,10 @@
 use crate::actor_frames::HERO_NAMES;
 use crate::backgrounds;
 use crate::game::{
-    self, Game, Panel, Scene, StationChoice, BOOT_LEN, CHAPTERS, HUB_STATIONS, KIT_COUNT,
+    self, Game, Panel, Scene, BOOT_LEN, CHAPTERS, HUB_STATIONS, KIT_COUNT,
     KIT_STOCK_MAX, LAMP_COUNT, LAMPS, NODE_COUNT, PANEL_SAVE_PAGES,
 };
+use crate::talents;
 use crate::palette::{
     tint, BG, BOSS, CYAN, DARK, GREEN, GRID, MAGENTA, MUTED, ORANGE, PANEL, RED, TEXT, YELLOW,
 };
@@ -845,7 +846,7 @@ fn panel_hint(game: &Game) -> &'static str {
     match game.panel {
         Panel::Map => "P 返回聚集地 · 出发在下方按钮",
         Panel::Roster => "←/→ 换人    A 确认",
-        Panel::Talents => "↑/↓ 选择分支    A 安装",
+        Panel::Talents => "←/→ 换支系    ↑/↓ 选节点    A 安装",
         Panel::Market => "↑/↓ 选择补给    A 购买",
         Panel::Save => match game.panel_page {
             0 => "←/→ 翻页    ↑/↓ 选章",
@@ -1145,65 +1146,146 @@ unsafe fn panel_roster(game: &Game, x: f32, y: f32, w: f32) {
     }
 }
 
+fn branch_color(branch: talents::Branch) -> Color {
+    let (r, g, b) = branch.color();
+    Color::new(r, g, b, 255)
+}
+
 unsafe fn panel_talents(game: &Game, x: f32, y: f32, w: f32) {
+    let board = talents::of(&game.save);
+    let cur = talents::Branch::ALL[game.talent_branch.min(talents::BRANCHES - 1)];
+
+    // 五条支系横排。每条只占一个窄格：名字两字、右侧层数，正好一条读完。
+    let tab_w = 94.0;
+    let gap = 5.0;
+    let start = x + 22.0;
+    for (i, branch) in talents::Branch::ALL.iter().enumerate() {
+        let bx = start + i as f32 * (tab_w + gap);
+        let on = i == game.talent_branch.min(talents::BRANCHES - 1);
+        let c = branch_color(*branch);
+        if on {
+            widgets::slab(bx, y + 72.0, tab_w, 26.0, tint(c, 46));
+            widgets::outline_slab(bx, y + 72.0, tab_w, 26.0, tint(c, 220));
+            fill_rect(bx, y + 72.0, tab_w - widgets::CUT, 2.0, c);
+        } else {
+            widgets::slab(bx, y + 72.0, tab_w, 26.0, tint(DARK, 150));
+            widgets::outline_slab(bx, y + 72.0, tab_w, 26.0, tint(GRID, 185));
+        }
+        let level = board.level(*branch);
+        text(
+            branch.label(),
+            (bx + 7.0) as i32,
+            (y + 80.0) as i32,
+            12,
+            if on { TEXT } else { tint(MUTED, 205) },
+        );
+        widgets::text_right(
+            &format!("{}/{}", level, talents::LAYERS),
+            bx + tab_w - 6.0,
+            y + 80.0,
+            12,
+            if level >= talents::LAYERS {
+                tint(GREEN, 230)
+            } else if on {
+                tint(c, 235)
+            } else {
+                tint(MUTED, 190)
+            },
+        );
+    }
+
+    // 支系的一句话 + 盘上与手头的残响。
+    text(cur.motto(), (x + 24.0) as i32, (y + 104.0) as i32, 12, tint(MUTED, 195));
+    widgets::text_right(
+        &format!("全盘 {}/{}", board.total(), talents::NODE_TOTAL),
+        x + w - 150.0,
+        y + 104.0,
+        12,
+        tint(MUTED, 180),
+    );
     widgets::text_right(
         &format!("残响 {}", game.save.echoes),
         x + w - 24.0,
-        y + 80.0,
+        y + 104.0,
         12,
         GREEN,
     );
-    let rows = [
-        (StationChoice::Vitality, "生命上限", "每级 +1 生命，五级封顶"),
-        (StationChoice::Damage, "伤害", "每级 +1 伤害，五级封顶"),
-        (StationChoice::Dash, "闪避冷却", "每级 -8% 冷却，五级封顶"),
-    ];
-    for (i, (choice, name, desc)) in rows.iter().enumerate() {
-        let ry = y + 100.0 + i as f32 * 64.0;
-        let on = game.panel_cursor == i;
-        if on {
-            widgets::slab(x + 22.0, ry, w - 44.0, 56.0, tint(CYAN, 26));
-            widgets::outline_slab(x + 22.0, ry, w - 44.0, 56.0, tint(CYAN, 210));
-            fill_rect(x + 22.0, ry, w - 44.0 - widgets::CUT, 2.0, CYAN);
-            fill_rect(x + 22.0, ry + 2.0, 2.0, 52.0, tint(CYAN, 120));
-        } else {
-            widgets::slab(x + 22.0, ry, w - 44.0, 56.0, tint(DARK, 150));
-            widgets::outline_slab(x + 22.0, ry, w - 44.0, 56.0, tint(GRID, 195));
-        }
-        text(name, (x + 38.0) as i32, (ry + 9.0) as i32, 12, if on { YELLOW } else { TEXT });
-        text(desc, (x + 38.0) as i32, (ry + 31.0) as i32, 12, tint(MUTED, 200));
 
-        let level = game.upgrade_level(*choice);
-        for k in 0..5u32 {
-            let bx = x + 320.0 + k as f32 * 16.0;
-            let filled = k < level;
-            widgets::meter(
-                bx,
-                ry + 26.0,
-                12.0,
-                8.0,
-                if filled { 1.0 } else { 0.0 },
-                CYAN,
-                tint(GRID, 220),
-            );
+    // 当前层的五张候补。选中一张只是光标，装上才扣残响。
+    let layer = board.offer(cur);
+    let nodes = board.offer_nodes(cur);
+    let cx = x + 24.0;
+    let cw = w - 48.0;
+    for slot in 0..talents::SLOTS {
+        let ry = y + 122.0 + slot as f32 * 44.0;
+        let on = game.panel_cursor == slot && layer.is_some();
+        let node = &nodes[slot];
+        let c = branch_color(cur);
+        match layer {
+            None => {
+                widgets::slab(cx, ry, cw, 40.0, tint(DARK, 120));
+                widgets::outline_slab(cx, ry, cw, 40.0, tint(GRID, 150));
+                text(
+                    "这一支已经通顶",
+                    (cx + 34.0) as i32,
+                    (ry + 15.0) as i32,
+                    12,
+                    tint(MUTED, 170),
+                );
+            }
+            Some(_) => {
+                if on {
+                    widgets::slab(cx, ry, cw, 40.0, tint(c, 30));
+                    widgets::outline_slab(cx, ry, cw, 40.0, tint(c, 215));
+                    fill_rect(cx, ry, 4.0, 40.0, c);
+                    fill_rect(cx + 4.0, ry, cw - 4.0 - widgets::CUT, 1.0, tint(c, 190));
+                } else {
+                    widgets::slab(cx, ry, cw, 40.0, tint(DARK, 150));
+                    widgets::outline_slab(cx, ry, cw, 40.0, tint(GRID, 195));
+                    fill_rect(cx, ry, 3.0, 40.0, tint(c, 130));
+                }
+                // 图标：一个 12 px 的汉字，和名字同色系，比画小图标省地方。
+                text(
+                    node.icon,
+                    (cx + 13.0) as i32,
+                    (ry + 5.0) as i32,
+                    12,
+                    if on { c } else { tint(c, 170) },
+                );
+                text(
+                    node.name,
+                    (cx + 33.0) as i32,
+                    (ry + 5.0) as i32,
+                    12,
+                    if on { YELLOW } else { TEXT },
+                );
+                widgets::text_right(
+                    &format!("{} {}", node.kind.label(), node.value()),
+                    cx + cw - 14.0,
+                    ry + 5.0,
+                    12,
+                    if on { tint(c, 245) } else { tint(c, 205) },
+                );
+                // 第二行：价格在右，技能说明式的"第几层"在左，读起来先贵后深。
+                text(
+                    &format!("第 {} 层", layer.unwrap_or(0) + 1),
+                    (cx + 33.0) as i32,
+                    (ry + 21.0) as i32,
+                    12,
+                    tint(MUTED, 175),
+                );
+                let afford = game.save.echoes >= node.cost;
+                widgets::text_right(
+                    &format!("{} 残响", node.cost),
+                    cx + cw - 14.0,
+                    ry + 21.0,
+                    12,
+                    if afford { GREEN } else { tint(RED, 215) },
+                );
+            }
         }
-        let cost = game.station_cost(*choice);
-        let (label, color) = if cost == u32::MAX {
-            ("已满".to_string(), tint(MUTED, 185))
-        } else if game.save.echoes >= cost {
-            (format!("{} 残响", cost), GREEN)
-        } else {
-            (format!("{} 残响", cost), tint(RED, 220))
-        };
-        widgets::text_right(&label, x + w - 40.0, ry + 9.0, 12, color);
     }
-    text(
-        "永久生效，死亡也不会退回",
-        (x + 24.0) as i32,
-        (y + 316.0) as i32,
-        12,
-        tint(MUTED, 170),
-    );
+
 }
 
 unsafe fn panel_market(game: &Game, x: f32, y: f32, w: f32) {
@@ -1559,25 +1641,30 @@ unsafe fn panel_options(game: &Game, x: f32, y: f32, w: f32) {
             "雨、灰烬与数据流",
         ),
         (
+            "声音",
+            if game.save.sound { "开" } else { "关" }.to_string(),
+            "音效与背景循环",
+        ),
+        (
             "目标帧率",
             format!("{}", game.save.fps),
             "跟随显示器刷新率",
         ),
     ];
     for (i, (label, value, desc)) in rows.iter().enumerate() {
-        let ry = y + 94.0 + i as f32 * 60.0;
+        let ry = y + 94.0 + i as f32 * 52.0;
         let on = game.panel_cursor == i;
         if on {
-            widgets::slab(x + 22.0, ry, w - 44.0, 52.0, tint(CYAN, 24));
-            widgets::outline_slab(x + 22.0, ry, w - 44.0, 52.0, tint(CYAN, 205));
+            widgets::slab(x + 22.0, ry, w - 44.0, 44.0, tint(CYAN, 24));
+            widgets::outline_slab(x + 22.0, ry, w - 44.0, 44.0, tint(CYAN, 205));
             fill_rect(x + 22.0, ry, w - 44.0 - widgets::CUT, 2.0, CYAN);
-            fill_rect(x + 22.0, ry + 2.0, 2.0, 48.0, tint(CYAN, 120));
+            fill_rect(x + 22.0, ry + 2.0, 2.0, 40.0, tint(CYAN, 120));
         } else {
-            widgets::slab(x + 22.0, ry, w - 44.0, 52.0, tint(DARK, 150));
-            widgets::outline_slab(x + 22.0, ry, w - 44.0, 52.0, tint(GRID, 195));
+            widgets::slab(x + 22.0, ry, w - 44.0, 44.0, tint(DARK, 150));
+            widgets::outline_slab(x + 22.0, ry, w - 44.0, 44.0, tint(GRID, 195));
         }
-        text(label, (x + 38.0) as i32, (ry + 8.0) as i32, 12, if on { YELLOW } else { TEXT });
-        text(desc, (x + 38.0) as i32, (ry + 29.0) as i32, 12, tint(MUTED, 195));
-        widgets::text_right(value, x + w - 40.0, ry + 8.0, 12, CYAN);
+        text(label, (x + 38.0) as i32, (ry + 6.0) as i32, 12, if on { YELLOW } else { TEXT });
+        text(desc, (x + 38.0) as i32, (ry + 25.0) as i32, 12, tint(MUTED, 195));
+        widgets::text_right(value, x + w - 40.0, ry + 6.0, 12, CYAN);
     }
 }

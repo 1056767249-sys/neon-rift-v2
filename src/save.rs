@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-pub const SAVE_VERSION: u32 = 2;
+pub const SAVE_VERSION: u32 = 3;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct SaveData {
@@ -29,6 +29,10 @@ pub struct SaveData {
     /// Target frame rate the host applies every time it changes.
     #[serde(default = "default_fps")]
     pub fps: u32,
+    /// Sound on/off.  Kept in the save because a player who plays after dark
+    /// should not have to re-mute the game every launch.
+    #[serde(default = "default_true")]
+    pub sound: bool,
     /// Last character the player picked in the shelter, so the run keeps it.
     #[serde(default)]
     pub hero: usize,
@@ -58,6 +62,11 @@ pub struct SaveData {
     /// moment its condition is met and never goes out; see `LAMPS`.
     #[serde(default)]
     pub lamps: u32,
+    /// 天赋盘: five branches by forty layers, one byte per layer holding the
+    /// slot that was bought (255 = not yet).  The thousand nodes are generated
+    /// from `(branch, layer, slot)`, so this is the whole state.
+    #[serde(default)]
+    pub talents: Vec<u8>,
 }
 
 fn default_true() -> bool {
@@ -87,6 +96,7 @@ impl Default for SaveData {
             shake: true,
             weather: true,
             fps: 60,
+            sound: true,
             hero: 0,
             unlocked: default_unlocked(),
             kit_shield: 0,
@@ -95,6 +105,7 @@ impl Default for SaveData {
             archives: 0,
             endings: 0,
             lamps: 0,
+            talents: Vec::new(),
         }
     }
 }
@@ -120,9 +131,18 @@ pub fn load() -> SaveData {
     let Ok(text) = fs::read_to_string(save_path()) else {
         return SaveData::default();
     };
-    if let Ok(data) = serde_json::from_str::<SaveData>(&text) {
-        if data.version == SAVE_VERSION {
-            return data;
+    if let Ok(mut data) = serde_json::from_str::<SaveData>(&text) {
+        match data.version {
+            // Current.
+            3 => return data,
+            // 0.8.0 wrote a version-2 save: same fields, no 天赋盘 yet, so it
+            // opens with an empty board instead of being thrown away.
+            2 => {
+                data.version = 3;
+                data.talents.clear();
+                return data;
+            }
+            _ => {}
         }
     }
     if let Ok(old) = serde_json::from_str::<LegacySave>(&text) {
@@ -175,6 +195,7 @@ mod tests {
             shake: false,
             weather: false,
             fps: 144,
+            sound: false,
             hero: 3,
             unlocked: 0b001_1011,
             kit_shield: 2,
@@ -183,6 +204,7 @@ mod tests {
             archives: 0b010_1011,
             endings: 0b101,
             lamps: 0b0100_0011,
+            talents: vec![3, 255, 0],
         };
         let text = serde_json::to_string(&save).unwrap();
         let parsed: SaveData = serde_json::from_str(&text).unwrap();
@@ -195,6 +217,7 @@ mod tests {
         let data: SaveData = serde_json::from_str(text).unwrap();
         assert!(data.shake);
         assert!(data.weather);
+        assert!(data.sound);
         assert_eq!(data.fps, 60);
         assert_eq!(data.hero, 0);
         assert_eq!(data.kit_shield + data.kit_coins + data.kit_health, 0);

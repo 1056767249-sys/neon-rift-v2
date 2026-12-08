@@ -4,7 +4,9 @@ use crate::elements::{Affinity, Element, Status, CHAIN_RADIUS, CHAIN_SHARE, CHAI
 use crate::loadout::{Rarity, Roll};
 use crate::particles::{Fx, ParticlePool, WeatherField};
 use crate::platforms::{Material, PlatformSkin};
+use crate::audio::Sfx;
 use crate::save::SaveData;
+use crate::talents;
 
 pub const SCREEN_W: i32 = 640;
 pub const SCREEN_H: i32 = 480;
@@ -714,6 +716,7 @@ pub static WEAPONS: [WeaponSpec; 36] = [
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum StationChoice {
     EnterRift,
     Vitality,
@@ -722,6 +725,7 @@ pub enum StationChoice {
 }
 
 impl StationChoice {
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             StationChoice::EnterRift => "进入裂隙",
@@ -2940,18 +2944,27 @@ impl Player {
     /// character's own row, so a hero's weakness cannot be bought away and a
     /// hero's strength always reads on the roster card.
     fn from_save(save: &SaveData, hero: usize) -> Self {
+        Self::with_bonus(save, hero, talents::of(save).bonus())
+    }
+
+    /// Same, with the board already summed.  `refresh_player` keeps the total
+    /// on `Game` so the combat code can read it per shot without walking a
+    /// thousand nodes every frame.
+    fn with_bonus(save: &SaveData, hero: usize, talent: talents::Bonus) -> Self {
         let spec = hero_spec(hero);
         let mut p = Player::default();
-        p.max_hp = (5 + save.vitality as i32 + spec.hp).max(2);
+        p.max_hp = (5 + save.vitality as i32 + spec.hp + talent.max_hp).max(2);
         p.hp = p.max_hp;
-        p.shield_cap = (6 + spec.shield).max(1)
+        p.shield_cap = (6 + spec.shield + talent.shield_cap).max(1)
             // 行者: the one ending you cannot un-answer.  It leaves a permanent
             // cell of rift energy on the frame, so a walker's runs start one
             // shield wider for good.
             + i32::from(save.endings & ENDING_WALKER != 0);
         p.shield = (2 + spec.shield).min(p.shield_cap);
-        p.damage = 1 + save.damage as i32;
-        p.dash_cd_max = (0.9 * 0.92_f32.powi(save.dash as i32) * spec.dash).max(0.4);
+        p.damage = 1 + save.damage as i32 + talent.damage;
+        p.dash_cd_max = ((0.9 * 0.92_f32.powi(save.dash as i32) * spec.dash)
+            * (1.0 - talent.dash))
+            .max(0.4);
         p
     }
 }
@@ -3948,6 +3961,8 @@ pub struct Game {
     /// Scene to fall back to when the panel closes (title or hub).
     pub panel_origin: Scene,
     pub panel_cursor: usize,
+    /// Which 天赋 branch the board is showing.
+    pub talent_branch: usize,
     /// 档案柜三页：0 = 七章档案，1 = 成就灯牌，2 = 统计与两个操作。
     pub panel_page: usize,
     /// Two-step confirmation for the destructive save action.
@@ -3989,6 +4004,8 @@ pub struct Game {
     /// the old `weapon` field used to hold; everything that only needs the
     /// model reads through it.
     pub gun: Roll,
+    /// 天赋盘 summed once per refresh; the shot resolver reads it per shot.
+    pub bonus: talents::Bonus,
     pub time: f32,
     pub kills: u32,
     pub echoes_gained: u32,
@@ -4136,6 +4153,7 @@ impl Game {
             panel: Panel::None,
             panel_origin: Scene::Title,
             panel_cursor: 0,
+            talent_branch: 0,
             panel_page: 0,
             panel_armed: false,
             hub_focus: 0,
@@ -4148,6 +4166,7 @@ impl Game {
             room_cleared: false,
             gate_open: false,
             player: Player::from_save(&save, save.hero),
+            bonus: talents::of(&save).bonus(),
             enemies: Vec::new(),
             bullets: Vec::new(),
             particles: {
@@ -4573,7 +4592,7 @@ impl Game {
                         kinds.push(pick);
                     }
                 }
-                let luck = self.hero_spec().luck;
+                let luck = self.hero_spec().luck * (1.0 + self.bonus.luck);
                 let depth = self.node_index;
                 let mut picks = [Roll::stock(WeaponKind::Pulse); 3];
                 for (slot, kind) in picks.iter_mut().zip(kinds.iter()) {
@@ -4722,6 +4741,7 @@ impl Game {
         // 区主先开口，再报预兆：这一层是谁的地盘，比规则先要到。
         self.boss_line = CHAPTERS[floor].taunt;
         self.boss_line_t = BOSS_LINE_TIME;
+        crate::audio::play(Sfx::Roar);
         self.toast = format!(
             "{} · {}   预兆 {} · {}",
             CHAPTERS[floor].keeper,
@@ -5011,7 +5031,7 @@ impl Game {
         self.gun = Roll::generate_at_least(
             pool[index],
             self.node_index,
-            self.hero_spec().luck,
+            self.hero_spec().luck * (1.0 + self.bonus.luck),
             seed,
             Rarity::Tuned,
         );
@@ -5201,7 +5221,8 @@ pub fn start_wave(&mut self) {
         // The run always wears the saved pick, even if the roster cursor was
         // left on a character that was never confirmed.
         self.hero = self.save.hero;
-        self.player = Player::from_save(&self.save, self.hero);
+        self.bonus = talents::of(&self.save).bonus();
+        self.player = Player::with_bonus(&self.save, self.hero, self.bonus);
         // The run opens on a plain service pistol; everything better is found.
         self.gun = Roll::stock(WeaponKind::Pulse);
         self.kills = 0;
@@ -5380,7 +5401,7 @@ pub fn start_wave(&mut self) {
             Panel::None => 0,
             Panel::Map => 1,
             Panel::Roster => 1,
-            Panel::Talents => 3,
+            Panel::Talents => talents::SLOTS,
             Panel::Market => KIT_COUNT,
             // 档案柜三页：七章档案、八盏灯牌、统计与两个操作。
             Panel::Save => match self.panel_page {
@@ -5388,7 +5409,7 @@ pub fn start_wave(&mut self) {
                 1 => LAMP_COUNT,
                 _ => 2,
             },
-            Panel::Options => 4,
+            Panel::Options => 5,
         }
     }
 
@@ -5403,11 +5424,13 @@ pub fn start_wave(&mut self) {
         if input.up_pressed {
             self.panel_cursor = (self.panel_cursor + rows - 1) % rows;
             self.panel_armed = false;
+            crate::audio::play(Sfx::UiMove);
             self.fx_burst(Fx::Sweep, 320.0, 240.0, 5);
         }
         if input.down_pressed {
             self.panel_cursor = (self.panel_cursor + 1) % rows;
             self.panel_armed = false;
+            crate::audio::play(Sfx::UiMove);
             self.fx_burst(Fx::Sweep, 320.0, 240.0, 5);
         }
 
@@ -5448,13 +5471,19 @@ pub fn start_wave(&mut self) {
                 }
             }
             Panel::Talents => {
+                if input.left_pressed {
+                    self.talent_branch =
+                        (self.talent_branch + talents::BRANCHES - 1) % talents::BRANCHES;
+                    self.panel_cursor = 0;
+                    self.fx_burst(Fx::Sweep, 320.0, 260.0, 5);
+                }
+                if input.right_pressed {
+                    self.talent_branch = (self.talent_branch + 1) % talents::BRANCHES;
+                    self.panel_cursor = 0;
+                    self.fx_burst(Fx::Sweep, 320.0, 260.0, 5);
+                }
                 if input.confirm {
-                    let branch = [
-                        StationChoice::Vitality,
-                        StationChoice::Damage,
-                        StationChoice::Dash,
-                    ][self.panel_cursor.min(2)];
-                    self.buy_upgrade(branch);
+                    self.buy_talent(talents::Branch::ALL[self.talent_branch], self.panel_cursor);
                 }
             }
             Panel::Market => {
@@ -5501,12 +5530,53 @@ pub fn start_wave(&mut self) {
             0 => self.toggle_fx(),
             1 => self.toggle_shake(),
             2 => self.toggle_weather(),
+            3 => self.toggle_sound(),
             _ => self.cycle_fps(),
         }
     }
 
     /// Spend echoes on a permanent branch.  Kept public so the talent board
     /// and the old upgrade path read the same rules.
+    /// Install the node under the cursor.  The board is rebuilt from the save
+    /// every time, so a stale `Game` copy can never overwrite a purchase.
+    pub fn buy_talent(&mut self, branch: talents::Branch, slot: usize) {
+        let mut board = talents::of(&self.save);
+        let Some(layer) = board.offer(branch) else {
+            self.toast = format!("{} 已通到顶", branch.label());
+            self.toast_timer = 2.0;
+            return;
+        };
+        let picked = talents::node(branch, layer, slot);
+        if self.save.echoes < picked.cost {
+            self.toast = format!(
+                "残响不足 · {} 还差 {}",
+                picked.name,
+                picked.cost - self.save.echoes
+            );
+            self.toast_timer = 2.0;
+            crate::audio::play(Sfx::Deny);
+            return;
+        }
+        board.install(branch, slot);
+        self.save.echoes -= picked.cost;
+        self.save.talents = board.as_slice().to_vec();
+        self.save_dirty = true;
+        self.refresh_player();
+        crate::audio::play(Sfx::Buy);
+        self.toast = format!(
+            "{} {} {} · 第 {} 层",
+            branch.label(),
+            picked.name,
+            picked.value(),
+            layer + 1
+        );
+        self.toast_timer = 2.6;
+        self.fx_burst(Fx::Victory, 320.0, 240.0, 10);
+    }
+
+    /// 旧的三条直线（生命 / 伤害 / 闪避）已经由天赋盘取代，界面上没有入口
+    /// 了；函数留着是因为旧存档里那三级仍然生效，回归测试也还在按它买。
+    #[allow(dead_code)]
     pub fn buy_upgrade(&mut self, choice: StationChoice) -> bool {
         if choice == StationChoice::EnterRift {
             return false;
@@ -5598,7 +5668,8 @@ pub fn start_wave(&mut self) {
     /// Rebuild the player from the save file.  The shelter shows the run's
     /// real numbers, so a purchase (or a wipe) must be visible before 出发.
     pub fn refresh_player(&mut self) {
-        self.player = Player::from_save(&self.save, self.hero);
+        self.bonus = talents::of(&self.save).bonus();
+        self.player = Player::with_bonus(&self.save, self.hero, self.bonus);
     }
 
     pub fn toggle_shake(&mut self) {
@@ -5608,6 +5679,21 @@ pub fn start_wave(&mut self) {
             "屏幕震动 · 开".into()
         } else {
             "屏幕震动 · 关".into()
+        };
+        self.toast_timer = 1.6;
+    }
+
+    pub fn toggle_sound(&mut self) {
+        self.save.sound = !self.save.sound;
+        self.save_dirty = true;
+        crate::audio::set_enabled(self.save.sound);
+        if self.save.sound {
+            crate::audio::play(Sfx::UiConfirm);
+        }
+        self.toast = if self.save.sound {
+            "声音 · 开".into()
+        } else {
+            "声音 · 关".into()
         };
         self.toast_timer = 1.6;
     }
@@ -5680,9 +5766,13 @@ pub fn start_wave(&mut self) {
         self.fx_burst(Fx::PickupLine, 320.0, 220.0, 16);
     }
 
-    /// Total installed talent tiers, shown on the save board.
+    /// Total installed talent tiers, shown on the save board: the old three
+    /// lines plus every layer of the 天赋盘.
     pub fn talent_tiers(&self) -> u32 {
-        self.save.vitality + self.save.damage + self.save.dash
+        self.save.vitality
+            + self.save.damage
+            + self.save.dash
+            + talents::of(&self.save).total()
     }
 
     /// Wipe meta progress.  The run itself is untouched, so this can only be
@@ -5911,6 +6001,7 @@ pub fn start_wave(&mut self) {
         }
     }
 
+    #[allow(dead_code)]
     pub fn upgrade_level(&self, choice: StationChoice) -> u32 {
         match choice {
             StationChoice::EnterRift => 0,
@@ -5920,6 +6011,7 @@ pub fn start_wave(&mut self) {
         }
     }
 
+    #[allow(dead_code)]
     pub fn station_cost(&self, choice: StationChoice) -> u32 {
         if choice == StationChoice::EnterRift {
             return 0;
@@ -5979,6 +6071,7 @@ pub fn start_wave(&mut self) {
 
         if input.dash && p.dash_cd <= 0.0 {
             p.dash_time = 0.18;
+            crate::audio::play(Sfx::Dash);
             let sprint_tier = self.family_tier(BoonFamily::Sprint);
             p.dash_cd = if sprint_tier >= 1 {
                 p.dash_cd_max * 0.75
@@ -6023,6 +6116,7 @@ pub fn start_wave(&mut self) {
             let sprint = (1.0 + 0.15 * self.boon_family(BoonFamily::Sprint))
                 * WeatherField::speed_scale(self.room_index)
                 * spec.speed
+                * (1.0 + self.bonus.speed)
                 * if self.haste_t > 0.0 { 1.40 } else { 1.0 };
             // Ease into the target speed instead of snapping to it.  A body
             // that reaches full pace on the first frame and stops dead on the
@@ -6324,7 +6418,9 @@ pub fn start_wave(&mut self) {
     /// Shots per second of a given gun, 伺服击发 included.  Floored at one
     /// decimal in the card so two near-identical guns still compare.
     pub fn roll_rate(&self, roll: &Roll) -> i32 {
-        let cd = (roll.kind.spec().cooldown * roll.cooldown_mult()).max(0.01);
+        let cd = ((roll.kind.spec().cooldown * roll.cooldown_mult())
+            / (1.0 + self.bonus.rate))
+            .max(0.01);
         (1.0 / cd).round() as i32
     }
 
@@ -6362,10 +6458,16 @@ pub fn start_wave(&mut self) {
         // 校准瞄具 adds flat points on top of the family's rate, so a gun can
         // crit on a build that never invested in 暴击.
         let crit_bonus = gun.crit_bonus();
-        let crit_chance = (0.12 * crit_points + if crit_tier >= 1 { 0.08 } else { 0.0 } + crit_bonus)
+        let crit_chance = (0.12 * crit_points
+            + if crit_tier >= 1 { 0.08 } else { 0.0 }
+            + crit_bonus
+            + self.bonus.crit)
             .clamp(0.0, 0.95);
-        let crit = (crit_points > 0.0 || crit_bonus > 0.0) && self.next_rand() < crit_chance;
-        let crit_mult = if crit_tier >= 2 { 2.5 } else { 2.0 };
+        let crit = (crit_points > 0.0 || crit_bonus > 0.0 || self.bonus.crit > 0.0)
+            && self.next_rand() < crit_chance;
+        // 致命收割 sets the base, the 天赋盘 adds on top of it so a deep build
+        // can push crits past 2.5x without needing the tier.
+        let crit_mult = (if crit_tier >= 2 { 2.5 } else { 2.0 }) + self.bonus.crit_mult;
         // The three hero windows all read as a multiplier on the shot, so a
         // buffed round and a normal round share every other rule.
         let mut window = 1.0;
@@ -6438,10 +6540,18 @@ pub fn start_wave(&mut self) {
         } else {
             // 伺服击发 runs the action faster on top of whatever the build
             // already does; the same 0.05 s floor keeps it from stalling.
-            (weapon.cooldown() * rapid * overclock * gun.cooldown_mult()).max(0.05)
+            (weapon.cooldown() * rapid * overclock * gun.cooldown_mult()
+                / (1.0 + self.bonus.rate))
+            .max(0.05)
         };
         self.player.recoil = 1.0;
         self.player.attack_time = 0.22;
+        // Slow guns get the low, heavy shot; the fast ones a short click.
+        crate::audio::play(if weapon.cooldown() >= 0.28 {
+            Sfx::ShootHeavy
+        } else {
+            Sfx::Shoot
+        });
         self.fx_burst(
             if crit { Fx::Glitch } else { Fx::Pulse },
             muzzle_x,
@@ -6928,6 +7038,34 @@ pub fn start_wave(&mut self) {
         let x = fallen.rect.x + fallen.rect.w / 2.0;
         let y = fallen.rect.y + fallen.rect.h / 2.0;
         self.fx_burst(Fx::Burst, x, y, 14);
+        crate::audio::play(if fallen.is_boss() { Sfx::Death } else { Sfx::Kill });
+        // 烧着的尸体把火递给最近的一具：灼热因此不只是"对单体更多伤害"，
+        // 在一群挤在一起的小怪里，它会自己走一圈。
+        if fallen.status.burn_t > 0.0 {
+            let spread = fallen.status.burn_dps * crate::elements::BURN_SPREAD_SHARE;
+            let mut best: Option<(usize, f32)> = None;
+            for (i, other) in self.enemies.iter().enumerate() {
+                if other.hp <= 0 {
+                    continue;
+                }
+                let d = (other.rect.x - fallen.rect.x).powi(2)
+                    + (other.rect.y - fallen.rect.y).powi(2);
+                if d > (crate::elements::CHAIN_RADIUS * 1.4).powi(2) {
+                    continue;
+                }
+                if best.map_or(true, |(_, bd)| d < bd) {
+                    best = Some((i, d));
+                }
+            }
+            if let Some((i, _)) = best {
+                let target = &mut self.enemies[i];
+                target.status.burn_dps = target.status.burn_dps.max(spread);
+                target.status.burn_t = target.status.burn_t.max(crate::elements::BURN_SPREAD_TIME);
+                let tx = target.rect.x + target.rect.w * 0.5;
+                let ty = target.rect.y + target.rect.h * 0.5;
+                self.fx_burst(Fx::Scorch, tx, ty, 5);
+            }
+        }
         self.register_kill(x, y, fallen.elite, fallen.affix);
         match fallen.affix {
             Some(EliteAffix::Split) => {
@@ -7247,6 +7385,8 @@ pub fn start_wave(&mut self) {
         let mut hits: Vec<(usize, i32, Element, u8)> = Vec::new();
         // 弧光 seeds: where the arc starts, what it carries, what it came from.
         let mut arcs: Vec<(f32, f32, i32, usize)> = Vec::new();
+        // (被打碎冰壳的那具, 溅出去的伤害)：等整轮命中处理完再找周围的身体。
+        let mut splashes: Vec<(usize, i32)> = Vec::new();
         let mut bursts: Vec<(f32, f32, usize, Fx)> = Vec::new();
         let mut killed: Vec<Enemy> = Vec::new();
         let mut conduction: Vec<(f32, f32)> = Vec::new();
@@ -7357,30 +7497,72 @@ pub fn start_wave(&mut self) {
             }
         }
 
+        // 共鸣 branch: read once, outside the borrow of `enemies`.
+        let burn_boost = 1.0 + self.bonus.burn;
+        let chill_boost = 1.0 + self.bonus.chill;
         for (index, damage, element, potency) in hits {
             let enemy = &mut self.enemies[index];
             if enemy.hp <= 0 {
                 continue;
             }
             let affinity = enemy.affinity();
-            enemy.take_hit(damage);
+            // 元素反应在伤害落地前读一次状态：冻住的身体是脆的，烧着的身体
+            // 怕电。反应只改这一下的倍率，状态照常往上叠。
+            let (reaction, mult) = crate::elements::react(
+                element,
+                enemy.status.frozen(),
+                enemy.status.burn_t > 0.0,
+            );
+            let dealt = ((damage as f32) * mult).round() as i32;
+            enemy.take_hit(dealt.max(1));
             enemy.hit_flash = 0.08;
+            crate::audio::play(if enemy.is_boss() || enemy.elite {
+                Sfx::HitArmor
+            } else {
+                Sfx::Hit
+            });
+            if reaction != crate::elements::Reaction::None {
+                let ex = enemy.rect.x + enemy.rect.w * 0.5;
+                let ey = enemy.rect.y + enemy.rect.h * 0.5;
+                if reaction.thaws() {
+                    enemy.status.thaw();
+                    splashes.push((index, ((dealt as f32) * reaction.splash()).round() as i32));
+                }
+                let (count, fx, sound) = match reaction {
+                    crate::elements::Reaction::Shatter => (10, Fx::Hail, Sfx::Shatter),
+                    crate::elements::Reaction::Steam => (16, Fx::Ash, Sfx::Steam),
+                    _ => (8, Fx::Scorch, Sfx::Arc),
+                };
+                crate::audio::play(sound);
+                bursts.push((ex, ey, count, fx));
+            }
             // 元素装药 lands after the damage: a body that dies to the shot
             // never animates a status it did not live to feel.
             if !element.is_none() && enemy.hp > 0 {
                 let scale = affinity.status_scale(element);
                 let ex = enemy.rect.x + enemy.rect.w * 0.5;
                 let ey = enemy.rect.y + enemy.rect.h * 0.5;
-                if enemy.status.apply(element, damage, potency, scale, enemy.is_boss()) {
+                if enemy.status.apply_scaled(
+                    element,
+                    damage,
+                    potency,
+                    scale,
+                    enemy.is_boss(),
+                    burn_boost,
+                    chill_boost,
+                ) {
                     bursts.push((ex, ey, 12, Fx::Hail));
+                    crate::audio::play(Sfx::Freeze);
                 }
                 if element == Element::Thermal {
                     bursts.push((ex, ey, 3, Fx::Scorch));
+                    crate::audio::play(Sfx::Burn);
                 }
                 if element == Element::Shock {
                     // The trigger is pushed back before the arc jumps, so a
                     // shocked body visibly holds its fire for a beat.
                     enemy.fire_timer = enemy.fire_timer.max(0.5 * scale);
+                    crate::audio::play(Sfx::Arc);
                     if !affinity.grounded(element) {
                         arcs.push((ex, ey, damage, index));
                     }
@@ -7412,6 +7594,36 @@ pub fn start_wave(&mut self) {
         // 弧光: one arc per shocked body, to the two nearest neighbours.  The
         // body that took the shot is skipped and a warded neighbour grounds
         // the arc, which is the one reason the card's 被抗 tag matters.
+        // 碎冰与蒸汽：碎屑打到冰壳周围的身体上。半径比弧光短，所以这是
+        // "先打成堆、再冻住"的奖励，而不是又一条清屏线。
+        for (source, amount) in splashes {
+            if amount <= 0 {
+                continue;
+            }
+            let (sx, sy) = {
+                let body = &self.enemies[source];
+                (
+                    body.rect.x + body.rect.w * 0.5,
+                    body.rect.y + body.rect.h * 0.5,
+                )
+            };
+            for (i, other) in self.enemies.iter_mut().enumerate() {
+                if i == source || other.hp <= 0 {
+                    continue;
+                }
+                let ox = other.rect.x + other.rect.w * 0.5;
+                let oy = other.rect.y + other.rect.h * 0.5;
+                if (ox - sx).powi(2) + (oy - sy).powi(2) > (CHAIN_RADIUS * 0.6).powi(2) {
+                    continue;
+                }
+                let scaled =
+                    (amount as f32 * other.affinity().damage(Element::None)).round() as i32;
+                other.take_hit(scaled.max(1));
+                other.hit_flash = 0.08;
+                bursts.push((ox, oy, 4, Fx::Hail));
+            }
+        }
+
         for (x, y, damage, source) in arcs {
             let mut near: Vec<(usize, f32)> = self
                 .enemies
@@ -7430,7 +7642,8 @@ pub fn start_wave(&mut self) {
                 })
                 .collect();
             near.sort_by(|a, b| a.1.total_cmp(&b.1));
-            for (index, _) in near.into_iter().take(CHAIN_TARGETS) {
+            let chain_targets = CHAIN_TARGETS + self.bonus.chain.max(0) as usize;
+            for (index, _) in near.into_iter().take(chain_targets) {
                 let target = &mut self.enemies[index];
                 if target.hp <= 0 || target.affinity().grounded(Element::Shock) {
                     continue;
@@ -7511,6 +7724,11 @@ pub fn start_wave(&mut self) {
     }
 
     fn apply_drop(&mut self, kind: DropKind, x: f32, y: f32) {
+        crate::audio::play(if kind == DropKind::Shard {
+            Sfx::Coin
+        } else {
+            Sfx::Pickup
+        });
         match kind {
             DropKind::Pad => {
                 self.player.skill_cd = 0.0;
@@ -7694,6 +7912,7 @@ pub fn start_wave(&mut self) {
             self.shake = self.shake.max(6.0);
         } else {
             self.player.hp -= amount;
+            crate::audio::play(Sfx::Hurt);
             self.no_hit = false;
             self.trial_hit_taken = true;
             self.shake = self.shake.max(9.0);
@@ -7765,7 +7984,9 @@ pub fn start_wave(&mut self) {
             return;
         }
         self.cleared = cleared;
-        self.echoes_gained = self.pending_echoes() + if cleared { 20 } else { 0 };
+        crate::audio::play(if cleared { Sfx::Clear } else { Sfx::Death });
+        let raw = self.pending_echoes() + if cleared { 20 } else { 0 };
+        self.echoes_gained = (raw as f32 * (1.0 + self.bonus.echo)).round() as u32;
         self.save.echoes += self.echoes_gained;
         self.save.runs += 1;
         self.save.best_room = self.save.best_room.max(self.rooms_cleared as u32);
