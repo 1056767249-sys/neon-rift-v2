@@ -112,31 +112,45 @@ pub fn room_accent(room: usize) -> Color {
 /// Textures for every painted room.
 pub struct BackgroundBank {
     sheets: [Texture2D; BG_COUNT],
+    /// Horizontally flipped copies.  A negative destination width does not
+    /// mirror reliably in raylib 6, so the flip is baked into a second texture.
+    mirrors: [Texture2D; BG_COUNT],
 }
 
 impl BackgroundBank {
     pub unsafe fn load() -> Self {
-        let mut sheets = [Texture2D {
+        let blank = Texture2D {
             id: 0,
             width: 0,
             height: 0,
             mipmaps: 0,
             format: 0,
-        }; BG_COUNT];
-        for (index, slot) in sheets.iter_mut().enumerate() {
-            *slot = load_png(BG_PNGS[index]);
+        };
+        let mut sheets = [blank; BG_COUNT];
+        let mut mirrors = [blank; BG_COUNT];
+        for index in 0..BG_COUNT {
+            sheets[index] = load_png(BG_PNGS[index]);
+            mirrors[index] = load_flipped_png(BG_PNGS[index]);
         }
-        Self { sheets }
+        Self { sheets, mirrors }
     }
 
     pub unsafe fn unload(&self) {
         for sheet in self.sheets.iter().copied() {
             raylib_sys::UnloadTexture(sheet);
         }
+        for sheet in self.mirrors.iter().copied() {
+            raylib_sys::UnloadTexture(sheet);
+        }
     }
 
     fn sheet(&self, room: usize) -> Texture2D {
-        self.sheets[room % BG_COUNT]
+        let index = room % BG_COUNT;
+        if room / BG_COUNT % 2 == 1 {
+            self.mirrors[index]
+        } else {
+            self.sheets[index]
+        }
     }
 }
 
@@ -147,6 +161,23 @@ unsafe fn load_png(bytes: &[u8]) -> Texture2D {
         bytes.as_ptr(),
         bytes.len() as std::ffi::c_int,
     );
+    let texture = raylib_sys::LoadTextureFromImage(image);
+    raylib_sys::UnloadImage(image);
+    raylib_sys::SetTextureFilter(
+        texture,
+        raylib_sys::TextureFilter::TEXTURE_FILTER_POINT as i32,
+    );
+    texture
+}
+
+unsafe fn load_flipped_png(bytes: &[u8]) -> Texture2D {
+    let kind = std::ffi::CString::new(".png").unwrap();
+    let mut image = raylib_sys::LoadImageFromMemory(
+        kind.as_ptr(),
+        bytes.as_ptr(),
+        bytes.len() as std::ffi::c_int,
+    );
+    raylib_sys::ImageFlipHorizontal(&mut image);
     let texture = raylib_sys::LoadTextureFromImage(image);
     raylib_sys::UnloadImage(image);
     raylib_sys::SetTextureFilter(
@@ -175,12 +206,22 @@ fn tint(c: Color, a: u8) -> Color {
 /// breathe keeps it from looking like a still photo.
 pub unsafe fn draw_sheet(bank: &BackgroundBank, room: usize, time: f32) {
     let sheet = bank.sheet(room);
-    // Two pixels of drift, one pixel per second in each direction: enough to
-    // feel alive, too little to reveal the edges of the painting.
+    let variant = room / BG_COUNT;
     let drift = ((time * 0.9).sin() * 1.2).round() as f32;
     let breathe = 1.0 + (time * 0.35).sin() * 0.004;
     let w = SCREEN_W as f32 * breathe;
     let h = SCREEN_H as f32 * breathe;
+    // Variants of one painting need to read as different rooms.  A per-variant
+    // colour grade costs no extra texture, and flipping every other variant
+    // moves every landmark to the other side of the screen.  raylib accepts a
+    // negative destination width for the mirror.
+    let grade = match variant % 4 {
+        0 => (255, 255, 255), // the original painting
+        1 => (208, 226, 255), // cold, moonlit
+        2 => (255, 214, 186), // warm, sodium-lit
+        _ => (186, 192, 232), // dim, late shift
+    };
+    let dx = (SCREEN_W as f32 - w) * 0.5;
     DrawTexturePro(
         sheet,
         Rectangle {
@@ -190,7 +231,7 @@ pub unsafe fn draw_sheet(bank: &BackgroundBank, room: usize, time: f32) {
             height: SCREEN_H as f32,
         },
         Rectangle {
-            x: (SCREEN_W as f32 - w) * 0.5,
+            x: dx,
             y: (SCREEN_H as f32 - h) * 0.5 + drift,
             width: w,
             height: h,
@@ -198,9 +239,9 @@ pub unsafe fn draw_sheet(bank: &BackgroundBank, room: usize, time: f32) {
         Vector2 { x: 0.0, y: 0.0 },
         0.0,
         Color {
-            r: 255,
-            g: 255,
-            b: 255,
+            r: grade.0,
+            g: grade.1,
+            b: grade.2,
             a: 255,
         },
     );

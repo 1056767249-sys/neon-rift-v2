@@ -1,3 +1,4 @@
+use crate::backgrounds::BG_COUNT;
 use crate::actor_frames::{ACTOR_SCALE, HERO_COUNT, HERO_NAMES};
 use crate::boss_frames::{BossSheet, BOSS_COUNT, BOSS_SHEETS};
 use crate::platforms::{Material, PlatformSkin};
@@ -7,7 +8,7 @@ pub const SCREEN_W: i32 = 640;
 pub const SCREEN_H: i32 = 480;
 pub const MAX_BULLETS: usize = 260;
 pub const MAX_PARTICLES: usize = 260;
-pub const ROOM_COUNT: usize = 7;
+pub const ROOM_COUNT: usize = 24;
 /// How many combat rooms a single run can clear at most: three fixed
 /// fights, three gamble slots and the boss.  This is what the station's
 /// "best" readout counts, so it is separate from the room count.
@@ -2170,7 +2171,7 @@ struct RoomDef {
     drops: Vec<(DropKind, f32, f32)>,
 }
 
-fn room_def(index: usize) -> RoomDef {
+fn base_room_def(index: usize) -> RoomDef {
     match index {
         0 => RoomDef {
             name: "霓虹街道",
@@ -2369,6 +2370,64 @@ fn room_def(index: usize) -> RoomDef {
     }
 }
 
+/// Twenty-four named rooms built from seven painted themes.  Variants reuse
+/// the theme's bestiary and weapon pool, but move the platforms and the loot
+/// around, so learning one layout does not solve another room.
+/// Twenty-four rooms over seven themes: the first three themes get a fourth
+/// variant, the rest get three.  Keep the count in one place so rolling and
+/// resolving a variant can never disagree.
+pub const fn variants_of(theme: usize) -> usize {
+    (ROOM_COUNT - 1 - theme) / BG_COUNT + 1
+}
+
+pub const ROOM_NAMES: [&str; ROOM_COUNT] = [
+    "霓虹街道", "崩塌晶格", "熔核圣坛", "静谧墓园", "雷暴港区", "漩涡回廊", "废弃站台",
+    "雨夜天桥", "晶体回廊", "熔渣通道", "骨碑林", "集装箱场", "数据洪流", "末班列车",
+    "广告塔底", "碎晶穹顶", "火种祭坛", "无名墓道", "雨夜码头", "光纤迷宫", "信号塔下",
+    "霓虹后巷", "晶脉深井", "熔炉腹地",
+];
+
+fn room_def(index: usize) -> RoomDef {
+    let index = index.min(ROOM_COUNT - 1);
+    let theme = index % BG_COUNT;
+    let variant = index / BG_COUNT;
+    let base = base_room_def(theme);
+    if variant == 0 {
+        return base;
+    }
+    // Slide a variant's platforms sideways and swap their heights.  The floor
+    // stays put; only the stepping stones change, so a route is new without
+    // ever putting a ledge out of reach.
+    let shift = ((variant * 37 + theme * 19) % 61) as f32 - 30.0;
+    let mut platforms = base.platforms;
+    for (i, rect) in platforms.iter_mut().enumerate() {
+        if i == 0 {
+            continue;
+        }
+        let flip = (i + variant) % 2 == 0;
+        rect.x = (rect.x + if flip { shift } else { -shift }).clamp(24.0, 520.0);
+        rect.y -= ((variant as f32 - 1.0) * 8.0) * (1.0 + i as f32 * 0.25);
+        rect.y = rect.y.clamp(272.0, 360.0);
+    }
+    // Loot follows its ledge: same side, nudged by a variant-dependent amount.
+    let drops = base
+        .drops
+        .into_iter()
+        .map(|(kind, x, y)| {
+            let dx = ((x as usize + variant * 23 + theme * 11) % 47) as f32 - 23.0;
+            (kind, (x + dx).clamp(24.0, 600.0), y)
+        })
+        .collect();
+    RoomDef {
+        name: ROOM_NAMES[index],
+        platforms,
+        cast: base.cast,
+        weapon_pool: base.weapon_pool,
+        pickup_spots: base.pickup_spots,
+        drops,
+    }
+}
+
 pub struct Game {
     pub scene: Scene,
     pub paused_from: Scene,
@@ -2422,6 +2481,9 @@ pub struct Game {
     /// overwritten when the player picks one at the gate.
     pub route: [NodeKind; NODE_COUNT],
     pub route_chosen: [bool; NODE_COUNT],
+    /// Which variant of each slot's theme this run visits.  Seven slots stay
+    /// seven fights, but the rooms they land in are drawn from the full pool.
+    pub room_variants: [usize; NODE_COUNT],
     /// Which card the fork screen is pointing at.
     pub route_cursor: usize,
     /// Data coins earned this run; wiped with the rest of the build.
@@ -2487,6 +2549,7 @@ impl Game {
             boss_variant: 0,
             route: initial_route(),
             route_chosen: [false; NODE_COUNT],
+            room_variants: [0; NODE_COUNT],
             route_cursor: 0,
             coins: 0,
             coins_earned: 0,
@@ -2615,7 +2678,9 @@ impl Game {
         let kind = self.route[index];
         self.node_index = index;
         self.node_kind = kind;
-        self.load_room(slot.room, kind.is_combat());
+        let variant = self.room_variants[index];
+        let room = slot.room + variant * BG_COUNT;
+        self.load_room(room, kind.is_combat());
         match kind {
             NodeKind::Combat => {
                 self.wave_total =
@@ -2943,6 +3008,13 @@ impl Game {
         self.boss = BossKind::ALL[(self.next_rand() * BOSS_COUNT as f32) as usize % BOSS_COUNT];
         self.boss_variant =
             ((self.next_rand() * BOSS_VARIANT_COUNT as f32) as u32) % BOSS_VARIANT_COUNT;
+        // Each slot keeps its theme (so the route still reads the same city)
+        // but rolls an independent variant, spreading a run across the pool.
+        for (slot, def) in ROUTE_SLOTS.iter().enumerate() {
+            let count = variants_of(def.room);
+            self.room_variants[slot] =
+                (self.next_rand() * count as f32) as usize % count;
+        }
         self.load_node(0);
     }
 
@@ -4216,20 +4288,44 @@ mod tests {
     }
 
     #[test]
-    fn the_route_visits_every_painted_room() {
-        let mut seen = [false; ROOM_COUNT];
+    fn the_route_visits_every_painted_theme() {
+        // The seven slots keep one slot per theme, so a run still reads as a
+        // walk through the whole city.
+        let mut seen = [false; BG_COUNT];
         for slot in ROUTE_SLOTS {
             seen[slot.room] = true;
         }
         for (room, hit) in seen.iter().enumerate() {
-            assert!(hit, "room {} never appears on the route", room);
+            assert!(hit, "theme {} never appears on the route", room);
         }
-        // Every room needs a name, a floor and a bestiary.
+        // Every room in the pool needs its own name, floor and bestiary.
+        let mut names = std::collections::HashSet::new();
         for room in 0..ROOM_COUNT {
             let def = room_def(room);
             assert!(!def.name.is_empty());
+            assert!(names.insert(def.name), "duplicate room name {}", def.name);
             assert!(!def.platforms.is_empty());
             assert!(!def.cast.is_empty());
+        }
+        assert_eq!(names.len(), ROOM_COUNT);
+    }
+
+    #[test]
+    fn route_variants_spread_across_the_room_pool() {
+        let mut game = Game::new(SaveData::default());
+        let mut seen = [false; ROOM_COUNT];
+        for _ in 0..80 {
+            game.start_run();
+            for (slot, variant) in game.room_variants.iter().enumerate() {
+                let theme = ROUTE_SLOTS[slot].room;
+                assert!(*variant < variants_of(theme));
+                let room = theme + variant * BG_COUNT;
+                assert!(room < ROOM_COUNT);
+                seen[room] = true;
+            }
+        }
+        for (room, hit) in seen.iter().enumerate() {
+            assert!(*hit, "variant room {} is unreachable", room);
         }
     }
 
@@ -4237,19 +4333,26 @@ mod tests {
     fn every_room_gets_its_own_material_and_a_mixed_set_of_shapes() {
         // Each room owns one material, and that material offers at least
         // three shapes, so no two visits to a room look the same.
-        for room in 0..ROOM_COUNT {
-            let material = Material::of_room(room);
+        // Each theme owns one material; four variants of that theme share it.
+        for theme in 0..BG_COUNT {
+            let material = Material::of_room(theme);
             let shapes = material.shapes();
-            assert!(shapes.len() >= 3, "room {room} has too few platform shapes");
-            // The material must belong to this room alone.
-            for other in 0..ROOM_COUNT {
-                if other != room {
+            assert!(shapes.len() >= 3, "theme {theme} has too few platform shapes");
+            for other in 0..BG_COUNT {
+                if other != theme {
                     assert_ne!(
                         Material::of_room(other),
                         material,
-                        "rooms {room} and {other} share a material"
+                        "themes {theme} and {other} share a material"
                     );
                 }
+            }
+            for variant in 0..variants_of(theme) {
+                assert_eq!(
+                    Material::of_room(theme + variant * BG_COUNT),
+                    material,
+                    "variant lost its theme's material"
+                );
             }
         }
         // Loading a room dresses every platform in that room's material and

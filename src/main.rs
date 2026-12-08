@@ -1788,6 +1788,16 @@ fn main() {
                 game.start_run();
                 game.preview_room(6);
             }
+            // r0 .. r23: capture any room in the pool by index, for checking
+            // the painted variants and their weather layers.
+            other if other.starts_with('r')
+                && other.len() > 1
+                && other[1..].parse::<usize>().is_ok() =>
+            {
+                let index = other[1..].parse::<usize>().unwrap_or(0);
+                game.start_run();
+                game.preview_room(index);
+            }
             other if other.starts_with("weather") => {
                 // One frame per room, advanced to a moment where that room's
                 // weather layer is doing something.

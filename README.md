@@ -7,7 +7,7 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
 ## Scope
 
 - Seven character sheets, all usable from 残响站, each animated from its own pose track.
-- Seven painted rooms, each a hand-made backdrop pixelised onto the same 3x3 grid as the actors
+- Twenty-four named rooms built from seven painted themes, each backdrop pixelised onto the same 3x3 grid as the actors.  Variants of a theme keep its weather, material and exit, but mirror or re-grade the painting and move the platforms and loot; a seven-slot run rolls an independent variant for each slot
   and paired with its own weather layer: 霓虹街道 (rain), 崩塌晶格 (falling rubble), 熔核圣坛
   (embers), 静谧墓园 (fog), 雷暴港区 (lightning), 漩涡回廊 (data motes), 废弃站台 (dust).
 - Every room is a single-screen flat floor — one ground line, no camera scroll, no second tier —
@@ -107,10 +107,10 @@ Reference run — Ryzen 5 5600, Radeon RX 6750 GRE 10 GB, Windows 10, 640x480 wi
 | 60 Hz locked | 59.1 fps, p99 17.4 ms, worst 17.4 ms, no missed frames |
 | 120 Hz locked | 120.1 fps, p99 9.1 ms, worst 9.1 ms |
 | 144 Hz locked | 143.2 fps, p99 7.4 ms, worst 7.5 ms |
-| 240 Hz locked | 246.2 fps, p99 5.0 ms, worst 5.0 ms |
-| unlocked, combat | 1.26 ms average frame (1.21 ms median) → ~794 fps |
+| 240 Hz locked | 248.0 fps, p99 5.0 ms, worst 5.0 ms |
+| unlocked, combat | 1.21 ms average frame (1.17 ms median) → ~823 fps |
 | unlocked, station | 0.20 ms → ~5 000 fps |
-| logic only | 3.1 us per update, 0.2% of a 60 Hz frame |
+| logic only | 2.9 us per update, 0.2% of a 60 Hz frame |
 
 Rendering is the entire cost; the rules are nearly free.  The cap lives in `main.rs`
 (`SetTargetFPS(60)`) — raise it to 120 or 144 if the target display supports it.
