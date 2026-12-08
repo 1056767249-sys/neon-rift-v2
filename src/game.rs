@@ -76,6 +76,11 @@ pub struct InputState {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Scene {
+    /// Handheld boot sequence: signal handshake, rift, wordmark.  Skippable.
+    Boot,
+    /// Home screen: 开始游戏 / 存档 / 设置.
+    Title,
+    /// 灾民临时聚集地, the shelter hub.  Its terminals open `Panel`s.
     Station,
     Combat,
     /// Three-card build choice, drawn over the room.
@@ -88,6 +93,89 @@ pub enum Scene {
     Route,
     Settlement,
     Paused,
+}
+
+/// A terminal in the shelter.  Panels are overlays on top of the hub (or on
+/// top of the title screen for 存档 / 设置), so opening one never changes the
+/// scene underneath and closing it just returns to whatever was there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    None,
+    /// 二段地图：the seven-slot route, forks and the current supplies.
+    Map,
+    Roster,
+    Talents,
+    Market,
+    Save,
+    Options,
+}
+
+impl Panel {
+    pub fn title(self) -> &'static str {
+        match self {
+            Panel::None => "",
+            Panel::Map => "裂隙地图",
+            Panel::Roster => "幸存者档案",
+            Panel::Talents => "残响天赋",
+            Panel::Market => "补给摊位",
+            Panel::Save => "存档记录",
+            Panel::Options => "终端设置",
+        }
+    }
+
+    pub fn subtitle(self) -> &'static str {
+        match self {
+            Panel::None => "",
+            Panel::Map => "二段路线 · 七格 · 三次分叉",
+            Panel::Roster => "选择本轮的涂装与体型",
+            Panel::Talents => "残响换来的永久强化",
+            Panel::Market => "只对下一轮生效",
+            Panel::Save => "自动保存在每次结算后",
+            Panel::Options => "只影响这台机器",
+        }
+    }
+}
+
+/// One shelter terminal: the sign over the stall, the panel behind it, and a
+/// one-word tag drawn under the sign.
+pub const HUB_STATIONS: [(&str, Panel, &str); 6] = [
+    ("地图", Panel::Map, "路线"),
+    ("角色", Panel::Roster, "档案"),
+    ("天赋", Panel::Talents, "永久"),
+    ("商店", Panel::Market, "补给"),
+    ("存档", Panel::Save, "记录"),
+    ("设置", Panel::Options, "调校"),
+];
+
+/// How long the boot animation runs before the title fades in.
+pub const BOOT_LEN: f32 = 3.4;
+
+/// Three shelter supplies, bought with echoes and consumed by the next run.
+pub const KIT_COUNT: usize = 3;
+pub const KIT_STOCK_MAX: u32 = 3;
+
+pub fn kit_name(index: usize) -> &'static str {
+    match index {
+        0 => "护盾电池",
+        1 => "备用弹匣",
+        _ => "应急口粮",
+    }
+}
+
+pub fn kit_effect(index: usize) -> &'static str {
+    match index {
+        0 => "出发时护盾 +1",
+        1 => "出发时数据币 +15",
+        _ => "出发时生命上限 +1",
+    }
+}
+
+pub fn kit_cost(index: usize) -> u32 {
+    match index {
+        0 => 30,
+        1 => 18,
+        _ => 24,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -612,24 +700,6 @@ pub enum StationChoice {
 }
 
 impl StationChoice {
-    pub fn all() -> [StationChoice; 4] {
-        [
-            StationChoice::EnterRift,
-            StationChoice::Vitality,
-            StationChoice::Damage,
-            StationChoice::Dash,
-        ]
-    }
-
-    fn index(self) -> usize {
-        match self {
-            StationChoice::EnterRift => 0,
-            StationChoice::Vitality => 1,
-            StationChoice::Damage => 2,
-            StationChoice::Dash => 3,
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             StationChoice::EnterRift => "进入裂隙",
@@ -2629,6 +2699,19 @@ fn room_def(index: usize) -> RoomDef {
 pub struct Game {
     pub scene: Scene,
     pub paused_from: Scene,
+    /// Seconds since the boot animation started.
+    pub boot_t: f32,
+    /// 0 = 开始游戏, 1 = 存档, 2 = 设置.
+    pub title_cursor: usize,
+    /// Which shelter terminal is open, if any.
+    pub panel: Panel,
+    /// Scene to fall back to when the panel closes (title or hub).
+    pub panel_origin: Scene,
+    pub panel_cursor: usize,
+    /// Two-step confirmation for the destructive save action.
+    pub panel_armed: bool,
+    /// Which stall the hero is standing at in the shelter.
+    pub hub_focus: usize,
     pub cleared: bool,
     pub room_index: usize,
     pub rooms_cleared: usize,
@@ -2648,7 +2731,6 @@ pub struct Game {
     pub time: f32,
     pub kills: u32,
     pub echoes_gained: u32,
-    pub station_choice: StationChoice,
     pub toast: String,
     pub toast_timer: f32,
     pub save_dirty: bool,
@@ -2721,10 +2803,25 @@ pub struct Game {
 }
 
 impl Game {
-    pub fn new(save: SaveData) -> Self {
+    pub fn new(mut save: SaveData) -> Self {
+        // A hand-edited or older save must not be able to ask for 0 fps or a
+        // hero that does not exist.
+        save.fps = if save.fps == 0 {
+            60
+        } else {
+            save.fps.clamp(30, 240)
+        };
+        save.hero = save.hero.min(HERO_COUNT - 1);
         let mut game = Self {
-            scene: Scene::Station,
+            scene: Scene::Boot,
             paused_from: Scene::Combat,
+            boot_t: 0.0,
+            title_cursor: 0,
+            panel: Panel::None,
+            panel_origin: Scene::Title,
+            panel_cursor: 0,
+            panel_armed: false,
+            hub_focus: 0,
             cleared: false,
             room_index: 0,
             rooms_cleared: 0,
@@ -2746,11 +2843,10 @@ impl Game {
             time: 0.0,
             kills: 0,
             echoes_gained: 0,
-            station_choice: StationChoice::EnterRift,
             toast: String::new(),
             toast_timer: 0.0,
             save_dirty: false,
-            hero: 0,
+            hero: save.hero,
             wave: 0,
             wave_total: MIN_WAVES,
             wave_timer: 0.0,
@@ -2791,7 +2887,9 @@ impl Game {
             layout_rng: 0x9E37_79B9_7F4A_7C15,
         };
         game.load_node(0);
-        game.scene = Scene::Station;
+        // The host starts on the boot animation; everything the title screen
+        // shows (save totals, hub focus) is already loaded behind it.
+        game.scene = Scene::Boot;
         game
     }
 
@@ -3352,6 +3450,9 @@ impl Game {
         self.no_hit = true;
         self.coins = 0;
         self.coins_earned = 0;
+        // Shelter supplies are spent here, before the first room rolls: the
+        // stock is gone whether or not the run goes well.
+        self.apply_kit();
         self.boons = [0; BOON_COUNT];
         self.kills_since_heal = 0;
         self.toast.clear();
@@ -3393,6 +3494,26 @@ impl Game {
             self.toggle_fx();
         }
 
+        // Boot is a timed cut-scene: any confirm skips it, and it hands over
+        // to the title on its own after `BOOT_LEN`.
+        if self.scene == Scene::Boot {
+            self.boot_t += dt;
+            if input.confirm || self.boot_t >= BOOT_LEN {
+                self.boot_t = BOOT_LEN;
+                self.scene = Scene::Title;
+            }
+            self.update_particles(dt);
+            return;
+        }
+
+        // A terminal overlay swallows input while it is open: the hub behind
+        // it must not also react to the same confirm press.
+        if self.panel != Panel::None {
+            self.update_panel(input);
+            self.update_particles(dt);
+            return;
+        }
+
         if input.pause {
             match self.scene {
                 Scene::Paused => self.scene = self.paused_from,
@@ -3400,11 +3521,14 @@ impl Game {
                     self.paused_from = Scene::Combat;
                     self.scene = Scene::Paused;
                 }
+                Scene::Station => self.scene = Scene::Title,
                 _ => {}
             }
         }
 
         match self.scene {
+            Scene::Boot => {}
+            Scene::Title => self.update_title(input),
             Scene::Station => self.update_station(input),
             Scene::Boon | Scene::Weapon => self.update_boon(input),
             Scene::Shop => self.update_shop(input),
@@ -3419,6 +3543,310 @@ impl Game {
         }
 
         self.update_particles(dt);
+    }
+
+    /// Title menu: three rows, no sub-state.
+    fn update_title(&mut self, input: InputState) {
+        let rows = 3;
+        if input.up_pressed || input.left_pressed {
+            self.title_cursor = (self.title_cursor + rows - 1) % rows;
+            self.fx_burst(Fx::Sweep, 180.0, 300.0, 5);
+        }
+        if input.down_pressed || input.right_pressed {
+            self.title_cursor = (self.title_cursor + 1) % rows;
+            self.fx_burst(Fx::Sweep, 180.0, 300.0, 5);
+        }
+        if !input.confirm {
+            return;
+        }
+        self.fx_burst(Fx::PickupLine, 180.0, 300.0, 10);
+        match self.title_cursor {
+            0 => {
+                self.scene = Scene::Station;
+                self.hub_focus = 0;
+                self.toast = "已抵达 · 灾民临时聚集地".into();
+                self.toast_timer = 2.4;
+            }
+            1 => self.open_panel(Panel::Save, Scene::Title),
+            _ => self.open_panel(Panel::Options, Scene::Title),
+        }
+    }
+
+    pub fn open_panel(&mut self, panel: Panel, origin: Scene) {
+        self.panel = panel;
+        self.panel_origin = origin;
+        self.panel_cursor = 0;
+        self.panel_armed = false;
+    }
+
+    pub fn close_panel(&mut self) {
+        self.panel = Panel::None;
+        self.panel_armed = false;
+        self.panel_cursor = 0;
+    }
+
+    /// Row count of each terminal, so the shared navigation knows where to
+    /// clamp the cursor without cloning the layout out of the draw code.
+    pub fn panel_rows(&self) -> usize {
+        match self.panel {
+            Panel::None => 0,
+            Panel::Map => 1,
+            Panel::Roster => 1,
+            Panel::Talents => 3,
+            Panel::Market => KIT_COUNT,
+            Panel::Save => 2,
+            Panel::Options => 4,
+        }
+    }
+
+    fn update_panel(&mut self, input: InputState) {
+        if input.pause {
+            self.close_panel();
+            return;
+        }
+        let rows = self.panel_rows().max(1);
+        // Keep the cursor inside the board even if the panel changed under it.
+        self.panel_cursor = self.panel_cursor.min(rows - 1);
+        if input.up_pressed {
+            self.panel_cursor = (self.panel_cursor + rows - 1) % rows;
+            self.panel_armed = false;
+            self.fx_burst(Fx::Sweep, 320.0, 240.0, 5);
+        }
+        if input.down_pressed {
+            self.panel_cursor = (self.panel_cursor + 1) % rows;
+            self.panel_armed = false;
+            self.fx_burst(Fx::Sweep, 320.0, 240.0, 5);
+        }
+
+        match self.panel {
+            Panel::None => {}
+            Panel::Map => {
+                if input.confirm {
+                    // 出发 is the only action on the map board: the run is
+                    // armed here, never from a menu behind the player's back.
+                    self.close_panel();
+                    self.start_run();
+                }
+            }
+            Panel::Roster => {
+                if input.left_pressed {
+                    self.hero = (self.hero + HERO_COUNT - 1) % HERO_COUNT;
+                    self.save.hero = self.hero;
+                    self.save_dirty = true;
+                    self.fx_burst(Fx::Sweep, 320.0, 300.0, 6);
+                }
+                if input.right_pressed {
+                    self.hero = (self.hero + 1) % HERO_COUNT;
+                    self.save.hero = self.hero;
+                    self.save_dirty = true;
+                    self.fx_burst(Fx::Sweep, 320.0, 300.0, 6);
+                }
+                if input.confirm {
+                    self.toast = format!("已选定 {}", HERO_NAMES[self.hero]);
+                    self.toast_timer = 2.0;
+                    self.close_panel();
+                }
+            }
+            Panel::Talents => {
+                if input.confirm {
+                    let branch = [
+                        StationChoice::Vitality,
+                        StationChoice::Damage,
+                        StationChoice::Dash,
+                    ][self.panel_cursor.min(2)];
+                    self.buy_upgrade(branch);
+                }
+            }
+            Panel::Market => {
+                if input.confirm {
+                    self.buy_kit(self.panel_cursor.min(KIT_COUNT - 1));
+                }
+            }
+            Panel::Save => {
+                if input.confirm {
+                    if self.panel_cursor == 0 {
+                        self.close_panel();
+                    } else if self.panel_armed {
+                        self.reset_progress();
+                        self.toast = "进度已清除".into();
+                        self.toast_timer = 2.2;
+                    } else {
+                        self.panel_armed = true;
+                    }
+                }
+            }
+            Panel::Options => self.update_options(input),
+        }
+    }
+
+    fn update_options(&mut self, input: InputState) {
+        let row = self.panel_cursor;
+        let step = input.left_pressed || input.right_pressed || input.confirm;
+        if !step {
+            return;
+        }
+        match row {
+            0 => self.toggle_fx(),
+            1 => self.toggle_shake(),
+            2 => self.toggle_weather(),
+            _ => self.cycle_fps(),
+        }
+    }
+
+    /// Spend echoes on a permanent branch.  Kept public so the talent board
+    /// and the old upgrade path read the same rules.
+    pub fn buy_upgrade(&mut self, choice: StationChoice) -> bool {
+        if choice == StationChoice::EnterRift {
+            return false;
+        }
+        let cost = self.station_cost(choice);
+        if cost == u32::MAX {
+            self.toast = "这一支已满".into();
+            self.toast_timer = 1.8;
+            return false;
+        }
+        if self.save.echoes < cost {
+            self.toast = "残响不足".into();
+            self.toast_timer = 1.8;
+            return false;
+        }
+        self.save.echoes -= cost;
+        match choice {
+            StationChoice::Vitality => self.save.vitality += 1,
+            StationChoice::Damage => self.save.damage += 1,
+            StationChoice::Dash => self.save.dash += 1,
+            StationChoice::EnterRift => {}
+        }
+        // A permanent upgrade is felt immediately by the player standing in
+        // the shelter, without needing a run to start.
+        self.refresh_player();
+        self.save_dirty = true;
+        self.toast = format!("{} 已安装", choice.label());
+        self.toast_timer = 2.0;
+        self.fx_burst(Fx::PickupLine, 320.0, 300.0, 12);
+        true
+    }
+
+    /// Stock already waiting for the next run.
+    pub fn kit_stock(&self, index: usize) -> u32 {
+        match index {
+            0 => self.save.kit_shield,
+            1 => self.save.kit_coins,
+            _ => self.save.kit_health,
+        }
+    }
+
+    fn buy_kit(&mut self, index: usize) {
+        let cost = kit_cost(index);
+        if self.kit_stock(index) >= KIT_STOCK_MAX {
+            self.toast = "这一格已装满".into();
+            self.toast_timer = 1.8;
+            return;
+        }
+        if self.save.echoes < cost {
+            self.toast = "残响不足".into();
+            self.toast_timer = 1.8;
+            return;
+        }
+        self.save.echoes -= cost;
+        match index {
+            0 => self.save.kit_shield += 1,
+            1 => self.save.kit_coins += 1,
+            _ => self.save.kit_health += 1,
+        }
+        self.save_dirty = true;
+        self.toast = format!("{} 已装箱", kit_name(index));
+        self.toast_timer = 2.0;
+        self.fx_burst(Fx::PickupLine, 320.0, 300.0, 10);
+    }
+
+    /// Consume the shelter supplies at the start of a run.  They are one-run
+    /// bonuses, so the stock is zeroed the moment they are applied.
+    fn apply_kit(&mut self) {
+        let shield = self.save.kit_shield.min(KIT_STOCK_MAX) as i32;
+        let coins = self.save.kit_coins.min(KIT_STOCK_MAX) * 15;
+        let health = self.save.kit_health.min(KIT_STOCK_MAX) as i32;
+        if shield > 0 {
+            self.player.shield_cap += shield;
+            self.player.shield = self.player.shield_cap;
+        }
+        if health > 0 {
+            self.player.max_hp += health;
+            self.player.hp = self.player.max_hp;
+        }
+        self.coins += coins;
+        if shield + health > 0 || coins > 0 {
+            self.save.kit_shield = 0;
+            self.save.kit_coins = 0;
+            self.save.kit_health = 0;
+            self.save_dirty = true;
+        }
+    }
+
+    /// Rebuild the player from the save file.  The shelter shows the run's
+    /// real numbers, so a purchase (or a wipe) must be visible before 出发.
+    pub fn refresh_player(&mut self) {
+        self.player = Player::from_save(&self.save);
+    }
+
+    pub fn toggle_shake(&mut self) {
+        self.save.shake = !self.save.shake;
+        self.save_dirty = true;
+        self.toast = if self.save.shake {
+            "屏幕震动 · 开".into()
+        } else {
+            "屏幕震动 · 关".into()
+        };
+        self.toast_timer = 1.6;
+    }
+
+    pub fn toggle_weather(&mut self) {
+        self.save.weather = !self.save.weather;
+        self.save_dirty = true;
+        self.toast = if self.save.weather {
+            "动态天气 · 开".into()
+        } else {
+            "动态天气 · 关".into()
+        };
+        self.toast_timer = 1.6;
+    }
+
+    pub fn cycle_fps(&mut self) {
+        self.save.fps = match self.save.fps {
+            60 => 120,
+            120 => 144,
+            144 => 240,
+            _ => 60,
+        };
+        self.save_dirty = true;
+        self.toast = format!("目标帧率 · {}", self.save.fps);
+        self.toast_timer = 1.6;
+    }
+
+    /// Total installed talent tiers, shown on the save board.
+    pub fn talent_tiers(&self) -> u32 {
+        self.save.vitality + self.save.damage + self.save.dash
+    }
+
+    /// Wipe meta progress.  The run itself is untouched, so this can only be
+    /// reached from the shelter and never eats a fight in progress.
+    pub fn reset_progress(&mut self) {
+        // Machine settings are not progress: wiping the run history must not
+        // silently put the frame cap back to 60 or the weather back on.
+        let (fx_lite, shake, weather, fps) =
+            (self.save.fx_lite, self.save.shake, self.save.weather, self.save.fps);
+        self.save = SaveData::default();
+        self.save.hero = self.hero;
+        self.save.fx_lite = fx_lite;
+        self.save.shake = shake;
+        self.save.weather = weather;
+        self.save.fps = fps;
+        self.refresh_player();
+        self.particles
+            .set_density(if self.save.fx_lite { 0.45 } else { 1.0 });
+        self.save_dirty = true;
+        self.panel_armed = false;
+        self.panel_cursor = 0;
     }
 
     /// Three cards, one pick.  Choosing closes the overlay and leaves the exit
@@ -3541,52 +3969,22 @@ impl Game {
         self.toast_timer = 2.0;
     }
 
+    /// Shelter hub: the hero walks between six stalls instead of picking from
+    /// one long list, so 地图 / 角色 / 天赋 / 商店 / 存档 / 设置 all read as
+    /// places in the camp rather than menu rows.
     fn update_station(&mut self, input: InputState) {
-        let choices = StationChoice::all();
+        let count = HUB_STATIONS.len();
         if input.left_pressed {
-            self.hero = (self.hero + HERO_COUNT - 1) % HERO_COUNT;
-            self.toast = format!("角色：{}", HERO_NAMES[self.hero]);
-            self.toast_timer = 1.6;
-            self.fx_burst(Fx::Sweep, 99.0, 118.0, 6);
+            self.hub_focus = (self.hub_focus + count - 1) % count;
+            self.fx_burst(Fx::Sweep, 320.0, 300.0, 6);
         }
         if input.right_pressed {
-            self.hero = (self.hero + 1) % HERO_COUNT;
-            self.toast = format!("角色：{}", HERO_NAMES[self.hero]);
-            self.toast_timer = 1.6;
-            self.fx_burst(Fx::Sweep, 99.0, 118.0, 6);
-        }
-        if input.up_pressed {
-            let current = self.station_choice.index();
-            self.station_choice = choices[(current + choices.len() - 1) % choices.len()];
-            self.fx_burst(Fx::Sweep, 354.0, 350.0, 6);
-        }
-        if input.down_pressed {
-            let current = self.station_choice.index();
-            self.station_choice = choices[(current + 1) % choices.len()];
-            self.fx_burst(Fx::Sweep, 354.0, 350.0, 6);
+            self.hub_focus = (self.hub_focus + 1) % count;
+            self.fx_burst(Fx::Sweep, 320.0, 300.0, 6);
         }
         if input.confirm {
-            let choice = self.station_choice;
-            if choice == StationChoice::EnterRift {
-                self.start_run();
-                return;
-            }
-            let cost = self.station_cost(choice);
-            if self.save.echoes >= cost {
-                self.save.echoes -= cost;
-                match choice {
-                    StationChoice::Vitality => self.save.vitality += 1,
-                    StationChoice::Damage => self.save.damage += 1,
-                    StationChoice::Dash => self.save.dash += 1,
-                    StationChoice::EnterRift => {}
-                }
-                self.save_dirty = true;
-                self.toast = "升级已安装".into();
-                self.fx_burst(Fx::PickupLine, 354.0, 352.0, 10);
-            } else {
-                self.toast = "残响不足".into();
-            }
-            self.toast_timer = 2.0;
+            let panel = HUB_STATIONS[self.hub_focus].1;
+            self.open_panel(panel, Scene::Station);
         }
     }
 
@@ -4611,8 +5009,11 @@ impl Game {
         self.particles.update(dt, &self.platforms);
         self.fx_tick = (self.fx_tick - dt).max(0.0);
 
-        let in_room = !matches!(self.scene, Scene::Station | Scene::Settlement);
-        if in_room {
+        let in_room = !matches!(
+            self.scene,
+            Scene::Station | Scene::Settlement | Scene::Boot | Scene::Title
+        );
+        if in_room && self.save.weather {
             let player_rect = self.player.rect;
             let camera_x = self.camera_x;
             self.weather
@@ -4719,8 +5120,14 @@ mod tests {
     }
 
     #[test]
-    fn station_confirm_starts_run() {
+    fn the_map_board_is_what_starts_a_run() {
         let mut game = Game::new(SaveData::default());
+        game.scene = Scene::Station;
+        // The hub never starts a run on its own: confirm opens 地图, and only
+        // the board's button actually walks through the rift.
+        game.update(0.016, InputState { confirm: true, ..InputState::default() });
+        assert_eq!(game.scene, Scene::Station);
+        assert_eq!(game.panel, Panel::Map);
         game.update(0.016, InputState { confirm: true, ..InputState::default() });
         assert_eq!(game.scene, Scene::Combat);
         assert_eq!(game.enemies.len(), WAVE_SIZE);
@@ -5349,8 +5756,7 @@ mod tests {
         let mut save = SaveData::default();
         save.echoes = 100;
         let mut game = Game::new(save);
-        game.station_choice = StationChoice::Vitality;
-        game.update(1.0 / 60.0, InputState { confirm: true, ..InputState::default() });
+        game.buy_upgrade(StationChoice::Vitality);
         assert_eq!(game.save.vitality, 1);
         assert_eq!(game.save.echoes, 85);
         assert!(game.save_dirty);
@@ -5719,5 +6125,154 @@ mod tests {
         for (index, found) in seen.iter().enumerate() {
             assert!(*found, "card {} can never be offered", index);
         }
+    }
+
+    #[test]
+    fn boot_hands_over_to_the_title_on_its_own() {
+        let mut game = Game::new(SaveData::default());
+        assert_eq!(game.scene, Scene::Boot);
+        let step = 1.0 / 60.0;
+        for _ in 0..((BOOT_LEN / step) as usize + 8) {
+            game.update(step, InputState::default());
+        }
+        assert_eq!(game.scene, Scene::Title);
+    }
+
+    #[test]
+    fn confirm_skips_the_boot_animation() {
+        let mut game = Game::new(SaveData::default());
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.scene, Scene::Title);
+    }
+
+    #[test]
+    fn title_opens_the_shelter_and_the_save_board() {
+        let confirm = InputState {
+            confirm: true,
+            ..InputState::default()
+        };
+        let mut game = Game::new(SaveData::default());
+        game.scene = Scene::Title;
+        game.title_cursor = 0;
+        game.update(1.0 / 60.0, confirm);
+        assert_eq!(game.scene, Scene::Station);
+        assert_eq!(game.panel, Panel::None);
+
+        game.scene = Scene::Title;
+        game.title_cursor = 1;
+        game.update(1.0 / 60.0, confirm);
+        assert_eq!(game.panel, Panel::Save);
+        assert_eq!(game.panel_origin, Scene::Title);
+
+        // Back closes the board and leaves the title underneath untouched.
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                pause: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.panel, Panel::None);
+        assert_eq!(game.scene, Scene::Title);
+    }
+
+    #[test]
+    fn shelter_stalls_open_their_own_terminals() {
+        let confirm = InputState {
+            confirm: true,
+            ..InputState::default()
+        };
+        let mut game = Game::new(SaveData::default());
+        game.scene = Scene::Station;
+        for (focus, panel) in [
+            (0, Panel::Map),
+            (1, Panel::Roster),
+            (2, Panel::Talents),
+            (3, Panel::Market),
+            (4, Panel::Save),
+            (5, Panel::Options),
+        ] {
+            game.hub_focus = focus;
+            game.update(1.0 / 60.0, confirm);
+            assert_eq!(game.panel, panel, "stall {focus}");
+            assert_eq!(game.panel_origin, Scene::Station);
+            game.close_panel();
+        }
+        // The hub is reached from the title, and P walks back out to it.
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                pause: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.scene, Scene::Title);
+    }
+
+    #[test]
+    fn shelter_kits_are_spent_at_the_start_of_a_run() {
+        let mut save = SaveData::default();
+        save.kit_shield = 1;
+        save.kit_coins = 2;
+        save.kit_health = 1;
+        let mut game = Game::new(save);
+        game.scene = Scene::Station;
+        game.hub_focus = 0;
+        let confirm = InputState {
+            confirm: true,
+            ..InputState::default()
+        };
+        game.update(1.0 / 60.0, confirm); // opens 地图
+        assert_eq!(game.panel, Panel::Map);
+        let cap = game.player.shield_cap;
+        game.update(1.0 / 60.0, confirm); // 出发
+        assert_eq!(game.scene, Scene::Combat);
+        assert_eq!(game.player.shield_cap, cap + 1);
+        assert_eq!(game.coins, 30);
+        assert_eq!(game.save.kit_shield, 0);
+        assert_eq!(game.save.kit_coins, 0);
+        assert_eq!(game.save.kit_health, 0);
+        assert!(game.save_dirty);
+    }
+
+    #[test]
+    fn market_stock_stops_at_the_cap_and_charges_echoes() {
+        let mut save = SaveData::default();
+        save.echoes = 500;
+        let mut game = Game::new(save);
+        for _ in 0..5 {
+            game.buy_kit(0);
+        }
+        assert_eq!(game.save.kit_shield, KIT_STOCK_MAX);
+        assert_eq!(game.save.echoes, 500 - kit_cost(0) * KIT_STOCK_MAX);
+        assert!(game.toast_timer > 0.0);
+    }
+
+    #[test]
+    fn machine_settings_survive_a_progress_wipe() {
+        let mut save = SaveData::default();
+        save.echoes = 40;
+        save.vitality = 2;
+        let mut game = Game::new(save);
+        game.cycle_fps();
+        game.toggle_shake();
+        game.toggle_weather();
+        assert_eq!(game.save.fps, 120);
+        assert!(!game.save.shake);
+        assert!(!game.save.weather);
+
+        game.reset_progress();
+        assert_eq!(game.save.echoes, 0);
+        assert_eq!(game.save.vitality, 0);
+        assert_eq!(game.save.fps, 120);
+        assert!(!game.save.shake);
+        assert!(!game.save.weather);
+        assert_eq!(game.player.max_hp, 5);
     }
 }

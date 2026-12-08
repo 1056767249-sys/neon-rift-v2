@@ -36,13 +36,15 @@ jobs:
           decode store/art-sources/gate.png.b64 store/screenshots/gate.png
           decode store/art-sources/room2.png.b64 store/screenshots/room2.png
           decode store/art-sources/station.png.b64 store/screenshots/station.png
+          decode store/art-sources/title.png.b64 store/screenshots/title.png
+          decode store/art-sources/map.png.b64 store/screenshots/map.png
           decode store/art-sources/settlement.png.b64 store/screenshots/settlement.png
       - name: Commit generated art
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add store/icon.png store/cover.png store/screenshots/combat.png store/screenshots/gate.png store/screenshots/room2.png store/screenshots/station.png store/screenshots/settlement.png
+          git add store/icon.png store/cover.png store/screenshots/combat.png store/screenshots/gate.png store/screenshots/room2.png store/screenshots/station.png store/screenshots/title.png store/screenshots/map.png store/screenshots/settlement.png
           if git diff --cached --quiet; then
             echo "Store art is already up to date."
             exit 0

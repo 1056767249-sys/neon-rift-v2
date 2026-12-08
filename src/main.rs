@@ -8,13 +8,14 @@ mod particles;
 mod platforms;
 mod portals;
 mod save;
+mod screens;
 mod sprites;
 mod ui;
 mod ui_atlas;
 
 use game::{
-    gate_rect, BoonFamily, BoonKind, BossKind, Enemy, EnemyKind, Game, InputState, NodeKind, Scene,
-    StationChoice, WeaponKind, BOSS_VARIANT_COUNT, MAX_ROOMS_PER_RUN, NODE_COUNT, ROOM_COUNT,
+    gate_rect, BoonFamily, BoonKind, BossKind, Enemy, EnemyKind, Game, InputState, NodeKind, Panel,
+    Scene, WeaponKind, BOSS_VARIANT_COUNT, MAX_ROOMS_PER_RUN, NODE_COUNT, ROOM_COUNT,
     SCREEN_H, SCREEN_W, WAVE_SIZE, WORLD_W,
 };
 use particles::{Fx, LAYER_BACK, LAYER_FRONT, LAYER_UI};
@@ -45,7 +46,7 @@ unsafe impl Sync for Assets {}
 
 static ASSETS: OnceLock<Assets> = OnceLock::new();
 
-unsafe fn assets() -> &'static Assets {
+pub(crate) unsafe fn assets() -> &'static Assets {
     ASSETS.get().expect("assets not initialized")
 }
 
@@ -57,32 +58,32 @@ fn text_scale(size: i32) -> f32 {
     }
 }
 
-unsafe fn fill_rect(x: f32, y: f32, w: f32, h: f32, c: Color) {
+pub(crate) unsafe fn fill_rect(x: f32, y: f32, w: f32, h: f32, c: Color) {
     raylib_sys::DrawRectangle(x as c_int, y as c_int, w as c_int, h as c_int, c);
 }
 
-unsafe fn outline_rect(x: f32, y: f32, w: f32, h: f32, c: Color) {
+pub(crate) unsafe fn outline_rect(x: f32, y: f32, w: f32, h: f32, c: Color) {
     raylib_sys::DrawRectangleLines(x as c_int, y as c_int, w as c_int, h as c_int, c);
 }
 
-unsafe fn fill_circle(x: f32, y: f32, radius: f32, c: Color) {
+pub(crate) unsafe fn fill_circle(x: f32, y: f32, radius: f32, c: Color) {
     raylib_sys::DrawCircle(x as c_int, y as c_int, radius as c_float, c);
 }
 
-unsafe fn line(x1: f32, y1: f32, x2: f32, y2: f32, c: Color) {
+pub(crate) unsafe fn line(x1: f32, y1: f32, x2: f32, y2: f32, c: Color) {
     raylib_sys::DrawLine(x1 as c_int, y1 as c_int, x2 as c_int, y2 as c_int, c);
 }
 
-unsafe fn text(value: &str, x: i32, y: i32, size: i32, c: Color) {
+pub(crate) unsafe fn text(value: &str, x: i32, y: i32, size: i32, c: Color) {
     let scale = text_scale(size);
     assets().ui.draw(value, x as f32, y as f32, scale, c);
 }
 
-unsafe fn text_width(value: &str, size: i32) -> f32 {
+pub(crate) unsafe fn text_width(value: &str, size: i32) -> f32 {
     assets().ui.width(value, text_scale(size))
 }
 
-unsafe fn text_centered(value: &str, center_x: f32, y: i32, size: i32, c: Color) {
+pub(crate) unsafe fn text_centered(value: &str, center_x: f32, y: i32, size: i32, c: Color) {
     let scale = text_scale(size);
     assets().ui.draw_centered(value, center_x, y as f32, scale, c);
 }
@@ -90,7 +91,9 @@ unsafe fn text_centered(value: &str, center_x: f32, y: i32, size: i32, c: Color)
 unsafe fn draw_backdrop(game: &Game) {
     let room = game.room_index;
     backgrounds::draw_sheet(&assets().backgrounds, room, game.time, game.camera_x);
-    backgrounds::draw_weather(room, game.time);
+    if game.save.weather {
+        backgrounds::draw_weather(room, game.time);
+    }
     // 四周暗角：把注意力压回画面中心，同时让 HUD 边缘更沉
     vignette(78);
     fill_rect(0.0, 0.0, SCREEN_W as f32, 6.0, MAGENTA);
@@ -98,7 +101,7 @@ unsafe fn draw_backdrop(game: &Game) {
 }
 
 /// Four gradient bars, transparent at the middle and near-black at the frame.
-unsafe fn vignette(strength: u8) {
+pub(crate) unsafe fn vignette(strength: u8) {
     let clear = Color {
         r: 6,
         g: 4,
@@ -131,7 +134,7 @@ unsafe fn vignette(strength: u8) {
     );
 }
 
-unsafe fn draw_screen_fx() {
+pub(crate) unsafe fn draw_screen_fx() {
     for y in (0..SCREEN_H).step_by(4) {
         fill_rect(0.0, y as f32, SCREEN_W as f32, 1.0, SCANLINE);
     }
@@ -190,7 +193,7 @@ unsafe fn draw_gate(game: &Game) {
 
 /// The character sheet already holds the weapon pose, so nothing is attached
 /// to the body: the gun only exists as a floor pickup and as projectiles.
-unsafe fn draw_player(player: &game::Player, hero: usize) {
+pub(crate) unsafe fn draw_player(player: &game::Player, hero: usize) {
     sprites::draw_player(&assets().sprites, player, hero);
 }
 
@@ -237,7 +240,7 @@ fn room_accent(game: &Game) -> Color {
 }
 
 /// Palette per node kind, shared by the route bar, the fork cards and the HUD.
-fn node_color(kind: NodeKind) -> Color {
+pub(crate) fn node_color(kind: NodeKind) -> Color {
     match kind {
         NodeKind::Combat => CYAN,
         NodeKind::Boon => YELLOW,
@@ -580,134 +583,6 @@ unsafe fn draw_hud(game: &Game) {
     }
 }
 
-unsafe fn draw_station(game: &Game) {
-    draw_backdrop(game);
-    draw_screen_fx();
-
-    // 左侧一块窄的"身份牌"，把主角从面板后面挪出来
-    // 身份牌只占上半屏，把地面和主角完整让出来
-    fill_rect(24.0, 84.0, 150.0, 232.0, tint(PANEL, 244));
-    outline_rect(24.0, 84.0, 150.0, 232.0, tint(GRID, 210));
-    fill_rect(24.0, 84.0, 150.0, 2.0, tint(CYAN, 150));
-    text_centered(actor_frames::HERO_NAMES[game.hero], 99.0, 94, 14, CYAN);
-    text_centered("当前角色", 99.0, 114, 12, tint(MUTED, 200));
-    fill_rect(36.0, 130.0, 126.0, 1.0, tint(GRID, 190));
-    // 属性摘要，让牌子不是一块空白
-    let stats = [
-        ("生命", format!("{}", game.player.max_hp)),
-        ("伤害", format!("{}", game.player.damage)),
-        ("护盾", format!("{}", game.player.shield)),
-    ];
-    for (i, (k, v)) in stats.iter().enumerate() {
-        let y = 142 + i as i32 * 22;
-        text(k, 40, y, 12, tint(MUTED, 200));
-        let w = text_width(v, 12);
-        text(v, 158 - w as i32, y, 12, TEXT);
-    }
-    fill_rect(36.0, 214.0, 126.0, 1.0, tint(GRID, 160));
-    text_centered("←/→ 更换角色", 99.0, 226, 12, tint(MUTED, 210));
-
-    // 主面板
-    fill_rect(200.0, 64.0, 308.0, 356.0, tint(PANEL, 246));
-    outline_rect(200.0, 64.0, 308.0, 356.0, CYAN);
-    fill_rect(200.0, 64.0, 308.0, 2.0, tint(CYAN, 190));
-    fill_rect(200.0, 64.0, 3.0, 356.0, tint(MAGENTA, 110));
-
-    text_centered("残响站", 354.0, 74, 24, CYAN);
-    text_centered("信号会在这里沉淀成力量", 354.0, 106, 12, tint(MUTED, 200));
-
-    text(&format!("残响 {}", game.save.echoes), 216, 126, 12, GREEN);
-    text(
-        &format!("轮次 {}", game.save.runs),
-        316,
-        126,
-        12,
-        tint(MUTED, 230),
-    );
-    text(
-        &format!("最佳 {}/{}", game.save.best_room, MAX_ROOMS_PER_RUN),
-        412,
-        126,
-        12,
-        tint(MUTED, 230),
-    );
-
-    fill_rect(216.0, 146.0, 276.0, 1.0, tint(GRID, 210));
-
-    let choices = StationChoice::all();
-    for (index, choice) in choices.iter().enumerate() {
-        let y = 158 + index as i32 * 48;
-        let selected = *choice == game.station_choice;
-        // 每行一张卡片，未选中也留底，避免空荡的面板
-        fill_rect(
-            210.0,
-            y as f32 - 6.0,
-            288.0,
-            42.0,
-            if selected {
-                tint(CYAN, 26)
-            } else {
-                tint(DARK, 120)
-            },
-        );
-        if selected {
-            fill_rect(210.0, y as f32 - 6.0, 3.0, 42.0, CYAN);
-            fill_rect(494.0, y as f32 - 6.0, 3.0, 42.0, tint(CYAN, 120));
-        }
-
-        let cost = game.station_cost(*choice);
-        let (suffix, suffix_color) = if *choice == StationChoice::EnterRift {
-            (String::new(), MUTED)
-        } else if cost == u32::MAX {
-            ("已满".to_string(), MUTED)
-        } else if game.save.echoes >= cost {
-            (format!("{} 残响", cost), GREEN)
-        } else {
-            (format!("{} 残响", cost), tint(RED, 220))
-        };
-        let name_color = if selected { YELLOW } else { TEXT };
-        text(choice.label(), 222, y, 12, name_color);
-        if !suffix.is_empty() {
-            let w = text_width(&suffix, 12);
-            text(&suffix, 490 - w as i32, y, 12, suffix_color);
-        }
-
-        if *choice != StationChoice::EnterRift {
-            let level = game.upgrade_level(*choice);
-            let hint = if level == 0 {
-                "未安装".to_string()
-            } else {
-                format!("已安装 {} 级", level)
-            };
-            text(&hint, 222, y + 17, 12, tint(MUTED, 195));
-            // 等级方块：五格，装满即满级
-            for k in 0..5 {
-                let bx = 358.0 + k as f32 * 12.0;
-                let filled = (k as u32) < level;
-                fill_rect(
-                    bx,
-                    (y + 18) as f32,
-                    9.0,
-                    6.0,
-                    if filled { CYAN } else { tint(GRID, 200) },
-                );
-                if filled {
-                    fill_rect(bx, (y + 18) as f32, 9.0, 1.0, tint(TEXT, 160));
-                }
-            }
-        } else {
-            text("进入下一轮裂隙", 222, y + 17, 12, tint(MUTED, 195));
-        }
-    }
-
-    fill_rect(216.0, 352.0, 276.0, 1.0, tint(GRID, 190));
-    text("↑/↓ 选择    A 确认", 222, 362, 12, tint(MUTED, 215));
-    if game.toast_timer > 0.0 {
-        text_centered(&game.toast, 354.0, 384, 12, YELLOW);
-    }
-    draw_player(&game.player, game.hero);
-}
-
 /// Debug board: every sprite's frame sequence side by side, captured straight
 /// through the real draw path so it cannot drift from what the game shows.
 unsafe fn draw_anim_preview(offset: f32) {
@@ -836,8 +711,14 @@ unsafe fn draw_world(game: &Game) {
     // world position is drawn through the camera, so a 1280 px room reads as
     // two viewports without changing the pixel scale of any sprite.
     draw_backdrop(game);
+    // Impact shake lives on the camera offset, not on the world: the HUD and
+    // the painted backdrop stay put, so the screen jolts without the text
+    // wobbling.  The setting turns it off for players who feel it.
+    let shake = if game.save.shake { game.shake } else { 0.0 };
+    let ox = ((game.time * 61.0).sin() * shake).round();
+    let oy = ((game.time * 47.0).cos() * shake * 0.6).round();
     let camera = raylib_sys::Camera2D {
-        offset: Vec2 { x: 0.0, y: 0.0 },
+        offset: Vec2 { x: ox, y: oy },
         target: Vec2 { x: game.camera_x, y: 0.0 },
         rotation: 0.0,
         zoom: 1.0,
@@ -1576,9 +1457,11 @@ fn read_input(input: &mut Input, time: f64) -> InputState {
 }
 
 /// Every scene in one place, so the bench can draw whatever the state says.
-unsafe fn draw_current(game: &Game) {
+pub(crate) unsafe fn draw_current(game: &Game) {
     match game.scene {
-        Scene::Station => draw_station(game),
+        Scene::Boot => screens::draw_boot(game),
+        Scene::Title => screens::draw_title(game),
+        Scene::Station => screens::draw_hub(game),
         Scene::Combat => draw_combat(game),
         Scene::Boon => draw_boon_choice(game),
         Scene::Weapon => draw_weapon_choice(game),
@@ -1787,6 +1670,27 @@ fn bench_scene(game: &mut Game, frames: usize, label: &str, fight: bool) {
     );
 }
 
+/// Fixed shelter state for stills: generous echo totals, a few talents and a
+/// stocked kit shelf, so every panel has something to show.  Never marked
+/// dirty, so a capture cannot overwrite the player's real save.
+fn demo_shelter(game: &mut Game) {
+    game.save.echoes = 148;
+    game.save.runs = 7;
+    game.save.best_room = 4;
+    game.save.vitality = 2;
+    game.save.damage = 3;
+    game.save.dash = 1;
+    game.save.kit_shield = 1;
+    game.save.kit_coins = 2;
+    game.save.kit_health = 1;
+    game.hero = 3;
+    game.refresh_player();
+    // A still must not show the "第 1 波" toast left over from preloading.
+    game.toast.clear();
+    game.toast_timer = 0.0;
+    game.save_dirty = false;
+}
+
 fn main() {
     let title = CString::new("霓虹裂隙 V2").unwrap();
     unsafe {
@@ -1846,16 +1750,59 @@ fn main() {
         let scene = args.get(1).map(String::as_str).unwrap_or("combat");
         let path = args.get(2).cloned().unwrap_or_else(|| "capture.png".to_string());
         match scene {
-            "station" => {
+            "boot" => {
+                // boot [seconds]: freeze the opening animation for a still.
+                game.scene = Scene::Boot;
+                game.boot_t = args
+                    .get(3)
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(1.9);
+            }
+            "title" => {
+                demo_shelter(&mut game);
+                game.scene = Scene::Title;
+                game.title_cursor = args
+                    .get(3)
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(0usize)
+                    .min(2);
+                match game.title_cursor {
+                    1 => game.open_panel(Panel::Save, Scene::Title),
+                    2 => game.open_panel(Panel::Options, Scene::Title),
+                    _ => {}
+                }
+            }
+            "station" | "hub" => {
+                demo_shelter(&mut game);
                 game.toast.clear();
                 game.toast_timer = 0.0;
-                game.save.echoes = 64;
-                game.save.runs = 7;
-                game.save.best_room = 2;
-                game.save.vitality = 1;
-                game.save.damage = 1;
-                game.save.dash = 1;
-                game.station_choice = StationChoice::Damage;
+                game.scene = Scene::Station;
+            }
+            "hubmap" | "hubroster" | "hubtalents" | "hubmarket" | "hubsave" | "huboptions" => {
+                demo_shelter(&mut game);
+                game.scene = Scene::Station;
+                let panel = match scene {
+                    "hubmap" => Panel::Map,
+                    "hubroster" => Panel::Roster,
+                    "hubtalents" => Panel::Talents,
+                    "hubmarket" => Panel::Market,
+                    "hubsave" => Panel::Save,
+                    _ => Panel::Options,
+                };
+                game.hub_focus = match panel {
+                    Panel::Map => 0,
+                    Panel::Roster => 1,
+                    Panel::Talents => 2,
+                    Panel::Market => 3,
+                    Panel::Save => 4,
+                    _ => 5,
+                };
+                game.open_panel(panel, Scene::Station);
+                game.panel_cursor = args
+                    .get(3)
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(0usize)
+                    .min(game.panel_rows().saturating_sub(1));
             }
             "gate" => {
                 game.start_run();
@@ -2347,18 +2294,8 @@ fn main() {
                 } else if scene == "fx" {
                     draw_fx_board(&game);
                 } else {
-                    match game.scene {
-                        Scene::Station => draw_station(&game),
-                        Scene::Combat => draw_combat(&game),
-                        Scene::Boon => draw_boon_choice(&game),
-                Scene::Weapon => draw_weapon_choice(&game),
-                        Scene::Shop => draw_shop(&game),
-                        Scene::Route => draw_route(&game),
-                        Scene::Settlement => draw_settlement(&game),
-                        Scene::Paused => draw_paused(&game),
-                    }
+                    draw_current(&game);
                 }
-                draw_ui_fx(&game);
                 raylib_sys::EndDrawing();
             }
             let file = CString::new(path).unwrap();
@@ -2376,6 +2313,8 @@ fn main() {
     let mut input = Input::default();
     let started = Instant::now();
     let mut last = started;
+    // 0 forces the first frame to apply whatever the save file asks for.
+    let mut applied_fps = 0u32;
 
     while !unsafe { raylib_sys::WindowShouldClose() } {
         let now = Instant::now();
@@ -2392,18 +2331,14 @@ fn main() {
             game.save_dirty = false;
         }
 
+        if game.save.fps != applied_fps {
+            applied_fps = game.save.fps;
+            unsafe { raylib_sys::SetTargetFPS(applied_fps.clamp(30, 240) as i32) };
+        }
+
         unsafe {
             raylib_sys::BeginDrawing();
-            match game.scene {
-                Scene::Station => draw_station(&game),
-                Scene::Combat => draw_combat(&game),
-                Scene::Boon => draw_boon_choice(&game),
-                Scene::Weapon => draw_weapon_choice(&game),
-                Scene::Shop => draw_shop(&game),
-                Scene::Route => draw_route(&game),
-                Scene::Settlement => draw_settlement(&game),
-                Scene::Paused => draw_paused(&game),
-            }
+            draw_current(&game);
             raylib_sys::EndDrawing();
         }
     }

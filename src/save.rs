@@ -19,6 +19,35 @@ pub struct SaveData {
     /// full effect without a version bump.
     #[serde(default)]
     pub fx_lite: bool,
+    /// Screen shake on impacts.  The switch exists because the shake is the
+    /// first thing that hurts on a small handheld screen.
+    #[serde(default = "default_true")]
+    pub shake: bool,
+    /// Moving weather over the painted backdrop.
+    #[serde(default = "default_true")]
+    pub weather: bool,
+    /// Target frame rate the host applies every time it changes.
+    #[serde(default = "default_fps")]
+    pub fps: u32,
+    /// Last character the player picked in the shelter, so the run keeps it.
+    #[serde(default)]
+    pub hero: usize,
+    /// Supplies bought in the shelter for the next run only.  Applied and
+    /// cleared the moment the run starts.
+    #[serde(default)]
+    pub kit_shield: u32,
+    #[serde(default)]
+    pub kit_coins: u32,
+    #[serde(default)]
+    pub kit_health: u32,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_fps() -> u32 {
+    60
 }
 
 impl Default for SaveData {
@@ -32,6 +61,13 @@ impl Default for SaveData {
             damage: 0,
             dash: 0,
             fx_lite: false,
+            shake: true,
+            weather: true,
+            fps: 60,
+            hero: 0,
+            kit_shield: 0,
+            kit_coins: 0,
+            kit_health: 0,
         }
     }
 }
@@ -109,10 +145,28 @@ mod tests {
             damage: 2,
             dash: 1,
             fx_lite: true,
+            shake: false,
+            weather: false,
+            fps: 144,
+            hero: 3,
+            kit_shield: 2,
+            kit_coins: 1,
+            kit_health: 0,
         };
         let text = serde_json::to_string(&save).unwrap();
         let parsed: SaveData = serde_json::from_str(&text).unwrap();
         assert_eq!(parsed, save);
+    }
+
+    #[test]
+    fn saves_without_shelter_settings_keep_the_defaults() {
+        let text = r#"{"version":2,"echoes":5,"runs":1,"best_room":2,"vitality":0,"damage":0,"dash":0,"fx_lite":false}"#;
+        let data: SaveData = serde_json::from_str(text).unwrap();
+        assert!(data.shake);
+        assert!(data.weather);
+        assert_eq!(data.fps, 60);
+        assert_eq!(data.hero, 0);
+        assert_eq!(data.kit_shield + data.kit_coins + data.kit_health, 0);
     }
 
     #[test]

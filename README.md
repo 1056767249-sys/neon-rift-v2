@@ -1,12 +1,19 @@
 # Neon Rift V2
 
-A cyberpunk platform roguelite for Gizlet OS and desktop: a 640x480 viewport onto a 1280x480 combat world. Run, jump, shoot, dash, clear rooms, swap weapons, die, bank echoes and return stronger.
+A cyberpunk platform roguelite for Gizlet OS and desktop: a 640x480 viewport onto a 1280x480 combat world. It opens on a boot cut-scene, hands over to a three-row title, and drops you in a disaster shelter where the map board, roster, talents and supply stall are all places you walk between. Then: run, jump, shoot, dash, clear rooms, swap weapons, die, bank echoes and return stronger.
 
 The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b717067f6e2`.
 
 ## Scope
 
-- Seven character sheets, all usable from 残响站, each animated from its own pose track.
+- Three screens before the first shot: a skippable boot cut-scene (signal handshake, a rift
+  tearing the grid open, the wordmark), a title with 开始游戏 / 存档 / 设置, and 灾民临时聚集地 —
+  the shelter hub.  Six stalls stand along the floor, 地图 / 角色 / 天赋 / 商店 / 存档 / 设置, and
+  each one opens a terminal panel over the camp instead of pushing a menu onto a list.  The hub is
+  where a run is armed: the map board shows the seven slots, the forks, the boss and the supplies
+  waiting for you, and its button walks you through the rift.
+- Seven character sheets, all usable from the roster terminal, each animated from its own pose track.
+  The pick is saved with the profile, so the shelter, the title and the run all show the same hero.
 - Sixty-three named rooms: seven painted themes crossed with nine platform skeletons (单层台地,
   双层回廊, 阶梯井, 断口坑, 双塔台, 长桥, 高层天棚, 三段台, 环巢).  Each backdrop is pixelised onto
   the same 3x3 grid as the actors.  A variant keeps its theme's weather, material, bestiary and
@@ -53,10 +60,15 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   pierce, crit, leech, shield and move speed.  Every card carries its own potency and stack cap,
   so a half-strength card that stacks five times and a double-strength card that stacks twice
   are different builds.  Cards are picked three-at-a-time at 增幅节点.
-- Two currencies: 数据币 (per-run, spent at 补给站) and 残响 (permanent, spent at 残响站).
+- Two currencies: 数据币 (per-run, spent at 补给站) and 残响 (permanent, spent at the 天赋 terminal).
 - Floor loot: 能量垫, 晶核, 数据卡, 急救包, 护盾电池 and 熔核, with a short magnet radius.
 - Kill chains with a 1.8 s window, screen shake, room clear payouts and an S/A/B/C end rating.
-- Permanent upgrades at 残响站 (Echo Station): vitality, damage and dash cooldown.
+- Permanent upgrades at the 天赋 terminal: vitality, damage and dash cooldown, five tiers each.
+  The 商店 stall sells one-run supplies for 残响 — shield battery, spare magazine (+15 coins on
+  arrival) and field ration (+1 max HP) — three of each, spent the moment the run starts.
+- Settings live on the same hub (and on the title): effect density, screen shake, moving weather
+  and a 60 / 120 / 144 / 240 target frame rate.  Saving is automatic after every settlement; the
+  存档 board shows the file name, the totals and a two-step 清除进度 that keeps your settings.
 - Versioned save under `GIZLET_SAVE_DIR`; echoes survive death and v1 saves migrate automatically.
 - Frame-by-frame sprite animation: every character and enemy runs a hand-authored pose track
   (idle breath, four-frame run, jump, dash with afterimages, muzzle kick, hover, shamble, float),
@@ -94,13 +106,13 @@ Gizlet buttons are read through `gizlet-device-input`, which applies the player'
 
 | Gizlet button | Action | Default desktop key |
 | --- | --- | --- |
-| D-pad | Move and aim; Up/Down selects station and shop rows | Arrow keys / WASD |
-| Left/Right | Swap character at the station; pick a 增幅 card or a route at a fork | Q / E |
-| A | Jump, confirm, buy upgrade, or enter an open gate | Space, Enter, K |
+| D-pad | Move and aim; Up/Down picks a row in a panel or the shop | Arrow keys / WASD |
+| Left/Right | Walk between shelter stalls; swap character, adjust a setting; pick a card or a route | Q / E |
+| A | Jump, confirm, open a stall, buy, or enter an open gate | Space, Enter, K |
 | B | Fire the equipped weapon; leave the shop | Backspace, J |
 | Down + B | Slide dash | Down + Backspace |
 | X | EMP burst: clears nearby bullets and chips nearby enemies | I |
-| Start | Pause | P |
+| Start | Pause; close a panel; leave the shelter for the title | P |
 
 ## Performance
 
@@ -116,23 +128,25 @@ Reference run — Ryzen 5 5600, Radeon RX 6750 GRE 10 GB, Windows 10, 640x480 wi
 
 | pass | result |
 | --- | --- |
-| 60 Hz locked | 59.8 fps, p99 17.6 ms, worst 17.6 ms, no missed frames |
-| 120 Hz locked | 122.1 fps, p99 9.0 ms, worst 9.1 ms |
-| 144 Hz locked | 143.6 fps, p99 7.6 ms, worst 7.7 ms |
-| 240 Hz locked | 234.4 fps, p99 5.0 ms, worst 5.2 ms |
-| unlocked, combat | 1.73 ms average frame (1.67 ms median) → ~576 fps |
-| unlocked, station | 0.20 ms → ~5 000 fps |
-| logic only | 4.2 us per update, 0.03% of a 60 Hz frame |
+| 60 Hz locked | 59.7 fps, p99 17.6 ms, worst 17.6 ms, no missed frames |
+| 120 Hz locked | 121.5 fps, p99 9.1 ms, worst 9.1 ms |
+| 144 Hz locked | 144.2 fps, p99 7.5 ms, worst 7.7 ms |
+| 240 Hz locked | 238.9 fps, p99 5.0 ms, worst 5.1 ms |
+| unlocked, combat | 1.79 ms average frame (1.72 ms median) → ~560 fps |
+| unlocked, shelter | 0.28 ms → ~3 550 fps |
+| logic only | 4.8 us per update, 0.03% of a 60 Hz frame |
 
 Rendering is the entire cost; the rules are nearly free.  The combat frame is about 1.5x the
 single-screen build — the backdrop is drawn twice for parallax and the weather pool covers the
-whole world — and still sits at roughly a tenth of a 60 Hz budget.  The cap lives in `main.rs`
-(`SetTargetFPS(60)`) — raise it to 120 or 144 if the target display supports it.
+whole world — and still sits at roughly a tenth of a 60 Hz budget.  The cap starts at 60 Hz in
+`main.rs` (`SetTargetFPS(60)`) and the 设置 terminal can move it to 120 / 144 / 240; the host
+applies a saved value on the next frame.
 
 ## Key files
 
 - `gizlet.toml` — Store metadata and package declarations.
-- `src/main.rs` — Application entry, render loop and input.
+- `src/main.rs` — Application entry, render loop, input and the shared draw helpers.
+- `src/screens.rs` — Boot cut-scene, title screen, shelter hub and the six terminal panels.
 - `src/game.rs` — Pure game state and rules, with unit tests.  The room generator lives here too:
   `Layout` (the nine skeletons) crossed with the seven themes gives `ROOM_COUNT` rooms, and
   `auto_loot` / `gun_spots` place pickups on the ledges the skeleton actually produces.

@@ -4,17 +4,19 @@ version = "0.2.0"
 kind = "app"
 category = "game"
 subcategories = ["action", "platformer", "shooter", "rpg"]
-description = "Walk a seven-slot route with three forks through sixty-three rooms built from seven hand-painted neon themes and nine platform skeletons, cross 1280x480 scrolling combat rooms in a 640x480 viewport, swap between thirty-six weapons and spend echoes on permanent upgrades. Full Chinese UI with hand-cut pixel sprites."
+description = "A boot cut-scene, a title screen and a disaster shelter where the map board, roster, talents and supply stall are places you walk between. Then walk a seven-slot route with three forks through sixty-three rooms built from seven hand-painted neon themes and nine platform skeletons, cross 1280x480 scrolling combat rooms in a 640x480 viewport, swap between thirty-six weapons and spend echoes on permanent talents. Full Chinese UI with hand-cut pixel sprites."
 color = "#28E0D0"
 license = "MIT"
 runtime = 1
 icon = "store/icon.png"
 cover = "store/cover.png"
 screenshots = [
+  "store/screenshots/title.png",
+  "store/screenshots/station.png",
+  "store/screenshots/map.png",
   "store/screenshots/combat.png",
   "store/screenshots/room2.png",
   "store/screenshots/gate.png",
-  "store/screenshots/station.png",
   "store/screenshots/settlement.png",
 ]
 
@@ -22,7 +24,7 @@ screenshots = [
 zh-CN = "霓虹裂隙 V2"
 
 [descriptions]
-zh-CN = "在 640×480 视口、1280×480 滚动战斗地图中走过七格路线、三次分叉，穿越七套手绘主题与九种平台骨架衍生的六十三间霓虹房间，切换三十六把武器，死亡后带回残响并永久强化自己。"
+zh-CN = "开机动画、标题页，再到灾民临时聚集地：地图板、角色档案、天赋、商店都是营地里要走过去打开的摊位。从地图出发，在 640×480 视口、1280×480 滚动战斗地图中走过七格路线、三次分叉，穿越七套手绘主题与九种平台骨架衍生的六十三间霓虹房间，切换三十六把武器，死亡后带回残响并永久强化自己。"
 
 [about]
 en = "store/about.en.md"
@@ -35,8 +37,8 @@ actions = { zh-CN = "移动与瞄准" }
 
 [[controls]]
 button = "a"
-action = "Jump, confirm, or enter an open gate"
-actions = { zh-CN = "跳跃 / 确认 / 进入已开启的门" }
+action = "Jump, confirm, open a stall, or enter an open gate"
+actions = { zh-CN = "跳跃 / 确认 / 打开摊位 / 进入已开启的门" }
 
 [[controls]]
 button = "b"
@@ -50,8 +52,8 @@ actions = { zh-CN = "电磁脉冲：清弹并伤害附近敌人" }
 
 [[controls]]
 button = "start"
-action = "Pause and return to Launcher"
-actions = { zh-CN = "暂停并返回 Launcher" }
+action = "Pause; close a panel; leave the shelter for the title"
+actions = { zh-CN = "暂停 / 关闭面板 / 离开聚集地回到标题" }
 
 [[packages]]
 target = "aarch64-unknown-linux-gnu"
