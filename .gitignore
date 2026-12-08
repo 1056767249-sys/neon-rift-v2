@@ -1,4 +1,5 @@
 /target/
+/build/
 /dist/
 *.gzl
 .DS_Store

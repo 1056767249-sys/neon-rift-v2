@@ -132,6 +132,19 @@ Toolchain versions used here: Rust 1.100.1, Cargo 1.100.1, Python 3.13, CMake 4.
 rustup target add aarch64-unknown-linux-gnu
 ```
 
+`scripts/package.sh` normally drives `scripts/zig-cc`, a POSIX sh wrapper. Windows cannot exec that, so build the native driver once and point Cargo at it:
+
+```sh
+cc -O2 -o build/zig-cc.exe scripts/zig-cc-win.c
+python -m pip install ziglang
+python scripts/make-raylib-stub.py
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="$PWD/build/zig-cc.exe"
+export GIZLET_RAYLIB_LIB="$PWD/build/gizlet-lib"
+bash scripts/package.sh
+```
+
+The driver expands the linker response file rustc writes and injects `-target aarch64-linux-gnu`; on Linux cc-rs supplies both to the sh wrapper. `make-raylib-stub.py` covers the other host-only piece: runtime 1's `libraylib.so.600` lives on the card or in a Bazel build, so the script emits an empty shared object that carries that SONAME. It is never shipped and never called — the device resolves the real library at launch.
+
 On Windows with MinGW, `raylib-sys` needs `libclang.dll` and the MinGW headers. This project's local verification used a NuGet `libclang.runtime.win-x64` DLL and these variables, with `MINGW` pointing at the MinGW root:
 
 ```sh
