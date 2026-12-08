@@ -168,14 +168,14 @@ pub static SPECS: [FxSpec; FX_COUNT] = [
     fx("命中碎线", TEXT, CYAN, Shape::Streak, 1.0, 130.0, 130.0, 0.0, TAU, 0.16, 0.10, 120.0, 1.0, true, false, LAYER_FRONT),
     fx("熔痕余烬", ORANGE, RED, Shape::Dot, 2.0, 60.0, 70.0, UP, 0.9, 0.55, 0.30, -20.0, 0.8, false, false, LAYER_FRONT),
     // 环境：细雨、酸雨、霓虹雨、数据雪、灰烬、数据尘、广告碎片、暴雨
-    fx("细雨", Color { r: 206, g: 226, b: 248, a: 255 }, Color { r: 238, g: 246, b: 255, a: 255 }, Shape::Streak, 8.0, 250.0, 60.0, DOWN, 0.10, 0.42, 0.10, 0.0, 0.0, true, false, LAYER_BACK),
+    fx("细雨", Color { r: 162, g: 190, b: 222, a: 255 }, Color { r: 208, g: 228, b: 250, a: 255 }, Shape::Streak, 7.0, 250.0, 60.0, DOWN, 0.10, 0.42, 0.10, 0.0, 0.0, true, false, LAYER_BACK),
     fx("酸雨", GREEN, CYAN, Shape::Streak, 5.0, 210.0, 40.0, DOWN, 0.08, 0.50, 0.12, 0.0, 0.0, true, false, LAYER_BACK),
     fx("霓虹雨", MAGENTA, CYAN, Shape::Streak, 10.0, 270.0, 50.0, DOWN + 0.18, 0.08, 0.40, 0.10, 0.0, 0.0, true, false, LAYER_BACK),
     fx("数据雪", TEXT, CYAN, Shape::Diamond, 2.0, 34.0, 22.0, DOWN, 0.9, 2.6, 1.0, 0.0, 0.2, false, false, LAYER_BACK),
     fx("灰烬", ORANGE, Color { r: 148, g: 142, b: 166, a: 255 }, Shape::Dot, 2.0, 40.0, 36.0, UP, 0.8, 1.8, 0.9, -12.0, 0.4, false, false, LAYER_BACK),
     fx("数据尘", Color { r: 216, g: 116, b: 255, a: 255 }, CYAN, Shape::Square, 2.0, 26.0, 30.0, 0.0, TAU, 1.4, 0.8, 0.0, 0.3, false, false, LAYER_BACK),
     fx("广告碎片", YELLOW, MAGENTA, Shape::Shard, 5.0, 70.0, 60.0, DOWN, 0.6, 1.1, 0.5, 90.0, 0.5, true, true, LAYER_BACK),
-    fx("暴雨", Color { r: 226, g: 238, b: 255, a: 255 }, TEXT, Shape::Streak, 13.0, 360.0, 80.0, DOWN + 0.28, 0.06, 0.32, 0.08, 0.0, 0.0, true, false, LAYER_BACK),
+    fx("暴雨", Color { r: 190, g: 212, b: 240, a: 255 }, Color { r: 226, g: 240, b: 255, a: 255 }, Shape::Streak, 11.0, 360.0, 80.0, DOWN + 0.28, 0.06, 0.32, 0.08, 0.0, 0.0, true, false, LAYER_BACK),
     // 裂隙：空间碎线、倒放粒子、紫雾流、地面裂缝光、扭曲浮尘、虚空微点、轮回残响
     fx("空间碎线", MAGENTA, TEXT, Shape::Streak, 6.0, 140.0, 90.0, 0.0, TAU, 0.36, 0.22, 0.0, 0.6, true, false, LAYER_BACK),
     fx("倒放粒子", TEXT, CYAN, Shape::Dot, 2.0, 90.0, 50.0, UP, 0.35, 0.70, 0.30, 30.0, 0.2, true, false, LAYER_BACK),
@@ -614,11 +614,16 @@ impl WeatherField {
     }
 
     /// Advance weather emission.  Rates are particles per second per band.
+    ///
+    /// The curtain is a screen-space effect: a column is chosen in viewport
+    /// coordinates and only then placed into the world at `camera_x`, so the
+    /// rain keeps falling wherever the hero has walked to.
     pub fn update(
         &mut self,
         dt: f32,
         room: usize,
         player: &crate::game::Rect,
+        camera_x: f32,
         pool: &mut ParticlePool,
     ) {
         self.clock += dt;
@@ -640,6 +645,8 @@ impl WeatherField {
             (mid, 1, false),
             (near, 2, true),
         ];
+        let player_screen =
+            crate::game::Rect::new(player.x - camera_x, player.y, player.w, player.h);
         for &(rate, band, near_band) in layers.iter() {
             self.accumulator[band] += dt * rate * pool.density();
             let mut guard = 0;
@@ -647,14 +654,14 @@ impl WeatherField {
                 self.accumulator[band] -= 1.0;
                 guard += 1;
                 let r = pool.rand();
-                let x = 12.0 + r * 616.0;
+                let sx = 12.0 + r * 616.0;
                 let r = pool.rand();
                 let y = match band {
                     0 => 116.0 + r * 170.0,
                     1 => 160.0 + r * 220.0,
                     _ => 220.0 + r * 206.0,
                 };
-                if !Self::visible(x, y, player, near_band) {
+                if !Self::visible(sx, y, &player_screen, near_band) {
                     continue;
                 }
                 let fx = match (theme, band) {
@@ -671,7 +678,7 @@ impl WeatherField {
                     (5, _) => Fx::Reverse,
                     _ => Fx::VoidMote,
                 };
-                pool.spawn_spec(fx, x, y, 1.0);
+                pool.spawn_spec(fx, sx + camera_x, y, 1.0);
             }
         }
         // Lightning and rift flickers drive the HUD glitch cue, but only in
@@ -768,10 +775,36 @@ mod tests {
         let player = crate::game::Rect::new(300.0, 360.0, 32.0, 64.0);
         // Force every spawn to land inside the player and under the HUD.
         for _ in 0..200 {
-            weather.update(0.2, 0, &player, &mut pool);
+            weather.update(0.2, 0, &player, 0.0, &mut pool);
         }
         for slot in pool.slots.iter().filter(|slot| slot.active) {
             assert!(WeatherField::visible(slot.x, slot.y, &player, false));
+        }
+    }
+
+    #[test]
+    fn weather_follows_the_camera_into_the_far_half() {
+        // The curtain is a viewport effect: with the camera parked at the far
+        // wall, every flake must still land inside the visible half.
+        let mut pool = ParticlePool::new();
+        let mut weather = WeatherField::new();
+        let camera = crate::game::WORLD_W - crate::game::SCREEN_W as f32;
+        let player = crate::game::Rect::new(camera + 300.0, 360.0, 32.0, 64.0);
+        for _ in 0..200 {
+            weather.update(0.2, 0, &player, camera, &mut pool);
+        }
+        let live: Vec<f32> = pool
+            .slots
+            .iter()
+            .filter(|slot| slot.active)
+            .map(|slot| slot.x)
+            .collect();
+        assert!(!live.is_empty(), "weather should still be emitting");
+        for x in live {
+            assert!(
+                x >= camera - 1.0 && x <= camera + 640.0,
+                "weather at {x} left the visible half (camera {camera})"
+            );
         }
     }
 

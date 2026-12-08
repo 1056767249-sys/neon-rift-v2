@@ -4547,8 +4547,9 @@ impl Game {
         let in_room = !matches!(self.scene, Scene::Station | Scene::Settlement);
         if in_room {
             let player_rect = self.player.rect;
+            let camera_x = self.camera_x;
             self.weather
-                .update(dt, self.room_index, &player_rect, &mut self.particles);
+                .update(dt, self.room_index, &player_rect, camera_x, &mut self.particles);
         }
 
         if self.fx_tick <= 0.0 {

@@ -1863,7 +1863,7 @@ fn main() {
                 game.room_cleared = true;
                 game.rooms_cleared = 1;
                 game.kills = 3;
-                game.player.rect.x = gate_rect().x + 4.0;
+                game.player.rect.x = gate_rect().x - 46.0;
                 game.player.rect.y = 424.0 - game.player.rect.h;
                 game.camera_x = WORLD_W - SCREEN_W as f32;
                 game.weapon = WeaponKind::Rail;
@@ -2046,8 +2046,13 @@ fn main() {
                 // Run the real emitter for a moment so the still shows the
                 // weather particles and not just the painted backdrop.
                 for _ in 0..48 {
-                    game.weather
-                        .update(0.05, game.room_index, &game.player.rect, &mut game.particles);
+                    game.weather.update(
+                        0.05,
+                        game.room_index,
+                        &game.player.rect,
+                        game.camera_x,
+                        &mut game.particles,
+                    );
                     game.particles.update(0.05, &game.platforms);
                 }
             }
@@ -2297,6 +2302,17 @@ fn main() {
             _ => game.start_run(),
         }
         game.player.invuln = 0.0;
+        // Weather needs a moment to fill the frame.  Without this the stills
+        // show a clear night even in the rain rooms.
+        if game.scene == Scene::Combat {
+            let player_rect = game.player.rect;
+            let camera_x = game.camera_x;
+            for _ in 0..40 {
+                game.weather
+                    .update(0.05, game.room_index, &player_rect, camera_x, &mut game.particles);
+                game.particles.update(0.05, &game.platforms);
+            }
+        }
         unsafe {
             for _ in 0..4 {
                 raylib_sys::BeginDrawing();

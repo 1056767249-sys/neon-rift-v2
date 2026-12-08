@@ -109,15 +109,17 @@ Reference run — Ryzen 5 5600, Radeon RX 6750 GRE 10 GB, Windows 10, 640x480 wi
 
 | pass | result |
 | --- | --- |
-| 60 Hz locked | 59.1 fps, p99 17.4 ms, worst 17.4 ms, no missed frames |
-| 120 Hz locked | 120.1 fps, p99 9.1 ms, worst 9.1 ms |
-| 144 Hz locked | 143.2 fps, p99 7.4 ms, worst 7.5 ms |
-| 240 Hz locked | 244.4 fps, p99 5.0 ms, worst 5.0 ms |
-| unlocked, combat | 1.21 ms average frame (1.16 ms median) → ~827 fps |
+| 60 Hz locked | 59.8 fps, p99 17.6 ms, worst 17.6 ms, no missed frames |
+| 120 Hz locked | 122.1 fps, p99 9.0 ms, worst 9.1 ms |
+| 144 Hz locked | 143.6 fps, p99 7.6 ms, worst 7.7 ms |
+| 240 Hz locked | 234.4 fps, p99 5.0 ms, worst 5.2 ms |
+| unlocked, combat | 1.73 ms average frame (1.67 ms median) → ~576 fps |
 | unlocked, station | 0.20 ms → ~5 000 fps |
-| logic only | 2.9 us per update, 0.2% of a 60 Hz frame |
+| logic only | 4.2 us per update, 0.03% of a 60 Hz frame |
 
-Rendering is the entire cost; the rules are nearly free.  The cap lives in `main.rs`
+Rendering is the entire cost; the rules are nearly free.  The combat frame is about 1.5x the
+single-screen build — the backdrop is drawn twice for parallax and the weather pool covers the
+whole world — and still sits at roughly a tenth of a 60 Hz budget.  The cap lives in `main.rs`
 (`SetTargetFPS(60)`) — raise it to 120 or 144 if the target display supports it.
 
 ## Key files
