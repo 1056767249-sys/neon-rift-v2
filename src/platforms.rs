@@ -39,19 +39,24 @@ pub enum Material {
     Data,
     /// 废弃站台：开裂的混凝土。
     Concrete,
+    /// 裂隙外围：板面本身就是一道没缝上的口子。
+    Rift,
 }
 
 impl Material {
-    /// The material of the n-th painted room.
+    /// The material of the n-th painted room.  The eighth theme (裂隙外围)
+    /// stands on the same data slabs as the sixth — it is the core's own shore,
+    /// so the floor there is already made of the stuff the rift is built from.
     pub fn of_room(room: usize) -> Self {
-        match room % 7 {
+        match room % 8 {
             0 => Material::NeonSteel,
             1 => Material::Crystal,
             2 => Material::Slag,
             3 => Material::Bone,
             4 => Material::RustedSteel,
             5 => Material::Data,
-            _ => Material::Concrete,
+            6 => Material::Concrete,
+            _ => Material::Rift,
         }
     }
 
@@ -66,6 +71,7 @@ impl Material {
             Material::RustedSteel => &[Shape::Crate, Shape::Grate, Shape::Rail],
             Material::Data => &[Shape::Slab, Shape::Ring, Shape::Pillar],
             Material::Concrete => &[Shape::Slab, Shape::Pillar, Shape::Plank],
+            Material::Rift => &[Shape::Slab, Shape::Ring, Shape::Pillar],
         }
     }
 }
@@ -302,6 +308,38 @@ fn palette(material: Material) -> Palette {
             detail: Color {
                 r: 0x8c,
                 g: 0xe6,
+                b: 0xff,
+                a: 255,
+            },
+        },
+        Material::Rift => Palette {
+            body: Color {
+                r: 0x24,
+                g: 0x1a,
+                b: 0x38,
+                a: 255,
+            },
+            shade: Color {
+                r: 0x12,
+                g: 0x0c,
+                b: 0x20,
+                a: 255,
+            },
+            top: Color {
+                r: 0x6a,
+                g: 0x58,
+                b: 0xa0,
+                a: 255,
+            },
+            glow: Color {
+                r: 0xe8,
+                g: 0xdc,
+                b: 0xff,
+                a: 255,
+            },
+            detail: Color {
+                r: 0xa8,
+                g: 0x92,
                 b: 0xff,
                 a: 255,
             },
@@ -599,6 +637,20 @@ unsafe fn detail(skin: &PlatformSkin, rect: Rect, p: &Palette, time: f32) {
             let run = ((time * 46.0) as i32 % w.max(4.0) as i32) as f32;
             fill(x + run.min(w - 2.0), y + 1.0, 2.0, 2.0, tint(p.glow, 200));
         }
+        Material::Rift => {
+            // 板面中间一条没缝上的口子，两端各留一撮浮空碎屑。
+            let mid = x + w * 0.5;
+            fill(mid - 1.0, y, 2.0, h, tint(p.glow, 190));
+            let mut k = 0;
+            while k < 3 {
+                let seed = hash(skin.seed.wrapping_add(k as u32 * 37));
+                let cx = x + 4.0 + (seed % 1000) as f32 / 1000.0 * (w - 8.0);
+                fill(cx, y + 1.0, 1.0, 2.0, tint(p.detail, 160));
+                k += 1;
+            }
+            fill(x + 2.0, y - 2.0, 1.0, 1.0, tint(p.glow, 150));
+            fill(x + w - 3.0, y - 2.0, 1.0, 1.0, tint(p.glow, 150));
+        }
         Material::Concrete => {
             // 骨料斑点
             let mut k = 0;
@@ -742,6 +794,17 @@ pub unsafe fn draw_floor(material: Material, y: f32, accent: Color, time: f32) {
                 tint(p.glow, 34),
                 tint(p.glow, 0),
             );
+        }
+        Material::Rift => {
+            // 地板下透出来的裂隙光，几道竖脉随时间明灭。
+            let mut k = 0;
+            while k < 5 {
+                let seed = hash(0x5e11_u32.wrapping_add(k as u32 * 61));
+                let cx = (seed % 1280) as f32;
+                let pulse = 0.5 + 0.5 * (time * 0.9 + k as f32 * 1.7).sin();
+                fill(cx, y + 6.0, 2.0, 16.0, tint(p.glow, (24.0 + 46.0 * pulse) as u8));
+                k += 1;
+            }
         }
         Material::Concrete => {
             // 站台边缘的黄色警示带

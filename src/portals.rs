@@ -9,7 +9,7 @@
 //! The opening keeps the same place on the wall in every room, so the
 //! route stays readable, but the way it looks tells you where you are.
 
-use crate::game::{gate_rect, Rect, WORLD_W};
+use crate::game::{gate_rect, Rect};
 use crate::platforms::Material;
 use raylib_sys::{
     Color, DrawCircle, DrawEllipse, DrawLine, DrawRectangle, DrawRectangleGradientV,
@@ -68,10 +68,20 @@ unsafe fn jamb(x: f32, y: f32, h: f32, color: Color) {
 /// Draw the exit of a room.
 pub unsafe fn draw_portal(material: Material, open: bool, time: f32, accent: Color) {
     let g: Rect = gate_rect();
-    let x = g.x;
-    let y = g.y;
-    let w = g.w;
-    let h = g.h;
+    draw_portal_at(g.x, g.y, g.w, g.h, material, open, time, accent);
+}
+
+/// 同一扇门画在别处：左右两头的门都用它，只是 x 不同。
+pub unsafe fn draw_portal_at(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    material: Material,
+    open: bool,
+    time: f32,
+    accent: Color,
+) {
     match material {
         Material::NeonSteel => street_shutter(x, y, w, h, open, time, accent),
         Material::Crystal => crystal_fissure(x, y, w, h, open, time, accent),
@@ -80,6 +90,40 @@ pub unsafe fn draw_portal(material: Material, open: bool, time: f32, accent: Col
         Material::RustedSteel => container_door(x, y, w, h, open, time, accent),
         Material::Data => data_vortex(x, y, w, h, open, time, accent),
         Material::Concrete => platform_turnstile(x, y, w, h, open, time, accent),
+        Material::Rift => rift_tear(x, y, w, h, open, time, accent),
+    }
+}
+
+/// 裂隙外围：这面墙上没有门，只有一道竖着的口子。关着时几乎合拢，开着
+/// 时张开一人多高，边缘的碎屑往外飘。
+unsafe fn rift_tear(x: f32, y: f32, w: f32, h: f32, open: bool, time: f32, accent: Color) {
+    let dark = Color {
+        r: 0x14,
+        g: 0x0e,
+        b: 0x22,
+        a: 255,
+    };
+    let cx = x + w * 0.5;
+    let seam = if open {
+        w * (0.46 + 0.06 * (time * 1.7).sin())
+    } else {
+        w * 0.10
+    };
+    // 口子本身
+    fill(cx - seam * 0.5, y, seam, h, tint(dark, 250));
+    // 两边的断边：上宽下窄，像被撕开的
+    for k in 0..6 {
+        let drop = y + 8.0 + k as f32 * (h - 16.0) / 5.0;
+        let notch = 2.0 + ((k * 7) % 5) as f32;
+        fill(cx - seam * 0.5 - notch, drop, notch, 2.0, tint(dark, 220));
+        fill(cx + seam * 0.5, drop + 3.0, notch, 2.0, tint(dark, 220));
+    }
+    if open {
+        fill(cx - seam * 0.5, y, seam, h, tint(accent, 34));
+        opening(cx - seam * 0.5, y, seam, h, accent, time);
+    } else {
+        // 合拢时只剩一条亮线，告诉人这里能开。
+        fill(cx - 1.0, y + 6.0, 2.0, h - 12.0, tint(accent, 90));
     }
 }
 
@@ -544,6 +588,12 @@ unsafe fn platform_turnstile(x: f32, y: f32, w: f32, h: f32, open: bool, time: f
 /// sticker on the edge of the screen.
 pub unsafe fn draw_portal_frame(material: Material, _open: bool, _time: f32) {
     let g = gate_rect();
+    draw_portal_frame_at(g.x, g.y, g.w, g.h, material);
+}
+
+/// 门框画在别处，用于左门。
+pub unsafe fn draw_portal_frame_at(x: f32, y: f32, w: f32, h: f32, material: Material) {
+    let g = Rect { x, y, w, h };
     let color = match material {
         Material::NeonSteel => Color {
             r: 0x2b,
@@ -587,13 +637,14 @@ pub unsafe fn draw_portal_frame(material: Material, _open: bool, _time: f32) {
             b: 0x30,
             a: 255,
         },
+        Material::Rift => Color {
+            r: 0x22,
+            g: 0x18,
+            b: 0x34,
+            a: 255,
+        },
     };
     // 墙面暗带，把门框从背景里托出来
-    fill(
-        WORLD_W - 52.0,
-        g.y - 34.0,
-        52.0,
-        g.h + 34.0,
-        tint(color, 110),
-    );
+    let band_x = if x < 8.0 { 0.0 } else { x - 8.0 };
+    fill(band_x, g.y - 34.0, w + 16.0, g.h + 34.0, tint(color, 110));
 }

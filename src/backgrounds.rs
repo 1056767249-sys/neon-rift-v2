@@ -15,8 +15,8 @@ use raylib_sys::{
     Color, DrawRectangle, DrawRectangleGradientV, DrawTexturePro, Rectangle, Texture2D, Vector2,
 };
 
-/// Number of painted rooms.
-pub const BG_COUNT: usize = 7;
+/// Number of painted rooms: one per theme.
+pub const BG_COUNT: usize = 8;
 
 static BG_PNGS: [&[u8]; BG_COUNT] = [
     include_bytes!("../assets/backgrounds/bg_01.png"),
@@ -26,6 +26,7 @@ static BG_PNGS: [&[u8]; BG_COUNT] = [
     include_bytes!("../assets/backgrounds/bg_05.png"),
     include_bytes!("../assets/backgrounds/bg_06.png"),
     include_bytes!("../assets/backgrounds/bg_07.png"),
+    include_bytes!("../assets/backgrounds/bg_08.png"),
 ];
 
 /// What the weather layer of a room does.
@@ -45,6 +46,9 @@ pub enum Weather {
     Data,
     /// Dust motes and a slow flicker of the failing tubes.
     Dust,
+    /// Torn light: motes pulled upward into a vertical seam that keeps opening
+    /// and closing where the rift shows through.
+    Rift,
 }
 
 impl Weather {
@@ -56,7 +60,8 @@ impl Weather {
             3 => Weather::Fog,
             4 => Weather::Storm,
             5 => Weather::Data,
-            _ => Weather::Dust,
+            6 => Weather::Dust,
+            _ => Weather::Rift,
         }
     }
 }
@@ -100,10 +105,16 @@ pub fn room_accent(room: usize) -> Color {
             b: 0xff,
             a: 255,
         },
-        _ => Color {
+        6 => Color {
             r: 0xff,
             g: 0xc4,
             b: 0x5c,
+            a: 255,
+        },
+        _ => Color {
+            r: 0xd6,
+            g: 0xc8,
+            b: 0xff,
             a: 255,
         },
     }
@@ -262,6 +273,7 @@ pub unsafe fn draw_weather(room: usize, time: f32) {
         Weather::Storm => weather_storm(time),
         Weather::Data => weather_data(time),
         Weather::Dust => weather_dust(time),
+        Weather::Rift => weather_rift(time),
     }
 }
 
@@ -611,6 +623,73 @@ unsafe fn weather_dust(time: f32) {
                 b: 208,
                 a: 255,
             }, (40.0 + 90.0 * on) as u8),
+        );
+    }
+}
+
+/// Torn light: motes pulled upward toward a vertical seam that keeps opening
+/// and closing.  The seam is the only thing in the game that reads as a hole
+/// rather than a surface, so the eighth theme gets it and nothing else does.
+unsafe fn weather_rift(time: f32) {
+    let accent = room_accent(7);
+    let open = 0.5 + 0.5 * (time * 0.7).sin();
+    let seam_x = 402.0 + (time * 9.0).sin() * 14.0;
+    let seam_w = 2.0 + open * 8.0;
+    let seam_h = 140.0 + open * 200.0;
+    let top = 250.0 - seam_h * 0.5;
+    DrawRectangleGradientV(
+        seam_x as i32,
+        top as i32,
+        seam_w as i32,
+        seam_h as i32,
+        tint(accent, 0),
+        tint(accent, (22.0 + 40.0 * open) as u8),
+    );
+    // 裂口里错位的两段横线，像被撕开又没对齐的两层。
+    for k in 0..5u32 {
+        let seed = hash(k.wrapping_mul(4099).wrapping_add(11));
+        let y = top + 24.0 + (seed % (seam_h as u32 - 40)) as f32;
+        let shift = ((seed >> 8) % 14) as f32 - 7.0;
+        DrawRectangle(
+            (seam_x + shift) as i32,
+            y as i32,
+            (seam_w * 0.7) as i32,
+            1,
+            tint(
+                Color {
+                    r: 248,
+                    g: 240,
+                    b: 255,
+                    a: 255,
+                },
+                90,
+            ),
+        );
+    }
+    // 碎光向上飘，靠近裂口时变白。
+    for i in 0..44u32 {
+        let seed = hash(i.wrapping_mul(2311).wrapping_add(53));
+        let x = (seed % 3600) as f32 / 5.0;
+        let speed = 24.0 + ((seed >> 9) % 40) as f32;
+        let phase = ((seed >> 17) % 4096) as f32;
+        let y = 460.0 - ((time * speed + phase) % 460.0);
+        let near = 1.0 - ((x - seam_x).abs() / 90.0).clamp(0.0, 1.0);
+        let color = if near > 0.55 {
+            Color {
+                r: 246,
+                g: 238,
+                b: 255,
+                a: 255,
+            }
+        } else {
+            accent
+        };
+        DrawRectangle(
+            x as i32,
+            y as i32,
+            1 + (near * 2.0) as i32,
+            3 + (near * 3.0) as i32,
+            tint(color, (40.0 + 170.0 * near) as u8),
         );
     }
 }

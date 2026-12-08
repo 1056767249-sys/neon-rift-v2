@@ -2,6 +2,7 @@ mod actor_frames;
 mod backgrounds;
 mod boss_frames;
 mod bullets;
+mod dungeon;
 mod game;
 mod palette;
 mod particles;
@@ -26,7 +27,7 @@ use actor_frames::HERO_NAMES;
 use particles::{Fx, LAYER_BACK, LAYER_FRONT, LAYER_UI};
 use gizlet_device_input::{Button, Input};
 use platforms::Material;
-use raylib_sys::{Color, Vector2 as Vec2};
+use raylib_sys::{Color, DrawEllipse, Vector2 as Vec2};
 use sprites::SpriteBank;
 use std::ffi::{c_float, c_int, CString};
 use std::sync::OnceLock;
@@ -220,26 +221,93 @@ unsafe fn draw_ui_fx(game: &Game) {
 }
 
 unsafe fn draw_gate(game: &Game) {
-    // The exit is a hatch cut into the right wall, so it reads as part of the
-    // room instead of a box floating next to the screen edge.  Its shape
-    // follows the room: the street has a rolling shutter, the harbour a
-    // container door, the corridor a data vortex.
+    // 门跟着房间图走：左右两头各一个口（只画连通的那头），中段再多一口
+    // 竖井（地面上的是下行，天花板的是上行）。一层的形状因此写在房间里，
+    // 不用退出去看地图。
     let material = Material::of_room(game.room_index);
     let accent = room_accent(game);
-    portals::draw_portal_frame(material, game.gate_open, game.time);
-    portals::draw_portal(material, game.gate_open, game.time, accent);
-
-    // 顶部指示灯与门牌
     let g = gate_rect();
-    let c = if game.gate_open { CYAN } else { MAGENTA };
-    fill_rect(g.x - 10.0, g.y - 36.0, g.w + 10.0, 2.0, tint(c, 200));
-    text_centered(
-        if game.gate_open { "出口" } else { "封锁" },
-        g.x + g.w / 2.0,
-        g.y as i32 - 50,
-        12,
-        c,
-    );
+    let cell = game.map.at(game.cell);
+    let opens = |door: u8| cell.map(|c| c.has(door)).unwrap_or(false);
+    let boss_room = game.node_kind == NodeKind::Boss;
+    let east = boss_room || opens(dungeon::DOOR_E);
+    let west = opens(dungeon::DOOR_W);
+    let south = opens(dungeon::DOOR_S);
+    let north = opens(dungeon::DOOR_N);
+
+    if east {
+        portals::draw_portal_frame(material, game.gate_open, game.time);
+        portals::draw_portal(material, game.gate_open, game.time, accent);
+        portal_sign(g.x, g.y, g.w, game.gate_open, boss_room);
+    }
+    if west {
+        let wx = 10.0;
+        portals::draw_portal_frame_at(wx, g.y, g.w, g.h, material);
+        portals::draw_portal_at(
+            wx,
+            g.y,
+            g.w,
+            g.h,
+            material,
+            game.gate_open,
+            game.time,
+            accent,
+        );
+        portal_sign(wx, g.y, g.w, game.gate_open, false);
+    }
+    let sx = WORLD_W * 0.5 - g.w * 0.5;
+    if south {
+        draw_shaft(sx, 398.0, true, game.gate_open, accent, game.time);
+    }
+    if north {
+        draw_shaft(sx, 210.0, false, game.gate_open, accent, game.time);
+    }
+}
+
+/// 门上方那条灯与门牌。
+unsafe fn portal_sign(x: f32, y: f32, w: f32, open: bool, boss: bool) {
+    let c = if open { CYAN } else { MAGENTA };
+    fill_rect(x - 8.0, y - 36.0, w + 8.0, 2.0, tint(c, 200));
+    let label = if boss {
+        if open { "下行" } else { "封锁" }
+    } else if open {
+        "出口"
+    } else {
+        "封锁"
+    };
+    text_centered(label, x + w * 0.5, y as i32 - 50, 12, c);
+}
+
+/// 中段的竖井：地面上一个发光的洞（下行），或天花板上一个通风口（上行）。
+unsafe fn draw_shaft(x: f32, y: f32, down: bool, open: bool, accent: Color, time: f32) {
+    let c = if open {
+        accent
+    } else {
+        tint(accent, 90)
+    };
+    let w = 58.0;
+    let cx = x + w * 0.5;
+    // 井口：三层压扁的椭圆，越里越亮。
+    for k in 0..3 {
+        let shrink = k as f32 * 7.0;
+        DrawEllipse(
+            cx as i32,
+            y as i32,
+            (w * 0.5 - shrink).max(2.0),
+            (9.0 - k as f32 * 2.0).max(1.0),
+            tint(c, (30 + k * 26) as u8),
+        );
+    }
+    // 箭头：两条斜方块拼成 V（下行）或 ∧（上行），轻轻上下浮动。
+    let dir = if down { 1.0 } else { -1.0 };
+    let bob = (time * 2.6).sin() * 2.0;
+    let ay = y + dir * (12.0 + bob);
+    for k in 0..5 {
+        let off = k as f32;
+        let yy = ay + dir * off * 3.0;
+        fill_rect(cx - off * 3.0 - 2.0, yy, 3.0, 2.0, c);
+        fill_rect(cx + off * 3.0, yy, 3.0, 2.0, c);
+    }
 }
 
 /// The character sheet already holds the weapon pose, so nothing is attached
@@ -600,9 +668,8 @@ unsafe fn draw_hud(game: &Game) {
     widgets::plate(mid, HUD_Y, HUD_W, HUD_H, room_accent(game), 246);
 
     let node_label = format!(
-        "节点 {}/{} · {}",
+        "第 {} 层 · {}",
         game.node_index + 1,
-        NODE_COUNT,
         game.node_kind.label()
     );
     text_centered(&node_label, mid + HUD_W * 0.5, 7, HUD_TEXT, TEXT);
@@ -669,9 +736,25 @@ unsafe fn draw_hud(game: &Game) {
     } else {
         1.0
     };
-    // 路线条贴着面板底：它是这一局的骨架，压在最下沿，读完上面三行才
-    // 落到它身上。
-    route_bar(mid + 9.0, 42.0, HUD_W - 18.0, 4.0, game, progress);
+    // 本层进度：跑完了多少间。整层的形状在暂停页的地图上，这里只给摘要。
+    let total = game.map.cells.iter().flatten().count().max(1);
+    let done = game
+        .map
+        .cells
+        .iter()
+        .flatten()
+        .filter(|cell| cell.cleared)
+        .count();
+    widgets::meter(
+        mid + 9.0,
+        42.0,
+        HUD_W - 18.0,
+        4.0,
+        done as f32 / total as f32,
+        room_accent(game),
+        tint(DARK, 240),
+    );
+    let _ = progress;
 
     // ---------- 右上：残响 / 数据币 / 击杀 ----------
     let right = hud_x(2);
@@ -831,16 +914,33 @@ unsafe fn draw_hud(game: &Game) {
     widgets::key_hint(wx + 62.0, 456.0, "A", "跳跃", HUD_TEXT, tint(CYAN, 215));
 
     if game.gate_open {
-        let near_gate = game.player.rect.x + game.player.rect.w > gate_rect().x - 72.0;
-        let label = if game.at_core() {
-            if near_gate { "按 A 走进核心" } else { "核心在等你 >" }
-        } else if near_gate {
-            "按 A 进入出口"
+        let cell = game.map.at(game.cell);
+        let widens = |door: u8| cell.map(|c| c.has(door)).unwrap_or(false);
+        if let Some(door) = game.door_near() {
+            let label = match door {
+                dungeon::DOOR_S => "按 A 下到另一间",
+                dungeon::DOOR_N => "按 A 上到另一间",
+                _ if game.node_kind == NodeKind::Boss => "按 A 下行",
+                _ => "按 A 进入下一间",
+            };
+            widgets::banner(320.0, 396.0, label, YELLOW);
         } else {
-            "出口已开启 >"
-        };
-        let color = if near_gate { YELLOW } else { CYAN };
-        widgets::banner(320.0, 396.0, label, color);
+            // 门开着但人还没走到：只指方向，不喊话。
+            let hint = if game.node_kind == NodeKind::Boss || widens(dungeon::DOOR_E) {
+                "下一间在右侧 >"
+            } else if widens(dungeon::DOOR_W) {
+                "< 下一间在左侧"
+            } else if widens(dungeon::DOOR_S) {
+                "中段竖井向下"
+            } else if widens(dungeon::DOOR_N) {
+                "中段竖井向上"
+            } else {
+                ""
+            };
+            if !hint.is_empty() {
+                widgets::banner(320.0, 396.0, hint, tint(CYAN, 220));
+            }
+        }
     }
     // A gun on the floor is taken with a press, so it needs the same prompt a
     // door gets.  The exit keeps the lower slot when both are in reach.
@@ -849,8 +949,7 @@ unsafe fn draw_hud(game: &Game) {
         .and_then(|i| game.pickups.get(i))
         .map(|p| p.kind);
     if let Some(kind) = standing_on {
-        let at_gate = game.gate_open
-            && game.player.rect.x + game.player.rect.w > gate_rect().x - 72.0;
+        let at_gate = game.door_near().is_some();
         if !at_gate {
             widgets::banner(
                 320.0,
@@ -2213,6 +2312,51 @@ unsafe fn draw_settlement(game: &Game) {
     );
 }
 
+/// 本层地图：九乘七的格子，走过的是暗块，清过的是实块，脚下那格套一圈
+/// 黄边，首领房没打掉之前点一颗红芯。暂停时看，战斗时 HUD 只报进度。
+unsafe fn draw_minimap(game: &Game, x: f32, y: f32) {
+    let cw = 7.0;
+    let gap = 1.0;
+    let w = dungeon::MAP_W as f32 * (cw + gap) + 5.0;
+    let h = dungeon::MAP_H as f32 * (cw + gap) + 5.0;
+    widgets::plate(x, y, w, h, CYAN, 236);
+    text(
+        "本层",
+        (x + 4.0) as i32,
+        (y - 16.0) as i32,
+        12,
+        tint(MUTED, 235),
+    );
+    for gy in 0..dungeon::MAP_H {
+        for gx in 0..dungeon::MAP_W {
+            let pos = dungeon::Pos::new(gx, gy);
+            let Some(cell) = game.map.at(pos) else {
+                continue;
+            };
+            let px = x + 2.0 + gx as f32 * (cw + gap);
+            let py = y + 2.0 + gy as f32 * (cw + gap);
+            let color = node_color(cell.kind);
+            if cell.cleared {
+                fill_rect(px, py, cw, cw, tint(color, 225));
+            } else if cell.visited {
+                fill_rect(px, py, cw, cw, tint(color, 55));
+                outline_rect(px, py, cw, cw, tint(color, 200));
+            } else {
+                // 没走到过的房也画出来：这一层的形状要能提前看，不然地图
+                // 只是一块空框。
+                fill_rect(px, py, cw, cw, tint(DARK, 160));
+                outline_rect(px, py, cw, cw, tint(MUTED, 120));
+            }
+            if cell.kind == NodeKind::Boss && !cell.cleared {
+                fill_rect(px + 2.0, py + 2.0, 2.0, 2.0, BOSS);
+            }
+            if pos == game.cell {
+                outline_rect(px - 1.0, py - 1.0, cw + 2.0, cw + 2.0, YELLOW);
+            }
+        }
+    }
+}
+
 unsafe fn draw_paused(game: &Game) {
     draw_world(game);
     fill_rect(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32, tint(DARK, 182));
@@ -2265,6 +2409,9 @@ unsafe fn draw_paused(game: &Game) {
         &format!("{} · {}", HERO_NAMES[game.hero], spec.role),
         hero_color,
     );
+
+    // 这一层的形状：暂停时才看得全，战斗时看它只会分心。
+    draw_minimap(game, SCREEN_W as f32 - 84.0, 96.0);
 
     // 套装进度：八族各两格，亮起来的那格就是已经生效的门槛。放在暂停面板
     // 是因为它是"我现在是一套什么构筑"，不是战斗中要一直盯着的东西。
@@ -2715,6 +2862,12 @@ fn main() {
                     .and_then(|value| value.parse().ok())
                     .unwrap_or(0usize)
                     .min(game.panel_rows().saturating_sub(1));
+            }
+            "map" => {
+                // 暂停页：一层的地图、套装进度和这一局的读数一起看。
+                game.start_run();
+                game.paused_from = Scene::Combat;
+                game.scene = Scene::Paused;
             }
             "gate" => {
                 game.start_run();

@@ -1,4 +1,3 @@
-use crate::backgrounds::BG_COUNT;
 use crate::actor_frames::{ACTOR_SCALE, HERO_COUNT, HERO_NAMES};
 use crate::boss_frames::{BossSheet, BOSS_COUNT, BOSS_SHEETS};
 use crate::particles::{Fx, ParticlePool, WeatherField};
@@ -13,8 +12,20 @@ pub const SCREEN_H: i32 = 480;
 pub const WORLD_W: f32 = SCREEN_W as f32 * 2.0;
 pub const WORLD_H: f32 = SCREEN_H as f32;
 pub const MAX_BULLETS: usize = 260;
-/// Seven painted themes crossed with nine platform skeletons.
-pub const ROOM_COUNT: usize = 63;
+/// 888 间普通战斗房：八个主题 × 一百一十一套变体。
+///
+/// 策划案的生成公式是「主题 × 骨架 × 词缀 × 难度」。这里把三个乘数压进
+/// 变体号：`variant % 9` 选骨架，`variant / 9 % 4` 选房间词缀，
+/// `variant / 36` 选深度。888 不是随便挑的——它正好是八主题各一百一十一
+/// 套，也就是九骨架 × 四词缀 × 三深度（108）再加三间只出现在最深的
+/// 骨架 0-2 上的「核层」房。
+pub const ROOM_COUNT: usize = 888;
+/// 特别房：六类 × 二十一套变体，外加两间只在后半程抽得到的隐藏房。
+pub const SPECIAL_ROOM_COUNT: usize = 128;
+/// 八个主题，与 `backgrounds::BG_COUNT` 同数。
+pub const THEME_COUNT: usize = 8;
+/// 每个主题的变体数。
+pub const VARIANTS_PER_THEME: usize = ROOM_COUNT / THEME_COUNT;
 /// How many combat rooms a single run can clear at most: three fixed
 /// fights, three gamble slots and the boss.  This is what the station's
 /// "best" readout counts, so it is separate from the room count.
@@ -3301,6 +3312,12 @@ struct RoomDef {
     /// more: a body has to fall before a gun appears, and it comes from this
     /// list, so a room's guns still match its theme.
     weapon_pool: &'static [WeaponKind],
+    /// Which rule this particular room runs under.
+    affix: RoomAffix,
+    /// How deep into the rift the room sits: 浅层 / 深层 / 核层 / 末层.
+    depth: usize,
+    theme: usize,
+    variant: usize,
 }
 
 /// What lives and shoots in a painted theme.  Layout and loot come from the
@@ -3392,7 +3409,7 @@ fn theme_roster(theme: usize) -> ThemeRoster {
             ],
         },
         // 尘室: a slow, ground-only room.
-        _ => ThemeRoster {
+        6 => ThemeRoster {
             cast: &[EnemyKind::Maw, EnemyKind::Cleaner],
             weapon_pool: &[
                 WeaponKind::Slug,
@@ -3401,6 +3418,19 @@ fn theme_roster(theme: usize) -> ThemeRoster {
                 WeaponKind::Scatter,
                 WeaponKind::Edge,
                 WeaponKind::Trigger,
+            ],
+        },
+        // 裂隙外围: the core's own shore — casters standing in the tear,
+        // and the guns that bend space instead of throwing bullets.
+        _ => ThemeRoster {
+            cast: &[EnemyKind::Mage, EnemyKind::Orb],
+            weapon_pool: &[
+                WeaponKind::Singularity,
+                WeaponKind::Flare,
+                WeaponKind::Neutron,
+                WeaponKind::Tendril,
+                WeaponKind::TwinBlade,
+                WeaponKind::Ray,
             ],
         },
     }
@@ -3570,31 +3600,78 @@ fn expand_platforms(layout: Layout, variant: usize) -> Vec<Rect> {
     out
 }
 
-/// Sixty-three named rooms: seven painted themes crossed with nine skeletons.
-/// A variant reuses its theme's bestiary, guns, weather, material and door but
-/// walks a different silhouette, so learning one layout does not solve another
-/// room.
+/// 一百一十一套变体：九副骨架 × 四种房间词缀 × 三层深度，再加三间只挂在
+/// 最深的骨架 0-2 上的核层房。变体沿用主题的敌人、枪池、天气、材质和门，
+/// 换的是轮廓、规矩和深浅，所以认下一间房不等于解掉下一间。
 pub const fn variants_of(theme: usize) -> usize {
-    if theme < ROOM_COUNT % BG_COUNT {
-        ROOM_COUNT / BG_COUNT + 1
-    } else {
-        ROOM_COUNT / BG_COUNT
-    }
+    let _ = theme;
+    VARIANTS_PER_THEME
 }
 
-pub const ROOM_NAMES: [&str; ROOM_COUNT] = [
-    // Variant 0: one room per painted theme, in theme order.  A run's slot
-    // numbers still index this table the same way the pool does.
-    "霓虹街道", "崩塌晶格", "熔核圣坛", "静谧墓园", "雷暴港区", "漩涡回廊", "废弃站台",
-    "雨夜天桥", "晶体回廊", "熔渣通道", "骨碑林", "集装箱场", "数据洪流", "末班列车",
-    "广告塔底", "碎晶穹顶", "火种祭坛", "无名墓道", "雨夜码头", "光纤迷宫", "信号塔下",
-    "霓虹后巷", "晶脉深井", "熔炉腹地", "亡者回廊", "锈塔吊臂", "漩涡阶梯", "站台夹层",
-    "高架雨棚", "晶簇悬台", "炽流高台", "墓碑阶梯", "港区双层", "反色天井", "铁轨深井",
-    "双层骑楼", "断晶阶梯", "铁渣天桥", "瘴气天井", "龙门吊架", "数据深井", "换乘连廊",
-    "招牌夹道", "晶洞裂隙", "熔池栈道", "悬棺高台", "暴雨栈桥", "光缆双廊", "检票阶梯",
-    "霓虹深井", "晶桥残段", "焦塔双阶", "墓园残桥", "锚链井", "缓流平台", "隧道天桥",
-    "天际连廊", "晶体天井", "熔心穹室", "骨灰穹顶", "集箱天桥", "碎片回廊", "断电穹顶",
+/// 每主题十四个地标名。888 个房名由「地标 + 层数」拼出来：八主题 ×
+/// 十四地标 × 八层 = 896，取前 888 个，正好盖满整池，不用手写 888 条。
+pub const LANDMARKS_PER_THEME: usize = 14;
+
+pub const LANDMARKS: [[&str; LANDMARKS_PER_THEME]; THEME_COUNT] = [
+    // 0 霓虹街巷
+    [
+        "雨夜天桥", "霓虹后巷", "招牌夹道", "高架雨棚", "双层骑楼", "天际连廊", "检票阶梯",
+        "隧道天桥", "霓虹深井", "广告塔底", "雨夜码头", "铁轨深井", "换乘连廊", "末班列车",
+    ],
+    // 1 缓存废区
+    [
+        "崩塌晶格", "晶体回廊", "碎晶穹顶", "晶脉深井", "晶簇悬台", "断晶阶梯", "晶洞裂隙",
+        "晶桥残段", "晶体天井", "碎晶夹层", "断层平台", "倒悬楼群", "残页天井", "删除栈道",
+    ],
+    // 2 欲望熔炉
+    [
+        "熔核圣坛", "熔渣通道", "火种祭坛", "熔炉腹地", "炽流高台", "熔池栈道", "焦塔双阶",
+        "熔心穹室", "铁渣天桥", "熔渣竖井", "赌桌高台", "打赏灯廊", "直播栈桥", "燃尽回廊",
+    ],
+    // 3 记忆坟场
+    [
+        "静谧墓园", "骨碑林", "无名墓道", "亡者回廊", "墓碑阶梯", "瘴气天井", "悬棺高台",
+        "骨灰穹顶", "残响墓室", "空棺长廊", "录音竖井", "旧影栈道", "忘川阶梯", "终末墓门",
+    ],
+    // 4 静电码头
+    [
+        "雷暴港区", "集装箱场", "潮汐码头", "港区双层", "龙门吊架", "暴雨舷梯", "锚链竖井",
+        "集箱天桥", "吊臂栈道", "静电雾廊", "跨海桁架", "货柜深井", "潮汐平台", "无面栈桥",
+    ],
+    // 5 广告塔内
+    [
+        "漩涡回廊", "数据洪流", "光纤迷宫", "反色天井", "数据深井", "光缆双廊", "缓流平台",
+        "碎片回廊", "广告竖井", "霓虹穹顶", "投屏长廊", "信号栈道", "副本夹层", "像素塔心",
+    ],
+    // 6 排水数渠
+    [
+        "废弃站台", "末班车台", "信号塔下", "站台夹层", "铁轨暗渠", "换乘暗廊", "闸机阶梯",
+        "暗渠天桥", "排水深井", "倒灌栈道", "水线回廊", "暗渠穹顶", "泵房高台", "断轨尽头",
+    ],
+    // 7 裂隙外围
+    [
+        "断裂视界", "裂隙栈桥", "噪声回廊", "缝隙高台", "虚空吊桥", "错位天井", "折叠阶梯",
+        "静默穹室", "残片浮台", "边界竖井", "尽头栈道", "回声平台", "无字碑廊", "核前厅",
+    ],
 ];
+
+/// 变体落到第几层：零层就是这间房本身，往后是同名房更深的版本。
+const GRADE_MARKS: [&str; 8] = ["", "二", "三", "四", "五", "六", "七", "末"];
+
+/// 一间房的名字。地标给地点，层数给"同一地点再往下走了几层"。
+pub fn room_title(room: usize) -> String {
+    let room = room.min(ROOM_COUNT - 1);
+    let theme = room % THEME_COUNT;
+    let variant = room / THEME_COUNT;
+    let landmark = variant % LANDMARKS_PER_THEME;
+    let grade = (variant / LANDMARKS_PER_THEME).min(GRADE_MARKS.len() - 1);
+    let name = LANDMARKS[theme][landmark];
+    if grade == 0 {
+        name.to_string()
+    } else {
+        format!("{}·{}", name, GRADE_MARKS[grade])
+    }
+}
 
 /// One stop on the route.  The plan calls for a chapter-by-chapter descent:
 /// seven regions, each with its own keeper named in the brief, ending at the
@@ -3772,10 +3849,95 @@ pub const LAMPS: [Lamp; LAMP_COUNT] = [
     Lamp { name: "行者", hint: "行者结局", bit: 1 << 7 },
 ];
 
+/// 房间词缀：同一副骨架在四种规矩下是四间房。这是策划案生成公式里
+/// 「房间词缀」那个乘数，也是 888 间房里四分之三与邻居不同的原因。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoomAffix {
+    /// 常规：不加规矩。
+    Plain,
+    /// 伏击：多一波，清完多给一份币。
+    Ambush,
+    /// 富集：掉落更厚，敌人血量高三成。
+    Rich,
+    /// 蚀变：敌人带精英词缀，赏金翻倍。
+    Warped,
+}
+
+impl RoomAffix {
+    pub const COUNT: usize = 4;
+    pub const ALL: [RoomAffix; Self::COUNT] = [
+        RoomAffix::Plain,
+        RoomAffix::Ambush,
+        RoomAffix::Rich,
+        RoomAffix::Warped,
+    ];
+
+    /// 词缀夹在骨架与深度之间：每九套变体换一次规矩。
+    pub fn of(variant: usize) -> Self {
+        Self::ALL[(variant / Layout::ALL.len()) % Self::COUNT]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RoomAffix::Plain => "常规",
+            RoomAffix::Ambush => "伏击",
+            RoomAffix::Rich => "富集",
+            RoomAffix::Warped => "蚀变",
+        }
+    }
+
+    pub fn note(self) -> &'static str {
+        match self {
+            RoomAffix::Plain => "没有附加规矩",
+            RoomAffix::Ambush => "多一波，赏金也更厚",
+            RoomAffix::Rich => "掉落更厚，敌人更硬",
+            RoomAffix::Warped => "敌人带词缀，赏金翻倍",
+        }
+    }
+
+    /// 敌人血量倍率。
+    pub fn hp_scale(self) -> f32 {
+        match self {
+            RoomAffix::Rich => 1.3,
+            RoomAffix::Warped => 1.15,
+            _ => 1.0,
+        }
+    }
+
+    /// 清房赏金倍率。
+    pub fn pay_scale(self) -> f32 {
+        match self {
+            RoomAffix::Ambush => 1.25,
+            RoomAffix::Rich => 1.1,
+            RoomAffix::Warped => 2.0,
+            RoomAffix::Plain => 1.0,
+        }
+    }
+}
+
+/// 深度：越往下，敌人越硬、赏金越厚。111 套变体里前三档各占 36 套，
+/// 最后三套是无深度的核层房，所以深度停在 3。
+pub const DEPTH_COUNT: usize = 4;
+pub const DEPTH_NAMES: [&str; DEPTH_COUNT] = ["浅层", "深层", "核层", "末层"];
+
+pub fn depth_of(variant: usize) -> usize {
+    (variant / (Layout::ALL.len() * RoomAffix::COUNT)).min(DEPTH_COUNT - 1)
+}
+
+/// 深度的血量与赏金倍率。
+pub fn depth_scale(depth: usize) -> (f32, f32) {
+    match depth.min(DEPTH_COUNT - 1) {
+        0 => (1.0, 1.0),
+        1 => (1.18, 1.25),
+        2 => (1.4, 1.6),
+        _ => (1.7, 2.2),
+    }
+}
+
 fn room_def(index: usize) -> RoomDef {
     let index = index.min(ROOM_COUNT - 1);
-    let theme = index % BG_COUNT;
-    let variant = index / BG_COUNT;
+    let theme = index % THEME_COUNT;
+    let variant = index / THEME_COUNT;
     let layout = Layout::of(theme, variant);
     let platforms = expand_platforms(layout, variant);
     let roster = theme_roster(theme);
@@ -3783,6 +3945,10 @@ fn room_def(index: usize) -> RoomDef {
         platforms,
         cast: roster.cast,
         weapon_pool: roster.weapon_pool,
+        affix: RoomAffix::of(variant),
+        depth: depth_of(variant),
+        theme,
+        variant,
     }
 }
 
@@ -3813,6 +3979,8 @@ pub struct Game {
     run_planned: bool,
     pub cleared: bool,
     pub room_index: usize,
+    /// 进房时算好的房名，HUD 每帧直接读这一份。
+    pub room_label: String,
     pub rooms_cleared: usize,
     pub room_cleared: bool,
     pub gate_open: bool,
@@ -3866,8 +4034,14 @@ pub struct Game {
     pub no_hit: bool,
     /// Guards the per-wave payout so one cleared wave pays exactly once.
     wave_bonus_paid: bool,
-    /// Which route slot the run is standing on.
+    /// 当前楼层：0 序章 … 6 终章。也是 `CHAPTERS` 的下标。
     pub node_index: usize,
+    /// 这一层的房间图。
+    pub map: crate::dungeon::FloorMap,
+    /// 玩家站在哪一格。
+    pub cell: crate::dungeon::Pos,
+    /// 这间房是 128 特别房里的第几号；普通房是 None。
+    pub special: Option<u8>,
     pub node_kind: NodeKind,
     /// 守门房的守门人是否已经出场。 波次清空与守门人出场是同一条分支，
     /// 这个标记决定那一次是"放人进来"还是"开门"。
@@ -3987,6 +4161,7 @@ impl Game {
             run_planned: false,
             cleared: false,
             room_index: 0,
+            room_label: String::new(),
             rooms_cleared: 0,
             room_cleared: false,
             gate_open: false,
@@ -4026,6 +4201,9 @@ impl Game {
             no_hit: true,
             wave_bonus_paid: false,
             node_index: 0,
+            map: crate::dungeon::FloorMap::empty(),
+            cell: crate::dungeon::Pos::new(4, 3),
+            special: None,
             node_kind: NodeKind::Combat,
             gate_woken: false,
             ending_cursor: 0,
@@ -4114,17 +4292,59 @@ impl Game {
         self.particles.emit(fx, x, y, count);
     }
 
-    pub fn room_name(&self) -> &'static str {
-        // Straight out of the table: this is read every frame by the HUD, and
-        // building a RoomDef to fetch one string would allocate per frame.
-        ROOM_NAMES[self.room_index.min(ROOM_COUNT - 1)]
+    /// 房名在进门时算一次存进 `room_label`：HUD 每帧都要读，不能让
+    /// 它每帧去拼一次字符串。
+    pub fn room_name(&self) -> &str {
+        &self.room_label
     }
 
     /// Which skeleton this room is walking.  Shown next to the room name, so
     /// the player can tell "same street, different shape" at a glance.
     pub fn room_layout(&self) -> &'static str {
         let index = self.room_index.min(ROOM_COUNT - 1);
-        Layout::of(index % BG_COUNT, index / BG_COUNT).label()
+        Layout::of(index % THEME_COUNT, index / THEME_COUNT).label()
+    }
+
+    /// 这间房的规矩，暂停面板和进门 toast 都读它。
+    pub fn room_affix(&self) -> RoomAffix {
+        RoomAffix::of(self.room_index / THEME_COUNT)
+    }
+
+    /// 浅层 / 深层 / 核层 / 末层。
+    pub fn room_depth(&self) -> usize {
+        depth_of(self.room_index / THEME_COUNT)
+    }
+
+    /// 按倍率把一具刚刷出来的身体抬硬：最大血重算，当前血拉满。
+    fn scale_body(enemy: &mut Enemy, scale: f32) {
+        if (scale - 1.0).abs() < 0.01 {
+            return;
+        }
+        enemy.max_hp = ((enemy.max_hp as f32) * scale).round() as i32;
+        enemy.hp = enemy.max_hp;
+    }
+
+    /// 这一房的硬度：深度与词缀相乘。刷怪时读到，别处不改数值。
+    pub fn room_hp_scale(&self) -> f32 {
+        let (hp, _) = depth_scale(self.room_depth());
+        (hp * self.room_affix().hp_scale()).max(0.5)
+    }
+
+    /// 这一房的赏金：深度与词缀相乘。
+    pub fn room_pay_scale(&self) -> f32 {
+        let (_, pay) = depth_scale(self.room_depth());
+        (pay * self.room_affix().pay_scale()).max(0.5)
+    }
+
+    /// One line naming the room's rule, when it has one.
+    pub fn room_rule_line(&self) -> String {
+        let depth = DEPTH_NAMES[self.room_depth().min(DEPTH_COUNT - 1)];
+        let affix = self.room_affix();
+        if affix == RoomAffix::Plain {
+            format!("{} · {}", depth, affix.label())
+        } else {
+            format!("{} · {} · {}", depth, affix.label(), affix.note())
+        }
     }
 
     /// The chapter this stop belongs to.  The route is seven slots and the plan
@@ -4195,6 +4415,7 @@ impl Game {
     fn load_room(&mut self, theme: usize, populate: bool) {
         let def = room_def(theme.min(ROOM_COUNT - 1));
         self.room_index = theme.min(ROOM_COUNT - 1);
+        self.room_label = room_title(self.room_index);
         // Every room has its own material, and every platform in it rolls its
         // own shape out of that material's set.  Two visits to the same room
         // therefore look different without changing the collision geometry.
@@ -4253,19 +4474,39 @@ impl Game {
         let slot = ROUTE_SLOTS[index];
         let kind = self.route[index];
         self.node_index = index;
+        let variant = self.room_variants[index];
+        let room = slot.room + variant * THEME_COUNT;
+        self.enter_room(room, kind);
+    }
+
+    /// 走进房间图里的当前格。
+    pub fn load_cell(&mut self) {
+        let Some(cell) = self.map.at(self.cell).copied() else {
+            return;
+        };
+        self.special = cell.special;
+        self.enter_room(cell.room, cell.kind);
+    }
+
+    /// 进一间房：房里刷什么只由 `room` 和 `kind` 决定，谁把玩家送进来都走
+    /// 这一条路——旧的路线是，新的房间图也是。
+    fn enter_room(&mut self, room: usize, kind: NodeKind) {
         self.node_kind = kind;
         // 章节卡：每一格都是这趟下行里的一站，进站时报一次站名。
         self.chapter_t = CHAPTER_CARD_TIME;
         // 轮回记忆 is a room-long promise, so it breaks at the door.
         self.kill_streak = 0;
-        let variant = self.room_variants[index];
-        let room = slot.room + variant * BG_COUNT;
         self.load_room(room, kind.is_combat());
         match kind {
             NodeKind::Combat => {
                 self.wave_total =
                     (MIN_WAVES + (self.next_rand() * (MAX_WAVES - MIN_WAVES + 1) as f32) as u32)
                         .min(MAX_WAVES);
+                // 伏击房把波次顶到上界：进门就能从波次读数上看出这间房
+                // 的规矩，又不越过 5 波的节奏预算。
+                if self.room_affix() == RoomAffix::Ambush {
+                    self.wave_total = MAX_WAVES;
+                }
                 self.start_wave();
                 self.scene = Scene::Combat;
             }
@@ -4346,7 +4587,9 @@ impl Game {
             NodeKind::Reward => {
                 self.room_cleared = true;
                 self.gate_open = true;
-                let coins = 14 + (self.next_rand() * 12.0) as u32;
+                // 128 特别房各有编号，编号决定这一间比相邻那间多给多少。
+                let bonus = self.special.map(|s| (s % 12) as u32).unwrap_or(0);
+                let coins = 14 + (self.next_rand() * 12.0) as u32 + bonus;
                 self.coins += coins;
                 self.coins_earned += coins;
                 self.player.hp = (self.player.hp + 2).min(self.player.max_hp);
@@ -4367,7 +4610,12 @@ impl Game {
                 // A single short wave; the rule is paid out on clear.
                 self.wave = 1;
                 self.wave_total = 1;
-                self.trial_no_skill = self.next_rand() < 0.5;
+                // 特别房编号决定这一间考"不用技能"还是"不受伤"，同一编号
+                // 永远是同一条规矩。
+                self.trial_no_skill = match self.special {
+                    Some(s) => s % 2 == 0,
+                    None => self.next_rand() < 0.5,
+                };
                 self.trial_used_skill = false;
                 self.trial_hit_taken = false;
                 self.start_wave();
@@ -4819,6 +5067,8 @@ fn clear_of_hero(x: f32, hero_x: f32, facing: f32) -> f32 {
 pub fn start_wave(&mut self) {
         self.wave += 1;
         self.wave_timer = WAVE_GAP;
+        // 深度与房间词缀的硬度，这一波刷出来的身体都按它抬一次血。
+        let room_scale = self.room_hp_scale();
         // 守门房不走"最后一波带精英"那套：这一房的压轴是守门人自己，
         // 再塞一只紫名进来只会让人以为同时要打两个 boss。
         let last = self.wave >= self.wave_total && self.node_kind != NodeKind::Gate;
@@ -4849,6 +5099,7 @@ pub fn start_wave(&mut self) {
                 FLOOR_Y
             };
             let mut enemy = Enemy::new(kind, x, floor);
+            Self::scale_body(&mut enemy, room_scale);
             enemy.phase = self.next_rand() * 8.0;
             enemy.fire_timer = 0.9 + self.next_rand() * 1.8;
             enemy.spawn_fx = SPAWN_TIME;
@@ -4866,6 +5117,7 @@ pub fn start_wave(&mut self) {
                 );
                 let floor = if kind.is_flying() { 320.0 } else { FLOOR_Y };
                 let mut enemy = Enemy::new(kind, x, floor);
+                Self::scale_body(&mut enemy, room_scale);
                 enemy.phase = self.next_rand() * 8.0;
                 enemy.fire_timer = 0.7;
                 enemy.spawn_fx = SPAWN_TIME;
@@ -5024,7 +5276,7 @@ pub fn start_wave(&mut self) {
         // The plan is spent the moment the run takes it, so the next visit to
         // the shelter rolls a new one.
         self.run_planned = false;
-        self.load_node(0);
+        self.start_floor(0);
     }
 
     pub fn update(&mut self, dt: f32, input: InputState) {
@@ -5929,9 +6181,11 @@ pub fn start_wave(&mut self) {
             self.fx_burst(Fx::Acid, px, py, 8);
         }
 
-        if self.gate_open && input.confirm && self.player.rect.overlaps(gate_rect()) {
-            self.advance_node();
-            return;
+        if self.gate_open && input.confirm {
+            if let Some(door) = self.door_near() {
+                self.walk(door);
+                return;
+            }
         }
 
         if self.player.rect.y > SCREEN_H as f32 + 20.0 {
@@ -6040,7 +6294,8 @@ pub fn start_wave(&mut self) {
                 } else if trial {
                     if trial_kept { ROOM_COINS * 2 } else { ROOM_COINS / 2 }
                 } else {
-                    ROOM_COINS
+                    // 深度与房间词缀一起抬赏金：越往下、规矩越狠，清房越值。
+                    ((ROOM_COINS as f32 * self.room_pay_scale()).round() as u32).max(1)
                 };
                 self.coins += coins;
                 self.coins_earned += coins;
@@ -6051,7 +6306,8 @@ pub fn start_wave(&mut self) {
                 }
                 if self.node_kind == NodeKind::Vault {
                     // Double the floor loot: a short guard wave pays in drops.
-                    for i in 0..4 {
+                    let drops = 4 + self.special.map(|s| (s % 3) as usize).unwrap_or(0);
+                    for i in 0..drops {
                         let kind = match i % 4 {
                             0 => DropKind::Shard,
                             1 => DropKind::Cell,
@@ -6394,18 +6650,97 @@ pub fn start_wave(&mut self) {
         }
     }
 
-    fn advance_node(&mut self) {
+    /// 玩家现在够得着哪扇门。
+    ///
+    /// 左右门就是房间两头的那两个口；上下门在中段的竖井上——地面上一个
+    /// 发光的洞是下行，天花板上一个通风口是上行。只有清过房（或首领已经
+    /// 倒下）门才认人。
+    pub fn door_near(&self) -> Option<u8> {
+        if !self.gate_open {
+            return None;
+        }
+        let cell = self.map.at(self.cell)?;
+        let rect = self.player.rect;
+        let cx = rect.x + rect.w * 0.5;
+        // 首领房清完，右门就是下行的入口。
+        if self.node_kind == NodeKind::Boss {
+            if rect.x + rect.w >= gate_rect().x - 30.0 {
+                return Some(crate::dungeon::DOOR_E);
+            }
+            return None;
+        }
+        if cell.has(crate::dungeon::DOOR_E) && rect.x + rect.w >= gate_rect().x - 30.0 {
+            return Some(crate::dungeon::DOOR_E);
+        }
+        if cell.has(crate::dungeon::DOOR_W) && rect.x <= 24.0 {
+            return Some(crate::dungeon::DOOR_W);
+        }
+        let mid = (cx - WORLD_W * 0.5).abs() < 72.0;
+        if cell.has(crate::dungeon::DOOR_S) && mid && rect.y + rect.h >= FLOOR_Y - 8.0 {
+            return Some(crate::dungeon::DOOR_S);
+        }
+        if cell.has(crate::dungeon::DOOR_N) && mid && rect.y < 172.0 {
+            return Some(crate::dungeon::DOOR_N);
+        }
+        None
+    }
+
+    /// 下一层：重新长一张房间图，站在入口那格。
+    pub fn start_floor(&mut self, floor: usize) {
+        self.node_index = floor.min(NODE_COUNT - 1);
+        let level = self.node_index;
+        let mut rng = self.rng;
+        let map = crate::dungeon::generate(
+            &mut || {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                (rng & 0xFFFF) as f32 / 65535.0
+            },
+            level,
+        );
+        self.rng = rng;
+        self.map = map;
+        self.cell = self.map.start;
+        if let Some(cell) = self.map.at_mut(self.cell) {
+            cell.visited = true;
+        }
+        self.load_cell();
+    }
+
+    /// 走出一扇门：把当前格记成清过/走过，站到隔壁那格再进房。
+    ///
+    /// 清过的房可以回头走，所以这里只认门，不认进度；只有首领房例外——
+    /// 里面那一位倒下之后，门口的灯改成"下行"，走哪扇门都是下一层。
+    pub fn walk(&mut self, door: u8) {
+        if self.node_kind == NodeKind::Boss {
+            self.leave_floor();
+            return;
+        }
+        let Some(next) = self.map.step(self.cell, door) else {
+            return;
+        };
+        if let Some(cell) = self.map.at_mut(self.cell) {
+            cell.cleared = self.room_cleared;
+            cell.visited = true;
+        }
+        self.cell = next;
+        if let Some(cell) = self.map.at_mut(next) {
+            cell.visited = true;
+        }
+        self.load_cell();
+    }
+
+    /// 下楼：这一章归档，然后要么再长一层，要么站到核心面前。
+    fn leave_floor(&mut self) {
+        // Walking out of a chapter files it in the cabinet.
+        self.archive_chapter(self.node_index);
+        self.sync_lamps();
         if self.node_index + 1 >= NODE_COUNT {
             self.open_core();
             return;
         }
-        // Walking out of a chapter files it in the cabinet.
-        self.archive_chapter(self.node_index);
-        self.sync_lamps();
-        if self.open_fork() {
-            return;
-        }
-        self.load_node(self.node_index + 1);
+        self.start_floor(self.node_index + 1);
     }
 
     /// The last door in the run is not a door.  Behind it the core asks the one
@@ -7468,13 +7803,15 @@ mod tests {
 
     /// Walk the whole route, resolving rest stops the way a player would.
     /// `pick` is the card taken at every fork: 0 is the left card.
-    fn walk_route(game: &mut Game, pick: usize) {
+    /// 走完整局：清房、穿门、答完核心。房间图里没有"选路口"这一步，
+    /// 门就是选择，所以这里只管按门走。
+    fn walk_dungeon(game: &mut Game) {
         let mut guard = 0;
-        while game.scene != Scene::Settlement && guard < 40 {
+        while game.scene != Scene::Settlement && guard < 400 {
             match game.scene {
                 Scene::Combat => {
                     clear_to_the_exit(game);
-                    use_the_gate(game);
+                    use_any_door(game);
                 }
                 Scene::Boon | Scene::Weapon => {
                     game.update(
@@ -7519,29 +7856,59 @@ mod tests {
                         },
                     );
                 }
-                Scene::Route => {
-                    if pick > 0 {
-                        game.update(
-                            1.0 / 60.0,
-                            InputState {
-                                right_pressed: true,
-                                ..InputState::default()
-                            },
-                        );
-                    }
-                    game.update(
-                        1.0 / 60.0,
-                        InputState {
-                            confirm: true,
-                            ..InputState::default()
-                        },
-                    );
-                }
                 _ => break,
             }
             guard += 1;
         }
     }
+
+    /// 从当前房走出去：优先右门，其次左门，再上下竖井；首领房直接下楼。
+    fn use_any_door(game: &mut Game) {
+        use crate::dungeon::{DOOR_E, DOOR_N, DOOR_S, DOOR_W};
+        if game.node_kind == NodeKind::Boss {
+            game.player.rect.x = gate_rect().x + 4.0;
+            game.player.rect.y = FLOOR_Y - game.player.rect.h;
+            game.update(
+                1.0 / 60.0,
+                InputState {
+                    confirm: true,
+                    ..InputState::default()
+                },
+            );
+            return;
+        }
+        // 朝首领房走：一层有分支，随便找一扇门会在岔路上打转。
+        let pick = game
+            .map
+            .first_step(game.cell, game.map.boss)
+            .or_else(|| {
+                [DOOR_E, DOOR_W, DOOR_S, DOOR_N]
+                    .into_iter()
+                    .find(|door| game.map.step(game.cell, *door).is_some())
+            });
+        let Some(door) = pick else {
+            return;
+        };
+        let mid = WORLD_W * 0.5 - 10.0;
+        game.player.rect.x = match door {
+            DOOR_E => gate_rect().x + 4.0,
+            DOOR_W => 8.0,
+            _ => mid,
+        };
+        game.player.rect.y = if door == DOOR_N {
+            120.0
+        } else {
+            FLOOR_Y - game.player.rect.h
+        };
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+    }
+
 
     #[test]
     fn the_map_board_is_what_starts_a_run() {
@@ -7598,7 +7965,7 @@ mod tests {
     fn clearing_all_rooms_settles_run() {
         let mut game = Game::new(SaveData::default());
         game.start_run();
-        walk_route(&mut game, 0);
+        walk_dungeon(&mut game);
         assert_eq!(game.scene, Scene::Settlement);
         assert!(game.cleared);
         assert_eq!(
@@ -7611,10 +7978,15 @@ mod tests {
             NODE_COUNT,
             "a full clear should file every chapter"
         );
-        assert_eq!(game.rooms_cleared, game.combat_number(NODE_COUNT - 1));
+        assert!(
+            game.rooms_cleared >= NODE_COUNT,
+            "七层至少各清一间，实际 {}",
+            game.rooms_cleared
+        );
         assert!(game.echoes_gained >= 35);
         assert!(game.coins_earned > 0, "a cleared run must have paid coins");
     }
+
 
     #[test]
     fn the_hidden_answer_asks_for_the_whole_cabinet() {
@@ -7662,12 +8034,16 @@ mod tests {
     }
 
     #[test]
-    fn walking_out_of_a_chapter_files_it() {
+    fn leaving_a_floor_files_that_chapter() {
         let mut game = Game::new(SaveData::default());
         game.start_run();
         assert_eq!(game.save.archives, 0, "arriving filed the chapter early");
-        clear_to_the_exit(&mut game);
-        use_the_gate(&mut game);
+        let mut guard = 0;
+        while game.node_index == 0 && guard < 60 {
+            clear_to_the_exit(&mut game);
+            use_any_door(&mut game);
+            guard += 1;
+        }
         assert!(
             game.save.archives & 1 != 0,
             "leaving chapter one did not file it"
@@ -7678,6 +8054,7 @@ mod tests {
             "chapters ahead were filed before they were walked"
         );
     }
+
 
     #[test]
     fn the_walker_leaves_a_cell_of_rift_energy() {
@@ -7902,34 +8279,28 @@ mod tests {
     }
 
     #[test]
-    fn the_route_visits_every_painted_theme() {
-        // The seven slots keep one slot per theme, so a run still reads as a
-        // walk through the whole city.
-        let mut seen = [false; BG_COUNT];
-        for slot in ROUTE_SLOTS {
-            seen[slot.room] = true;
-        }
-        for (room, hit) in seen.iter().enumerate() {
-            assert!(hit, "theme {} never appears on the route", room);
-        }
-        // Every room in the pool needs its own name, floor and bestiary.
+    fn every_room_in_the_pool_has_a_name_a_floor_and_a_cast() {
         let mut names = std::collections::HashSet::new();
-        for room in 0..ROOM_COUNT {
-            let def = room_def(room);
-            let name = ROOM_NAMES[room];
-            assert!(!name.is_empty());
-            assert!(names.insert(name), "duplicate room name {name}");
-            assert!(!def.platforms.is_empty());
-            assert!(!def.cast.is_empty());
-        }
-        assert_eq!(names.len(), ROOM_COUNT);
-        // Every skeleton is actually walked somewhere in the pool.
+        let mut themes = [false; THEME_COUNT];
+        let mut affixes = [false; RoomAffix::COUNT];
+        let mut depths = [false; DEPTH_COUNT];
         let mut layouts = std::collections::HashSet::new();
         for room in 0..ROOM_COUNT {
-            let theme = room % BG_COUNT;
-            let variant = room / BG_COUNT;
-            layouts.insert(Layout::of(theme, variant));
+            let def = room_def(room);
+            let name = room_title(room);
+            assert!(!name.is_empty());
+            assert!(names.insert(name.clone()), "duplicate room name {name}");
+            assert!(!def.platforms.is_empty());
+            assert!(!def.cast.is_empty());
+            themes[def.theme] = true;
+            affixes[def.affix as usize] = true;
+            depths[def.depth] = true;
+            layouts.insert(Layout::of(def.theme, def.variant));
         }
+        assert_eq!(names.len(), ROOM_COUNT);
+        assert!(themes.iter().all(|hit| *hit), "八个主题都要出现在池子里");
+        assert!(affixes.iter().all(|hit| *hit), "四种词缀都要有房");
+        assert!(depths.iter().all(|hit| *hit), "四档深度都要有房");
         assert_eq!(layouts.len(), Layout::ALL.len());
     }
 
@@ -8001,34 +8372,37 @@ mod tests {
     }
 
     #[test]
-    fn route_variants_spread_across_the_room_pool() {
+    fn each_floor_draws_from_its_own_theme() {
+        // 一层一个主题：房间图里每一间房都属于这一层的主题，房号全在池子里。
         let mut game = Game::new(SaveData::default());
-        let mut seen = [false; ROOM_COUNT];
-        for _ in 0..80 {
-            game.plan_run();
-            for (slot, variant) in game.room_variants.iter().enumerate() {
-                let theme = ROUTE_SLOTS[slot].room;
-                assert!(*variant < variants_of(theme));
-                let room = theme + variant * BG_COUNT;
-                assert!(room < ROOM_COUNT);
-                seen[room] = true;
+        for _ in 0..4 {
+            game.start_run();
+            for floor in 0..NODE_COUNT {
+                game.start_floor(floor);
+                let theme = floor % THEME_COUNT;
+                for cell in game.map.cells.iter().flatten() {
+                    assert_eq!(
+                        cell.room % THEME_COUNT,
+                        theme,
+                        "第 {floor} 层抽到了别的主题"
+                    );
+                    assert!(cell.room < ROOM_COUNT);
+                }
             }
         }
-        for (room, hit) in seen.iter().enumerate() {
-            assert!(*hit, "variant room {} is unreachable", room);
-        }
     }
+
 
     #[test]
     fn every_room_gets_its_own_material_and_a_mixed_set_of_shapes() {
         // Each room owns one material, and that material offers at least
         // three shapes, so no two visits to a room look the same.
         // Each theme owns one material; four variants of that theme share it.
-        for theme in 0..BG_COUNT {
+        for theme in 0..THEME_COUNT {
             let material = Material::of_room(theme);
             let shapes = material.shapes();
             assert!(shapes.len() >= 3, "theme {theme} has too few platform shapes");
-            for other in 0..BG_COUNT {
+            for other in 0..THEME_COUNT {
                 if other != theme {
                     assert_ne!(
                         Material::of_room(other),
@@ -8039,7 +8413,7 @@ mod tests {
             }
             for variant in 0..variants_of(theme) {
                 assert_eq!(
-                    Material::of_room(theme + variant * BG_COUNT),
+                    Material::of_room(theme + variant * THEME_COUNT),
                     material,
                     "variant lost its theme's material"
                 );
@@ -8161,61 +8535,37 @@ mod tests {
     }
 
     #[test]
-    fn taking_every_risk_still_settles_the_run() {
+    fn a_run_always_settles_however_it_is_walked() {
         let mut game = Game::new(SaveData::default());
         game.start_run();
-        // Pin the dealt cards to the original right-hand picks; forks now
-        // shuffle their options each run.
-        game.route_options[1] = [NodeKind::Boon, NodeKind::Risk];
-        game.route_options[4] = [NodeKind::Shop, NodeKind::Risk];
-        game.route_options[5] = [NodeKind::Shop, NodeKind::Elite];
-        walk_route(&mut game, 1);
+        walk_dungeon(&mut game);
         assert_eq!(game.scene, Scene::Settlement);
         assert!(game.cleared);
-        // Three fixed fights, two risk detours and the elite: every fork
-        // resolved to its right-hand card.
-        assert_eq!(game.rooms_cleared, 6);
-        assert!(game.boon_total() >= 3, "两层风险房各白送一层增幅");
+        assert!(game.rooms_cleared >= NODE_COUNT, "七层都走过了");
     }
+
 
     #[test]
-    fn gate_opens_a_fork_instead_of_the_next_room() {
+    fn a_boss_room_leads_down_a_floor() {
         let mut game = Game::new(SaveData::default());
         game.start_run();
+        // 一路走到本层的首领房：房间里没有"选路口"这回事了，门就是选择。
+        let mut guard = 0;
+        while game.node_kind != NodeKind::Boss && guard < 60 {
+            clear_to_the_exit(&mut game);
+            use_any_door(&mut game);
+            guard += 1;
+        }
+        assert_eq!(game.node_kind, NodeKind::Boss, "没摸到首领房");
+        let floor = game.node_index;
         clear_to_the_exit(&mut game);
-        let node = game.node_index;
-        use_the_gate(&mut game);
-        // The run parks on the fork: nothing loads until a card is picked.
-        assert_eq!(game.scene, Scene::Route);
-        assert_eq!(game.node_index, node);
-        assert!(!game.route_chosen[node + 1]);
-
-        game.update(
-            1.0 / 60.0,
-            InputState {
-                right_pressed: true,
-                ..InputState::default()
-            },
-        );
-        game.update(
-            1.0 / 60.0,
-            InputState {
-                confirm: true,
-                ..InputState::default()
-            },
-        );
-        assert_eq!(game.node_index, node + 1);
-        assert_eq!(game.route[node + 1], game.route_options[node + 1][1]);
-        assert!(game.route_chosen[node + 1]);
-        let picked = game.route[node + 1];
-        let expected = match picked {
-            NodeKind::Boon | NodeKind::Curse => Scene::Boon,
-            NodeKind::Weapon => Scene::Weapon,
-            NodeKind::Shop | NodeKind::Event => Scene::Shop,
-            _ => Scene::Combat,
-        };
-        assert_eq!(game.scene, expected, "node {} opened the wrong scene", picked as u8);
+        // 首领倒下，右门变成下行。
+        use_any_door(&mut game);
+        assert_eq!(game.node_index, floor + 1, "首领房没有把这一局送下一层");
+        assert_ne!(game.scene, Scene::Settlement);
+        assert_eq!(game.cell, game.map.start, "新一层要从入口开始");
     }
+
 
     #[test]
     fn risk_node_strips_shield_and_pays_double() {

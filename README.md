@@ -43,8 +43,12 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   Two are open from the first boot; the other five are bought at the roster terminal for 90 to 240
   echoes, which is what a run's payout is for after the first clear.  The pick is saved with the
   profile, so the shelter, the title and the run all show the same hero.
-- Sixty-three named rooms: seven painted themes crossed with nine platform skeletons (单层台地,
-  双层回廊, 阶梯井, 断口坑, 双塔台, 长桥, 高层天棚, 三段台, 环巢).  Each backdrop is pixelised onto
+- 888 named rooms: eight painted themes crossed with nine platform skeletons (单层台地,
+  双层回廊, 阶梯井, 断口坑, 双塔台, 长桥, 高层天棚, 三段台, 环巢), four room rules
+  (常规 / 伏击 / 富集 / 蚀变) and four depths (浅层 / 深层 / 核层 / 末层).  The variant
+  number carries all three multipliers, so every room in the pool is a different
+  combination of place, shape, rule and depth; a room's name is its landmark plus the
+  grade it sits on (雨夜天桥, 雨夜天桥·三).  Each backdrop is pixelised onto
   the same 3x3 grid as the actors.  A variant keeps its theme's weather, material, bestiary and
   guns, but walks a different silhouette and re-grades the painting; the theme rotates the skeleton
   order, so two themes never share a layout at the same variant number.  A seven-slot run rolls an
@@ -83,7 +87,12 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   so the card you are on reads at a glance while the unselected ones stay flat.  The four choice
   overlays (增幅 / 武器房 / 补给站 / 路线) share the same masthead, the same 160 px card and the same
   button band, and the six shelter terminals share the same 24 px title with a lit rule under it.
-- A run is a seven-slot route with three forks.  Each fork deals two of twelve node types from
+- A run is seven floors.  Each floor grows its own room map: nine by seven cells, 5 to 12
+  rooms branched out from the entrance, four-way doors that only open once the room is
+  clear, and a boss cell at the far end.  Walking back through cleared rooms is allowed;
+  the boss is the only door that leads down.  The room you are in shows its own exits —
+  a doorway on either end and a shaft in the middle of the floor — so the shape of the
+  floor is written on the wall instead of in a menu.  Each fork deals two of twelve node types from
   its own pool, so a run can visit 武器房, 奖励房, 试炼房, 事件房, 诅咒房 or 藏宝房 instead of the
   usual 增幅/风险/补给.  The fork is picked at the gate, and the route bar shows both dealt cards
   as a split cell until the pick is made.  A 武器房 offers three guns, a 诅咒房 grants a stronger
@@ -97,13 +106,9 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   静电码头, ending at 终章 裂隙核心.  Entering a room slides a chapter card in for two and a half
   seconds — name, region, one line of setting, and who holds the end of that region — and the pause
   board, the route bar (序/一/二/三/四/五/终) and the settlement sheet all read from that one table.
-- Two slots are 守门节点 — chapters 二 and 四 — so the route reads fight, choice, gate, choice, gate,
-  choice, core: every time the run hands you a build decision, the next room asks whether it holds.
-  Two ordinary waves set the stage, then the keeper named on that chapter's card walks in with a real
-  boss body, a real moveset and a bar of its own.  Each gate borrows a silhouette rather than owning
-  one, steps forward if the finale or the other gate already drew that body this run, and runs at 46%
-  (第二章) or 58% (第四章) of the finale's health; the first pays 16 coins, the second 24, and both
-  drop a single implant.  Winning opens the exit; the run keeps going.
+- Every floor ends in its own keeper: the boss cell holds the body the run rolled, and the
+  chapter card names who holds that region.  Clearing it opens the way down instead of the
+  next room, so the seven chapters are seven descents rather than seven doors of one corridor.
 - The last door is not a door.  Behind it the core asks the only question it has — 你还要再回来几次 —
   and three answers stand on the table.  封口 seals the rift and files every memory with it; 接管 wires
   the rift into the city and lets it stay; 不回答 is the hidden one.  The first two are choices and are

@@ -873,7 +873,9 @@ unsafe fn panel_map(game: &Game, x: f32, y: f32, w: f32) {
     let start = x + (w - span) * 0.5 + 9.0;
     for i in 0..NODE_COUNT {
         let cx = start + i as f32 * step;
-        let kind = game.route[i];
+        // 一格是这一层，不再是"这一格抽到了什么"：房间图是进门才长的，
+        // 基地能预告的只有层数与这一章的档案灯。
+        let kind = crate::game::NodeKind::Combat;
         let c = node_color(kind);
         if i > 0 {
             let px = start + (i - 1) as f32 * step;
@@ -891,7 +893,13 @@ unsafe fn panel_map(game: &Game, x: f32, y: f32, w: f32) {
             fill_circle(cx, top, 4.0, c);
         }
         raylib_sys::DrawCircleLines(cx as i32, top as i32, 9.0, tint(c, 220));
-        text_centered(&short_node(kind), cx, (top + 16.0) as i32, 12, tint(c, 225));
+        text_centered(
+            &format!("{} 间", crate::dungeon::rooms_for_floor(i)),
+            cx,
+            (top + 16.0) as i32,
+            12,
+            tint(c, 225),
+        );
         // 章节号兼档案灯：走过的那一章是亮的，没走到的是灰的。七份档案就是
         // 这七格，所以不需要另开一页去查。
         let filed = game.save.archives & (1u32 << i) != 0;
