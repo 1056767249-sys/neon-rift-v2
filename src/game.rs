@@ -2169,7 +2169,8 @@ impl Enemy {
 
     pub fn make_elite(&mut self, affix: EliteAffix) {
         self.elite = true;
-        self.hp *= 4;
+        // 3x, not 4x: an elite is a wall to break, not a health bar to sit on.
+        self.hp *= 3;
         self.max_hp = self.hp;
         self.affix = Some(affix);
         if affix == EliteAffix::Aegis {
@@ -2205,6 +2206,16 @@ impl Enemy {
             None => self.kind.contact_damage(),
         }
     }
+}
+
+/// Walking pace for a chaser: quick while it is crossing a long gap, a slow,
+/// readable amble once it is close.  The ramp is continuous on purpose — the
+/// old three-branch speed table (150 far, 58 near) snapped from a sprint to a
+/// standstill at one threshold, and every body on screen looked like it was
+/// stuttering rather than walking.
+fn walk_speed(gap: f32, far: f32, near: f32) -> f32 {
+    let t = (gap / 320.0).clamp(0.0, 1.0);
+    near + (far - near) * t
 }
 
 /// Boss brain, one step.  Kept free of `&mut Game` so it can run inside the
@@ -2553,23 +2564,40 @@ impl Player {
     }
 }
 
-/// Encounter shape: every room rolls 2-8 waves of 16 monsters, and the final
-/// wave brings two violet elites along.
-pub const WAVE_SIZE: usize = 16;
-pub const ELITES_IN_LAST_WAVE: usize = 2;
-pub const WAVE_GAP: f32 = 0.9;
+/// Encounter shape: every room rolls 2-5 waves of 10 monsters, and the final
+/// wave brings one violet elite along.
+///
+/// A wave used to be sixteen bodies over eight columns.  On a 640 px window
+/// that meant two or three monsters standing shoulder to shoulder on screen
+/// at all times, and a long room ran to a hundred and thirty kill.  Ten over
+/// five columns leaves a gap between bodies the player can actually walk
+/// through, so the room reads as a fight instead of a wall.
+pub const WAVE_SIZE: usize = 10;
+pub const ELITES_IN_LAST_WAVE: usize = 1;
+/// How many columns a wave is dealt across.  Ten bodies over five columns
+/// leaves roughly 200 px between neighbours in the 1280 px room.
+const WAVE_COLUMNS: usize = 5;
+/// A whole beat between waves, so clearing one is a breath rather than a
+/// trigger for the next wall to arrive.
+pub const WAVE_GAP: f32 = 1.25;
 const MIN_WAVES: u32 = 2;
-const MAX_WAVES: u32 = 8;
+const MAX_WAVES: u32 = 5;
 const FLOOR_Y: f32 = 424.0;
 /// Chance a normal monster leaves loot, and the hard cap on live drops.
-const DROP_CHANCE: f32 = 0.09;
-const MAX_DROPS: usize = 7;
+const DROP_CHANCE: f32 = 0.14;
+const MAX_DROPS: usize = 8;
 /// Chain window: a kill this soon after the last one keeps the chain alive.
 const COMBO_WINDOW: f32 = 1.8;
 /// Echoes paid for finishing a wave / clearing a room.
 const WAVE_CLEAR_BONUS: u32 = 2;
 /// Fade-in window for newly spawned monsters.
 pub const SPAWN_TIME: f32 = 0.45;
+/// A monster only opens fire once it is this close, in world pixels.  The
+/// window is a little wider than the 640 px viewport, so anything already on
+/// screen is a threat — but the far half of the room stops sniping through
+/// the wall of the camera.  Shots the player cannot see coming are the main
+/// reason a full room felt unfair rather than hard.
+pub const FIRE_RANGE: f32 = 380.0;
 const ROOM_CLEAR_BONUS: u32 = 10;
 /// Data coins: local currency, wiped at the end of a run.
 const KILL_COINS: u32 = 1;
@@ -2580,7 +2608,7 @@ const RISK_WAVES: u32 = 2;
 const RISK_ELITE_PER_WAVE: usize = 1;
 /// Elite node shape: a short, sharp climax instead of a long wave.
 const ELITE_PACK: usize = 3;
-const ELITE_ESCORT: usize = 4;
+const ELITE_ESCORT: usize = 2;
 /// Guard cells an Aegis elite starts with, and the seconds it has to go
 /// untouched before one grows back.
 pub const AFFIX_GUARD_CELLS: i32 = 3;
@@ -3696,8 +3724,8 @@ impl Game {
         }
     }
 
-    /// Fill the room with the next wave.  Sixteen monsters come in, spread over
-    /// eight columns and two rows; the last wave adds two violet elites.
+    /// Fill the room with the next wave.  Ten monsters come in, spread over
+    /// five columns and two rows; the last wave adds one violet elite.
     pub fn start_wave(&mut self) {
         self.wave += 1;
         self.wave_timer = WAVE_GAP;
@@ -3707,11 +3735,14 @@ impl Game {
 
         for i in 0..WAVE_SIZE {
             let kind = cast[(self.next_rand() * kinds as f32) as usize % kinds];
-            let col = (i % 8) as f32;
-            let row = (i / 8) as f32;
-            // Eight columns now span the full 1280 px room instead of one
-            // viewport, so a wave has to be met by moving through the level.
-            let mut x = 20.0 + col * ((WORLD_W - 60.0) / 8.0) + self.next_rand() * 30.0;
+            let col = (i % WAVE_COLUMNS) as f32;
+            let row = (i / WAVE_COLUMNS) as f32;
+            // Five columns now span the full 1280 px room instead of one
+            // viewport, so a wave has to be met by moving through the level,
+            // and no two bodies start within a dash of each other.
+            let mut x = 20.0
+                + col * ((WORLD_W - 60.0) / WAVE_COLUMNS as f32)
+                + self.next_rand() * 30.0;
             // Never open a wave right on top of the player.
             let pc = self.player.rect.x + self.player.rect.w / 2.0;
             if (x - pc).abs() < 90.0 {
@@ -4929,6 +4960,24 @@ impl Game {
                 enemy.rect.y = base + (enemy.phase * 0.6).sin() * 5.0;
             }
 
+            // Every body turns to face the hero on every frame.  `dir` is what
+            // the sprite pass mirrors on, so a monster that drifts right is
+            // also looking right — nothing moonwalks backwards into the player.
+            let body_x = enemy.rect.x + enemy.rect.w * 0.5;
+            let gap = pcx - body_x;
+            if gap.abs() > 4.0 {
+                enemy.dir = gap.signum();
+            }
+            let gap = gap.abs();
+
+            // Engagement range: a monster still half a room away keeps its
+            // trigger cold.  Holding the timer just above zero (instead of
+            // letting it run down) means nothing fires on the frame it walks
+            // into range — there is always a tell before the first shot.
+            if gap > FIRE_RANGE && enemy.fire_timer < 0.5 {
+                enemy.fire_timer = 0.5;
+            }
+
             // Affixes run on their own clocks, above whatever body they landed
             // on: they are a layer, not a seventh monster.
             match enemy.affix {
@@ -4956,19 +5005,15 @@ impl Game {
 
             match enemy.kind {
                 EnemyKind::Drone => {
-                    // Patrols sideways, then snaps a single aimed shot.
+                    // Hovers in toward the hero and holds a short stand-off,
+                    // then snaps a single aimed shot.  No more pinball turns
+                    // at the walls: the nose stays on the player throughout.
                     enemy.phase += dt * 8.0;
-                    if enemy.rect.x < 30.0 || enemy.rect.x > WORLD_W - 60.0 {
-                        enemy.dir *= -1.0;
+                    if gap > 84.0 {
+                        let speed = walk_speed(gap, 72.0, 26.0);
+                        enemy.rect.x = (enemy.rect.x + enemy.dir * speed * dt)
+                            .clamp(18.0, WORLD_W - enemy.rect.w - 18.0);
                     }
-                    let d = pcx - (enemy.rect.x + enemy.rect.w / 2.0);
-                    let step = if d.abs() > 320.0 {
-                        d.signum() * 120.0
-                    } else {
-                        enemy.dir * 52.0
-                    };
-                    enemy.rect.x =
-                        (enemy.rect.x + step * dt).clamp(18.0, WORLD_W - enemy.rect.w - 18.0);
                     enemy.fire_timer -= dt;
                     if enemy.fire_timer <= 0.0 {
                         let bx = enemy.rect.x + enemy.rect.w / 2.0;
@@ -4976,36 +5021,26 @@ impl Game {
                         let (dx, dy) = (pcx - bx, pcy - by);
                         let len = (dx * dx + dy * dy).sqrt().max(1.0);
                         spawns.push((bx, by, dx / len * 250.0, dy / len * 250.0));
-                        enemy.fire_timer = 1.7;
+                        enemy.fire_timer = 2.4;
                     }
                 }
                 EnemyKind::Cleaner => {
-                    // Ground brawler: closes in fast inside its own reach.
+                    // Ground brawler: a steady walk into reach.  It used to
+                    // sprint at 150 px/s from across the room and drop to 58
+                    // the instant it arrived, which read as a stutter.
                     enemy.phase += dt * 7.0;
-                    let cx = enemy.rect.x + enemy.rect.w / 2.0;
-                    let d = pcx - cx;
-                    enemy.dir = if d < 0.0 { -1.0 } else { 1.0 };
-                    // Hold a ring around the player instead of piling on top.
-                    if d.abs() > 18.0 {
-                        let speed = if d.abs() < 110.0 {
-                            92.0
-                        } else if d.abs() > 320.0 {
-                            150.0
-                        } else {
-                            58.0
-                        };
+                    if gap > 20.0 {
+                        let speed = walk_speed(gap, 104.0, 26.0);
                         enemy.rect.x = (enemy.rect.x + enemy.dir * speed * dt)
                             .clamp(6.0, WORLD_W - enemy.rect.w - 6.0);
                     }
                 }
                 EnemyKind::Orb => {
-                    // Rolls forward and spits a slow heavy shot.
+                    // Rolls forward at a plod and spits a slow heavy shot.
                     enemy.phase += dt * 6.0;
                     let cx = enemy.rect.x + enemy.rect.w / 2.0;
-                    let d = pcx - cx;
-                    enemy.dir = if d < 0.0 { -1.0 } else { 1.0 };
-                    if d.abs() > 22.0 {
-                        let speed = if d.abs() > 320.0 { 120.0 } else { 38.0 };
+                    if gap > 22.0 {
+                        let speed = walk_speed(gap, 76.0, 20.0);
                         enemy.rect.x = (enemy.rect.x + enemy.dir * speed * dt)
                             .clamp(10.0, WORLD_W - enemy.rect.w - 10.0);
                     }
@@ -5015,21 +5050,18 @@ impl Game {
                         let (dx, dy) = (pcx - cx, pcy - by);
                         let len = (dx * dx + dy * dy).sqrt().max(1.0);
                         spawns.push((cx, by, dx / len * 170.0, dy / len * 170.0));
-                        enemy.fire_timer = 2.1;
+                        enemy.fire_timer = 2.9;
                     }
                 }
                 EnemyKind::Mage => {
-                    // Caster: keeps a gap and fires a three-way fan.
+                    // Caster: keeps a gap and fires a three-way fan.  It backs
+                    // off facing the hero, so retreat never looks like fleeing.
                     enemy.phase += dt * 4.0;
                     let cx = enemy.rect.x + enemy.rect.w / 2.0;
-                    let d = pcx - cx;
-                    enemy.dir = if d < 0.0 { -1.0 } else { 1.0 };
-                    let step = if d.abs() < 150.0 {
-                        -enemy.dir * 44.0
-                    } else if d.abs() > 320.0 {
-                        enemy.dir * 110.0
-                    } else if d.abs() > 250.0 {
-                        enemy.dir * 34.0
+                    let step = if gap < 140.0 {
+                        -enemy.dir * 30.0
+                    } else if gap > 240.0 {
+                        enemy.dir * walk_speed(gap, 84.0, 30.0)
                     } else {
                         0.0
                     };
@@ -5043,41 +5075,33 @@ impl Game {
                             let a = base + k as f32 * 0.26;
                             spawns.push((cx, by, a.cos() * 190.0, a.sin() * 190.0));
                         }
-                        enemy.fire_timer = 2.6;
+                        enemy.fire_timer = 3.6;
                     }
                 }
                 EnemyKind::Cloud => {
                     // Drifts overhead and drops paired lightning bolts.
                     enemy.phase += dt * 5.0;
                     let cx = enemy.rect.x + enemy.rect.w / 2.0;
-                    let d = pcx - cx;
-                    enemy.dir = if d < 0.0 { -1.0 } else { 1.0 };
-                    let speed = if d.abs() > 320.0 { 120.0 } else { 42.0 };
-                    enemy.rect.x = (enemy.rect.x + enemy.dir * speed * dt)
-                        .clamp(14.0, WORLD_W - enemy.rect.w - 14.0);
+                    if gap > 70.0 {
+                        let speed = walk_speed(gap, 78.0, 24.0);
+                        enemy.rect.x = (enemy.rect.x + enemy.dir * speed * dt)
+                            .clamp(14.0, WORLD_W - enemy.rect.w - 14.0);
+                    }
                     enemy.fire_timer -= dt;
                     if enemy.fire_timer <= 0.0 {
                         let by = enemy.rect.y + enemy.rect.h;
                         for k in [-1.0f32, 1.0] {
                             spawns.push((cx, by, k * 46.0, 380.0));
                         }
-                        enemy.fire_timer = 1.9;
+                        enemy.fire_timer = 2.7;
                     }
                 }
                 EnemyKind::Maw => {
-                    // Crawler: rushes in, then releases a five-shot spray.
+                    // Crawler: walks in, then releases a five-shot spray.
                     enemy.phase += dt * 7.0;
                     let cx = enemy.rect.x + enemy.rect.w / 2.0;
-                    let d = pcx - cx;
-                    enemy.dir = if d < 0.0 { -1.0 } else { 1.0 };
-                    let speed = if d.abs() < 130.0 {
-                        74.0
-                    } else if d.abs() > 320.0 {
-                        130.0
-                    } else {
-                        46.0
-                    };
-                    if d.abs() > 24.0 {
+                    if gap > 26.0 {
+                        let speed = walk_speed(gap, 96.0, 28.0);
                         enemy.rect.x = (enemy.rect.x + enemy.dir * speed * dt)
                             .clamp(6.0, WORLD_W - enemy.rect.w - 6.0);
                     }
@@ -5089,7 +5113,7 @@ impl Game {
                             let a = base + k as f32 * 0.18;
                             spawns.push((cx, by, a.cos() * 210.0, a.sin() * 210.0));
                         }
-                        enemy.fire_timer = 2.4;
+                        enemy.fire_timer = 3.4;
                     }
                 }
             }
@@ -6212,7 +6236,7 @@ mod tests {
         assert_eq!(elites, ELITE_PACK);
         assert_eq!(game.enemies.len(), ELITE_PACK + ELITE_ESCORT);
         for enemy in game.enemies.iter().filter(|e| e.elite) {
-            assert_eq!(enemy.hp, enemy.kind.stats().2 * 4);
+            assert_eq!(enemy.hp, enemy.kind.stats().2 * 3);
         }
     }
 
@@ -6388,7 +6412,7 @@ mod tests {
     }
 
     #[test]
-    fn wave_rolls_between_two_and_eight() {
+    fn wave_rolls_between_two_and_five() {
         let mut save = SaveData::default();
         save.runs = 0;
         for _ in 0..40 {
@@ -6400,7 +6424,7 @@ mod tests {
     }
 
     #[test]
-    fn last_wave_adds_two_elites() {
+    fn last_wave_adds_an_elite_escort() {
         let mut game = Game::new(SaveData::default());
         game.start_run();
         game.enemies.clear();
@@ -6415,6 +6439,50 @@ mod tests {
             assert!(enemy.rect.x >= 0.0 && enemy.rect.x + enemy.rect.w <= WORLD_W);
             assert!(enemy.rect.y >= 0.0);
         }
+    }
+
+    #[test]
+    fn a_monster_fires_only_once_it_is_close() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+        game.bullets.clear();
+
+        // Across the room the trigger stays cold: nothing arrives from the
+        // half of the level the camera is not showing.
+        let px = game.player.rect.x;
+        let far_x = if px < WORLD_W * 0.5 { WORLD_W - 90.0 } else { 30.0 };
+        let mut far = Enemy::new(EnemyKind::Drone, far_x, 300.0);
+        far.fire_timer = 0.01;
+        game.enemies.push(far);
+        // Step the enemy AI alone: a full `update` would notice the emptied
+        // room and deal the next wave on top of this test.
+        for _ in 0..30 {
+            game.update_enemies(1.0 / 60.0);
+        }
+        assert!(
+            !game.bullets.iter().any(|bullet| bullet.active && !bullet.friendly),
+            "a monster opened fire from outside {} px",
+            FIRE_RANGE
+        );
+
+        // Up close the same monster is a threat, and its first shot comes
+        // after a short tell rather than on the frame it enters range.
+        game.enemies.clear();
+        game.bullets.clear();
+        let near_x = (px + 110.0).min(WORLD_W - 40.0);
+        let mut near = Enemy::new(EnemyKind::Drone, near_x, 300.0);
+        near.fire_timer = 0.01;
+        game.enemies.push(near);
+        let mut fired = false;
+        for _ in 0..40 {
+            game.update_enemies(1.0 / 60.0);
+            if game.bullets.iter().any(|bullet| bullet.active && !bullet.friendly) {
+                fired = true;
+                break;
+            }
+        }
+        assert!(fired, "a monster in range never fired");
     }
 
     #[test]

@@ -653,10 +653,11 @@ pub unsafe fn draw_enemy(bank: &SpriteBank, enemy: &Enemy) {
 
     let track_name = if enemy.fire_timer < 0.16 { "attack" } else { "idle" };
     let track = sheet.track(track_name);
-    let flip = matches!(
-        enemy.kind,
-        EnemyKind::Cleaner | EnemyKind::Orb | EnemyKind::Maw
-    ) && enemy.dir > 0.0;
+    // Sheets are authored facing right, the same as the hero sheets, so the
+    // mirror turns on a leftward `dir`.  This used to flip on `dir > 0` and
+    // only for the ground bodies, which made every monster walk backwards and
+    // left the flyers permanently staring the wrong way.
+    let flip = enemy.dir < 0.0;
     let scale = if enemy.elite {
         ACTOR_SCALE * 1.22
     } else {

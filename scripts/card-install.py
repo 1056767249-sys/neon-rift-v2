@@ -23,19 +23,25 @@ EXE = pathlib.Path(os.environ.get("GIZLET_CARD") or ROOT.parent / "tools" / "giz
 
 
 def run(args, **kw):
+    # gizlet-card 打印 UTF-8；不给 encoding 时 Windows 会按控制台代码页解码，
+    # 中文报错直接抛 UnicodeDecodeError，把真正的失败原因盖掉。
+    kw.setdefault("encoding", "utf-8")
+    kw.setdefault("errors", "replace")
     return subprocess.run([str(EXE)] + args, capture_output=True, text=True, **kw)
 
 
 def partitions(disk):
     """[(number, offset_bytes, size_bytes, letter, fstype)]"""
+    # 先把手里的输出编码钉成 UTF-8，否则 PowerShell 5.1 按 GBK 吐出字节，
+    # 用 UTF-8 读就会炸在卷标那一列。
     ps = (
-        "$d=%d; Get-Partition -DiskNumber $d | ForEach-Object {"
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $d=%d; Get-Partition -DiskNumber $d | ForEach-Object {"
         " $v = Get-Volume -Partition $_ -ErrorAction SilentlyContinue;"
         " '{0}|{1}|{2}|{3}|{4}' -f $_.PartitionNumber,$_.Offset,$_.Size,$v.DriveLetter,$v.FileSystem }"
     ) % disk
     out = subprocess.run(
         ["powershell", "-NoProfile", "-Command", ps],
-        capture_output=True, text=True,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
     ).stdout
     rows = []
     for line in out.splitlines():

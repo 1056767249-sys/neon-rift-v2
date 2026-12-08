@@ -70,9 +70,13 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   cards of every fork and the variant of each room when the hero walks up to it, and the departure
   button walks that plan instead of rolling again.  Wandering back to the title keeps the plan, and
   every fork is unresolved again on the next run.
-- Combat nodes roll 2–8 waves of 16 monsters and close with two violet elites; the elite node is
+- Combat nodes roll 2–5 waves of 10 monsters and close with one violet elite; the elite node is
   three elites plus a short escort. 风险节点 strips the shield on entry, folds one elite into each
   of its two waves, and pays double coins plus a free 增幅 on clear.
+- Monsters walk instead of teleporting: one continuous pace ramp from a brisk 104 px/s across a long
+  gap down to a 26 px/s approach within reach, a stand-off ring so a pack surrounds the hero rather
+  than stacking on them, and every body turns to face the hero on every frame.  Nothing opens fire
+  from beyond 380 px, so the half of the room the camera is not showing cannot snipe.
 - Every elite carries one of four affixes, and a pack deals them without repeats, so a violet body
   is a question rather than a longer health bar. 护壁 puts three cells in front of the body that eat
   whole hits and grow back after 3.4 s untouched; 分裂 dies into two smaller copies; 号令 calls a
@@ -189,8 +193,8 @@ Gizlet buttons are read through `gizlet-device-input`, which applies the player'
 
 ## Performance
 
-`--bench [frames]` runs the same maxed-out fight twice (Storm at max 增幅, 16 monsters per
-wave, trigger held, up to ~37 alive) and prints the frame budget:
+`--bench [frames]` runs the same maxed-out fight twice (Storm at max 增幅, sixteen bodies held
+alive as a stress ceiling above the ten-per-wave layout, trigger held) and prints the frame budget:
 
 1. **locked rates** — 60 / 120 / 144 / 240 Hz for 1.5 s each, with avg / p99 / worst frame,
    so you can see whether the display gets fed.

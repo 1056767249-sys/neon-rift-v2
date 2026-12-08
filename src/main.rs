@@ -2010,7 +2010,7 @@ fn main() {
             .and_then(|value| value.parse().ok())
             .unwrap_or(900);
         println!(
-            "neon-rift-v2 bench: window {SCREEN_W}x{SCREEN_H}, maxed build, 16 per wave (up to ~37 alive)"
+            "neon-rift-v2 bench: window {SCREEN_W}x{SCREEN_H}, maxed build, 16 bodies held alive (a stress ceiling above the 10-per-wave layout)"
         );
         println!("pass 1: locked frame rates (does the display hold?)");
 
@@ -2173,8 +2173,8 @@ fn main() {
                 }
             }
             "wave" => {
-                // Full 16-monster wave plus the two elites, for checking crowd
-                // readability and the violet elite tint.
+                // A full ten-monster wave plus the elite escort, for checking
+                // crowd readability and the violet elite tint.
                 game.start_run();
                 game.enemies.clear();
                 game.wave = game.wave_total - 1;
