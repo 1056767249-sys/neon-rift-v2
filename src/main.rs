@@ -1440,6 +1440,185 @@ unsafe fn draw_shop(game: &Game) {
 }
 
 
+unsafe fn draw_event(game: &Game) {
+    draw_world(game);
+    fill_rect(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32, tint(DARK, 190));
+
+    let (px, pw) = (44.0, 552.0);
+    let (er, eg, eb) = game.event.accent();
+    let accent = Color {
+        r: er,
+        g: eg,
+        b: eb,
+        a: 255,
+    };
+    widgets::plate(px, 44.0, pw, 392.0, accent, 252);
+    widgets::masthead(px, 55.0, pw, game.event.title(), game.event.who(), accent);
+    widgets::text_right(&format!("数据币 {}", game.coins), px + pw - 22.0, 66.0, 12, ORANGE);
+
+    // 环境一句用主色，正文用灰：先看见"这是哪儿"，再读"要付什么"。
+    text(game.event.line(), (px + 24.0) as i32, 128, 12, tint(accent, 235));
+    for (i, line) in wrap_cjk(game.event.body(), pw - 48.0, 12)
+        .iter()
+        .take(3)
+        .enumerate()
+    {
+        text(
+            line,
+            (px + 24.0) as i32,
+            149 + i as i32 * 17,
+            12,
+            tint(MUTED, 225),
+        );
+    }
+
+    let row_h = 54.0;
+    let row_gap = 8.0;
+    let top = 212.0;
+    let left = px + 20.0;
+    let rw = pw - 40.0;
+
+    for index in 0..game::EVENT_OFFERS {
+        let option = match game.event_offer(index) {
+            Some(option) => option,
+            None => continue,
+        };
+        let y = top + index as f32 * (row_h + row_gap);
+        let selected = index == game.event_cursor;
+        let taken = game.event_taken[index];
+        let affordable = game.can_pay(option.price);
+        let tint_color = if taken {
+            tint(MUTED, 130)
+        } else if affordable {
+            accent
+        } else {
+            RED
+        };
+
+        if selected {
+            widgets::slab(left, y, rw, row_h, tint(accent, 26));
+            widgets::outline_slab(left, y, rw, row_h, tint(accent, 215));
+            fill_rect(left, y, rw - widgets::CUT, 2.0, accent);
+            fill_rect(left, y + 2.0, 2.0, row_h - 4.0, tint(accent, 120));
+        } else {
+            widgets::slab(left, y, rw, row_h, tint(PANEL, 212));
+            widgets::outline_slab(left, y, rw, row_h, tint(GRID, 205));
+        }
+
+        fill_rect(left + 12.0, y + 13.0, 28.0, 28.0, tint(DARK, 205));
+        outline_rect(left + 12.0, y + 13.0, 28.0, 28.0, tint(tint_color, 140));
+        event_icon(left + 26.0, y + 27.0, game.event, index, tint_color);
+
+        text(
+            option.label,
+            (left + 50.0) as i32,
+            (y + 11.0) as i32,
+            12,
+            if taken {
+                tint(MUTED, 150)
+            } else if selected {
+                YELLOW
+            } else {
+                TEXT
+            },
+        );
+        text(
+            option.detail,
+            (left + 50.0) as i32,
+            (y + 31.0) as i32,
+            12,
+            tint(MUTED, 200),
+        );
+
+        if taken {
+            widgets::text_right("已换", left + rw - 14.0, y + 19.0, 12, tint(MUTED, 175));
+        } else {
+            widgets::text_right(
+                &option.price.tag(),
+                left + rw - 14.0,
+                y + 19.0,
+                12,
+                if affordable { ORANGE } else { tint(RED, 205) },
+            );
+        }
+    }
+
+    let y = top + game::EVENT_OFFERS as f32 * (row_h + row_gap) + 4.0;
+    widgets::button(
+        left,
+        y,
+        rw,
+        38.0,
+        accent,
+        "起身离开",
+        game.event_cursor >= game::EVENT_OFFERS,
+    );
+
+    text_centered("↑/↓ 选择    A 交换    B 离开", 320.0, 400, 12, tint(MUTED, 225));
+}
+
+/// 交易的两行各自的记号：第一行是"他要什么"，第二行是"他给什么"。
+unsafe fn event_icon(cx: f32, cy: f32, kind: game::EventKind, index: usize, color: Color) {
+    let c = Vec2 { x: cx, y: cy };
+    match (kind, index) {
+        (game::EventKind::Merchant, 0) => {
+            // 枪：一条枪管加一个握把。
+            fill_rect(cx - 10.0, cy - 3.0, 20.0, 4.0, color);
+            fill_rect(cx - 2.0, cy + 1.0, 5.0, 8.0, tint(color, 210));
+            fill_rect(cx + 6.0, cy - 6.0, 3.0, 4.0, color);
+        }
+        (game::EventKind::Merchant, _) => {
+            raylib_sys::DrawPoly(c, 4, 8.0, 45.0, color);
+            raylib_sys::DrawPoly(c, 4, 4.0, 45.0, tint(DARK, 235));
+        }
+        (game::EventKind::Agent, 0) => {
+            // 补给箱：盖子上一个十字。
+            fill_rect(cx - 8.0, cy - 6.0, 16.0, 13.0, tint(color, 60));
+            outline_rect(cx - 8.0, cy - 6.0, 16.0, 13.0, color);
+            fill_rect(cx - 1.0, cy - 4.0, 2.0, 9.0, color);
+            fill_rect(cx - 5.0, cy - 1.0, 10.0, 2.0, color);
+        }
+        (game::EventKind::Agent, _) => {
+            // 终端：一块亮着的屏，右下角缺一口。
+            fill_rect(cx - 8.0, cy - 7.0, 16.0, 14.0, tint(color, 55));
+            outline_rect(cx - 8.0, cy - 7.0, 16.0, 14.0, color);
+            fill_rect(cx - 5.0, cy - 4.0, 10.0, 2.0, tint(color, 190));
+            fill_rect(cx - 5.0, cy + 0.0, 6.0, 2.0, tint(color, 150));
+        }
+        (game::EventKind::Altar, 0) => {
+            // 一滴血：尖朝上的菱形。
+            raylib_sys::DrawPoly(c, 4, 9.0, 0.0, color);
+            raylib_sys::DrawPoly(c, 4, 4.0, 0.0, tint(DARK, 235));
+        }
+        (game::EventKind::Altar, _) => {
+            // 护盾电池：一节电芯，顶上一个正极帽。画成盾牌在这个尺寸下
+            // 只剩一个空方框，反而看不出是"护盾"。
+            fill_rect(cx - 6.0, cy - 5.0, 12.0, 14.0, tint(color, 55));
+            outline_rect(cx - 6.0, cy - 5.0, 12.0, 14.0, color);
+            fill_rect(cx - 3.0, cy - 8.0, 6.0, 3.0, color);
+            fill_rect(cx - 3.0, cy - 1.0, 6.0, 2.0, tint(color, 210));
+            fill_rect(cx - 3.0, cy + 3.0, 6.0, 2.0, tint(color, 150));
+        }
+        (game::EventKind::Terminal, 0) => {
+            // 一卷档案：三条横线。
+            for i in 0..3 {
+                fill_rect(cx - 8.0, cy - 6.0 + i as f32 * 5.0, 16.0 - i as f32 * 3.0, 2.0, color);
+            }
+        }
+        (game::EventKind::Terminal, _) => {
+            // 写入：一支往下的箭头。杆要够粗、头要够宽，否则 28 px 的
+            // 方牌里它会读成一个感叹号。
+            fill_rect(cx - 2.0, cy - 9.0, 4.0, 12.0, color);
+            // 箭头用五条横杠叠出来，不用 DrawTriangle：这个尺寸下三角形
+            // 的绕向在 y 轴翻转后不可靠，画出来是空的，而叠条永远对得上像素网格。
+            for i in 0..5 {
+                let w = 16.0 - i as f32 * 3.2;
+                fill_rect(cx - w * 0.5, cy + 2.0 + i as f32 * 1.8, w, 1.8, color);
+            }
+        }
+    }
+}
+
 /// Small sigil per node kind, drawn with the same primitives as the rest of
 /// the UI so the fork cards stay pixel-clean at 640x480.
 unsafe fn route_icon(cx: f32, cy: f32, kind: NodeKind, color: Color) {
@@ -2076,6 +2255,7 @@ pub(crate) unsafe fn draw_current(game: &Game) {
         Scene::Boon => draw_boon_choice(game),
         Scene::Weapon => draw_weapon_choice(game),
         Scene::Shop => draw_shop(game),
+        Scene::Event => draw_event(game),
         Scene::Route => draw_route(game),
         Scene::Ending => draw_ending(game),
         Scene::Epilogue => draw_epilogue(game),
@@ -2600,6 +2780,32 @@ fn main() {
                 if let Some(pickup) = game.pickups.first_mut() {
                     pickup.life = life;
                 }
+            }
+            "event" | "event_agent" | "event_altar" | "event_terminal" | "event_dark" => {
+                // 事件房四张脸。`event_dark` 停在商人那张，但把钱包和生命压低，
+                // 验证付不起时价格变红、整行仍然可读。
+                game.start_run();
+                game.enemies.clear();
+                game.bullets.clear();
+                game.pickups.clear();
+                game.event = match scene {
+                    "event_agent" => game::EventKind::Agent,
+                    "event_altar" => game::EventKind::Altar,
+                    "event_terminal" => game::EventKind::Terminal,
+                    _ => game::EventKind::Merchant,
+                };
+                game.event_cursor = 0;
+                game.event_taken = [false; game::EVENT_OFFERS];
+                if scene == "event_dark" {
+                    game.coins = 0;
+                    game.player.hp = 2;
+                    game.player.max_hp = 2;
+                    game.player.shield_cap = 2;
+                } else {
+                    // 钱包里得有钱，截图才能看出"付得起"这一档的颜色。
+                    game.coins = 62;
+                }
+                game.scene = Scene::Event;
             }
             "ending" | "ending_open" => {
                 // 终章三选一。`ending_open` 把档案补满并换成缄默，验证隐藏

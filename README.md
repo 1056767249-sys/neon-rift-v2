@@ -81,7 +81,11 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   usual 增幅/风险/补给.  The fork is picked at the gate, and the route bar shows both dealt cards
   as a split cell until the pick is made.  A 武器房 offers three guns, a 诅咒房 grants a stronger
   boon at the cost of one shield cap, a 试炼房 pays double only if its rule is kept, and a 藏宝房
-  scatters four guaranteed drops after a short guard wave.
+  scatters four guaranteed drops after a short guard wave.  事件房 no longer opens a shop: it draws one
+  of four faces — 漂泊商人, 迷路探员, 裂隙祭坛, 记忆终端 — and every face sells two trades with the
+  price printed on the row (2 health for a gun from this room's pool, 35 coins for a boon, 2 shield cap
+  for 50 coins and a point of damage, and so on).  Prices are checked before they are taken, so no
+  trade can empty the bar it draws from; a row sells once and B walks out.
 - The seven slots are the plan's seven chapters: 序章 末班车, then 第一章 霓虹街巷 through 第五章
   静电码头, ending at 终章 裂隙核心.  Entering a room slides a chapter card in for two and a half
   seconds — name, region, one line of setting, and who holds the end of that region — and the pause

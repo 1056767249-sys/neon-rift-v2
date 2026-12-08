@@ -89,6 +89,8 @@ pub enum Scene {
     Weapon,
     /// Data-coin shop, drawn over the room.
     Shop,
+    /// 事件房: one of four encounters, each asking a price before it pays.
+    Event,
     /// Fork picker at an open gate: the run's shape is chosen here.
     Route,
     /// 终章之后: the core asks its question and three answers are on the table.
@@ -1879,6 +1881,214 @@ pub struct ShopEntry {
     pub sold: bool,
 }
 
+/// 事件房的两张报价。每张都是一笔交易：先付，再拿。
+pub const EVENT_OFFERS: usize = 2;
+
+/// What an option hands over when it is taken.  A list rather than one value,
+/// because two of the four trades pay in two currencies at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventGain {
+    Coins(u32),
+    Damage(i32),
+    MaxHp(i32),
+    /// 残响碎片, paid out at settlement like a wave bonus.
+    Echoes(u32),
+    /// One level of a random boon.
+    Boon,
+    /// The same, twice: the altar's rate for two points of life.
+    StrongBoon,
+    /// Swap in a gun from the room's own pool.
+    Weapon,
+}
+
+/// How an option is paid for.  Checked before it is taken and printed on the
+/// row, so the price and the payout can never disagree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventPrice {
+    Nothing,
+    Coins(u32),
+    Hp(i32),
+    MaxHp(i32),
+    ShieldCap(i32),
+}
+
+impl EventPrice {
+    /// Short tag for the right edge of an offer row.
+    pub fn tag(self) -> String {
+        match self {
+            EventPrice::Nothing => "免费".to_string(),
+            EventPrice::Coins(n) => format!("{} 币", n),
+            EventPrice::Hp(n) => format!("生命 -{}", n),
+            EventPrice::MaxHp(n) => format!("上限 -{}", n),
+            EventPrice::ShieldCap(n) => format!("护盾 -{}", n),
+        }
+    }
+
+    /// Why a row is greyed out, for the toast when the player tries it anyway.
+    pub fn refusal(self) -> &'static str {
+        match self {
+            EventPrice::Nothing => "",
+            EventPrice::Coins(_) => "数据币不足",
+            EventPrice::Hp(_) => "生命不够付这笔",
+            EventPrice::MaxHp(_) => "生命上限不够",
+            EventPrice::ShieldCap(_) => "护盾上限不够",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct EventOption {
+    pub label: &'static str,
+    pub detail: &'static str,
+    pub price: EventPrice,
+    pub gains: &'static [EventGain],
+}
+
+/// 事件房的四张面孔.  The plan names four (商人 / 迷路探员 / 裂隙祭坛 /
+/// 记忆终端) and nothing else, so the whole design went into the trade: every
+/// row asks for something first.  That keeps the room from being a free chest
+/// with a different picture on the lid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventKind {
+    Merchant,
+    Agent,
+    Altar,
+    Terminal,
+}
+
+static MERCHANT_OFFERS: [EventOption; EVENT_OFFERS] = [
+    EventOption {
+        label: "一支旧枪",
+        detail: "从她的箱子里挑一把，换掉手上的",
+        price: EventPrice::Hp(2),
+        gains: &[EventGain::Weapon],
+    },
+    EventOption {
+        label: "一枚增幅",
+        detail: "随机增幅 +1",
+        price: EventPrice::Coins(35),
+        gains: &[EventGain::Boon],
+    },
+];
+
+static AGENT_OFFERS: [EventOption; EVENT_OFFERS] = [
+    EventOption {
+        label: "分他一份补给",
+        detail: "最大生命 +2",
+        price: EventPrice::Coins(30),
+        gains: &[EventGain::MaxHp(2)],
+    },
+    EventOption {
+        label: "取走他的终端",
+        detail: "数据币 +60",
+        price: EventPrice::Hp(2),
+        gains: &[EventGain::Coins(60)],
+    },
+];
+
+static ALTAR_OFFERS: [EventOption; EVENT_OFFERS] = [
+    EventOption {
+        label: "献上生命",
+        detail: "两件随机增幅",
+        price: EventPrice::MaxHp(2),
+        gains: &[EventGain::StrongBoon],
+    },
+    EventOption {
+        label: "献上护盾",
+        detail: "数据币 +50，本局伤害 +1",
+        price: EventPrice::ShieldCap(2),
+        gains: &[EventGain::Coins(50), EventGain::Damage(1)],
+    },
+];
+
+static TERMINAL_OFFERS: [EventOption; EVENT_OFFERS] = [
+    EventOption {
+        label: "读取这段记忆",
+        detail: "最大生命 +1，残响 +20",
+        price: EventPrice::Nothing,
+        gains: &[EventGain::MaxHp(1), EventGain::Echoes(20)],
+    },
+    EventOption {
+        label: "覆写自己的记录",
+        detail: "本局伤害 +1，最大生命 -1",
+        price: EventPrice::Nothing,
+        gains: &[EventGain::Damage(1), EventGain::MaxHp(-1)],
+    },
+];
+
+impl EventKind {
+    pub const ALL: [EventKind; 4] = [
+        EventKind::Merchant,
+        EventKind::Agent,
+        EventKind::Altar,
+        EventKind::Terminal,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            EventKind::Merchant => "漂泊商人",
+            EventKind::Agent => "迷路探员",
+            EventKind::Altar => "裂隙祭坛",
+            EventKind::Terminal => "记忆终端",
+        }
+    }
+
+    /// Who or what is standing in the room, printed under the title.
+    pub fn who(self) -> &'static str {
+        match self {
+            EventKind::Merchant => "路灯下摊开的行李箱",
+            EventKind::Agent => "还在报自己编号的人",
+            EventKind::Altar => "凹槽的形状像一只手",
+            EventKind::Terminal => "屏幕跑着别人的下午",
+        }
+    }
+
+    /// One line of staging, then the prose that sets the price.
+    pub fn line(self) -> &'static str {
+        match self {
+            EventKind::Merchant => "她把枪摊在箱盖上，价签还没来得及写。",
+            EventKind::Agent => "他靠着墙，每隔几秒重复一次同一个编号。",
+            EventKind::Altar => "石台中央的凹槽被磨得发亮。",
+            EventKind::Terminal => "一块还亮着的屏幕，画面循环了很久。",
+        }
+    }
+
+    pub fn body(self) -> &'static str {
+        match self {
+            EventKind::Merchant => {
+                "「货币在这儿会锈。」她敲了敲自己的义眼，「所以我只收两种：能花的，和能流的。」"
+            }
+            EventKind::Agent => {
+                "「R-07，回话。」胸口的终端还亮着，人已经不在了，或者说人还在，只是不知道自己在哪一年。"
+            }
+            EventKind::Altar => {
+                "站上去的时候，你听见自己的心跳从石头里传回来。它不要供奉，它要你现在还剩下的东西。"
+            }
+            EventKind::Terminal => {
+                "你可以读完它，也可以把自己的那一段写进去。接口只有一个，插进去的都得留下点什么。"
+            }
+        }
+    }
+
+    pub fn accent(self) -> (u8, u8, u8) {
+        match self {
+            EventKind::Merchant => (255, 176, 74),
+            EventKind::Agent => (110, 226, 240),
+            EventKind::Altar => (232, 106, 220),
+            EventKind::Terminal => (150, 240, 160),
+        }
+    }
+
+    pub fn offers(self) -> &'static [EventOption; EVENT_OFFERS] {
+        match self {
+            EventKind::Merchant => &MERCHANT_OFFERS,
+            EventKind::Agent => &AGENT_OFFERS,
+            EventKind::Altar => &ALTAR_OFFERS,
+            EventKind::Terminal => &TERMINAL_OFFERS,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnemyKind {
     Drone,
@@ -3614,6 +3824,10 @@ pub struct Game {
     pub boon_cursor: usize,
     pub shop: Vec<ShopEntry>,
     pub shop_cursor: usize,
+    /// Which of the four event faces this room drew, and which offers are spent.
+    pub event: EventKind,
+    pub event_cursor: usize,
+    pub event_taken: [bool; EVENT_OFFERS],
     /// Kills since the last Leech payout.
     pub kills_since_heal: u32,
     /// Seconds toward the next 自愈镀层 shield cell.
@@ -3742,6 +3956,9 @@ impl Game {
             boon_cursor: 0,
             shop: Vec::new(),
             shop_cursor: 0,
+            event: EventKind::Merchant,
+            event_cursor: 0,
+            event_taken: [false; EVENT_OFFERS],
             kills_since_heal: 0,
             shield_regen: 0.0,
             kill_streak: 0,
@@ -4025,9 +4242,9 @@ impl Game {
             NodeKind::Event => {
                 self.room_cleared = true;
                 self.gate_open = true;
-                self.roll_shop();
-                self.scene = Scene::Shop;
-                self.toast = "事件房 · 裂隙终端开放交易".into();
+                self.roll_event();
+                self.scene = Scene::Event;
+                self.toast = format!("事件房 · {}", self.event.title());
                 self.toast_timer = 2.4;
             }
             NodeKind::Trial => {
@@ -4292,6 +4509,98 @@ impl Game {
                 }
             }
         }
+    }
+
+    /// 事件房: draw one of the four faces and reset its two offers.
+    fn roll_event(&mut self) {
+        let roll = self.next_rand();
+        let count = EventKind::ALL.len();
+        self.event = EventKind::ALL[(roll * count as f32) as usize % count];
+        self.event_cursor = 0;
+        self.event_taken = [false; EVENT_OFFERS];
+    }
+
+    pub fn event_offer(&self, index: usize) -> Option<EventOption> {
+        EventKind::offers(self.event).get(index).copied()
+    }
+
+    /// A price may never empty the bar it draws from: paying the last point of
+    /// life kills you in a room with no enemies in it, which reads as a bug.
+    pub fn can_pay(&self, price: EventPrice) -> bool {
+        match price {
+            EventPrice::Nothing => true,
+            EventPrice::Coins(n) => self.coins >= n,
+            EventPrice::Hp(n) => self.player.hp > n,
+            EventPrice::MaxHp(n) => self.player.max_hp > n,
+            EventPrice::ShieldCap(n) => self.player.shield_cap > n,
+        }
+    }
+
+    fn pay_price(&mut self, price: EventPrice) {
+        match price {
+            EventPrice::Nothing => {}
+            EventPrice::Coins(n) => self.coins = self.coins.saturating_sub(n),
+            EventPrice::Hp(n) => self.player.hp = (self.player.hp - n).max(1),
+            EventPrice::MaxHp(n) => self.bump_max_hp(-n),
+            EventPrice::ShieldCap(n) => {
+                self.player.shield_cap = (self.player.shield_cap - n).max(1);
+                self.player.shield = self.player.shield.min(self.player.shield_cap);
+            }
+        }
+    }
+
+    /// Move the ceiling and carry the current bar with it, so "+2 最大生命"
+    /// reads as two more points of health rather than two points of headroom.
+    fn bump_max_hp(&mut self, delta: i32) {
+        let before = self.player.max_hp;
+        self.player.max_hp = (self.player.max_hp + delta).max(1);
+        let applied = self.player.max_hp - before;
+        self.player.hp = (self.player.hp + applied.max(0))
+            .min(self.player.max_hp)
+            .max(1);
+    }
+
+    fn grant(&mut self, option: EventOption) {
+        for gain in option.gains {
+            match *gain {
+                EventGain::Coins(n) => {
+                    self.coins += n;
+                    self.coins_earned += n;
+                }
+                EventGain::Damage(n) => {
+                    self.player.damage = (self.player.damage + n).max(1);
+                }
+                EventGain::MaxHp(n) => self.bump_max_hp(n),
+                EventGain::Echoes(n) => self.bonus_echoes += n,
+                EventGain::Boon => {
+                    if let Some(kind) = self.random_boon() {
+                        self.apply_boon(kind);
+                    }
+                }
+                EventGain::StrongBoon => {
+                    // Two rolls, and stop early if the pool has run dry.
+                    for _ in 0..2 {
+                        match self.random_boon() {
+                            Some(kind) => self.apply_boon(kind),
+                            None => break,
+                        }
+                    }
+                }
+                EventGain::Weapon => self.deal_event_gun(),
+            }
+        }
+    }
+
+    /// The box holds guns from this room's own pool, so a trade in chapter two
+    /// cannot hand out a chapter-six weapon.
+    fn deal_event_gun(&mut self) {
+        let pool = if self.gun_pool.is_empty() {
+            WeaponKind::ALL.to_vec()
+        } else {
+            self.gun_pool.clone()
+        };
+        let index = (self.next_rand() * pool.len() as f32) as usize % pool.len();
+        self.weapon = pool[index];
     }
 
 /// Slide a spawn point out of the hero's quiet zone without stacking bodies.
@@ -4582,6 +4891,7 @@ pub fn start_wave(&mut self) {
             Scene::Station => self.update_station(input),
             Scene::Boon | Scene::Weapon => self.update_boon(input),
             Scene::Shop => self.update_shop(input),
+            Scene::Event => self.update_event(input),
             Scene::Route => self.update_route(input),
             Scene::Ending => self.update_ending(input),
             Scene::Epilogue => {
@@ -5119,6 +5429,61 @@ pub fn start_wave(&mut self) {
         self.scene = Scene::Combat;
         self.gate_open = true;
         self.toast = "补给结束 · 前往出口".into();
+        self.toast_timer = 2.0;
+    }
+
+    /// Two offers under the cursor and a third row to walk out.  Same grammar
+    /// as the shop, deliberately: a rest stop should not teach a new control.
+    fn update_event(&mut self, input: InputState) {
+        let rows = EVENT_OFFERS + 1;
+        if input.up_pressed {
+            self.event_cursor = (self.event_cursor + rows - 1) % rows;
+            self.fx_burst(Fx::Sweep, 320.0, 222.0, 5);
+        }
+        if input.down_pressed {
+            self.event_cursor = (self.event_cursor + 1) % rows;
+            self.fx_burst(Fx::Sweep, 320.0, 222.0, 5);
+        }
+        // B walks away at any time: a room you cannot leave is a trap.
+        if input.fire {
+            self.leave_event();
+            return;
+        }
+        if !input.confirm {
+            return;
+        }
+        if self.event_cursor >= EVENT_OFFERS {
+            self.leave_event();
+            return;
+        }
+        let option = match self.event_offer(self.event_cursor) {
+            Some(option) => option,
+            None => return,
+        };
+        if self.event_taken[self.event_cursor] {
+            self.toast = "已经换过了".into();
+            self.toast_timer = 1.4;
+            return;
+        }
+        if !self.can_pay(option.price) {
+            self.toast = option.price.refusal().to_string();
+            self.toast_timer = 1.6;
+            return;
+        }
+        // The generic line goes up first: if the payout crosses a 增幅 套装
+        // milestone, that louder banner should be the one left on screen.
+        self.toast = format!("{} · {}", self.event.title(), option.label);
+        self.toast_timer = 2.0;
+        self.pay_price(option.price);
+        self.event_taken[self.event_cursor] = true;
+        self.grant(option);
+        self.fx_burst(Fx::PickupLine, 320.0, 250.0, 14);
+    }
+
+    fn leave_event(&mut self) {
+        self.scene = Scene::Combat;
+        self.gate_open = true;
+        self.toast = "离开 · 前往出口".into();
         self.toast_timer = 2.0;
     }
 
@@ -6835,7 +7200,7 @@ mod tests {
                         },
                     );
                 }
-                Scene::Shop => {
+                Scene::Shop | Scene::Event => {
                     game.update(
                         1.0 / 60.0,
                         InputState {
@@ -7036,6 +7401,195 @@ mod tests {
         save.endings = ENDING_WALKER;
         let walker = Player::from_save(&save, 0).shield_cap;
         assert_eq!(walker, plain + 1);
+    }
+
+    #[test]
+    fn every_event_face_sells_two_things() {
+        for kind in EventKind::ALL {
+            let offers = kind.offers();
+            assert_eq!(offers.len(), EVENT_OFFERS, "{} lost an offer", kind.title());
+            for offer in offers.iter() {
+                assert!(!offer.label.is_empty());
+                assert!(!offer.detail.is_empty());
+                assert!(
+                    !offer.gains.is_empty(),
+                    "{} / {} pays nothing",
+                    kind.title(),
+                    offer.label
+                );
+            }
+        }
+        // The four faces must not share a title: the toast says which one it was.
+        let mut titles: Vec<&str> = EventKind::ALL.iter().map(|kind| kind.title()).collect();
+        titles.sort_unstable();
+        titles.dedup();
+        assert_eq!(titles.len(), EventKind::ALL.len());
+    }
+
+    #[test]
+    fn an_event_price_never_empties_the_bar_it_draws_from() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.player.hp = 2;
+        assert!(!game.can_pay(EventPrice::Hp(2)), "two health paid two health");
+        assert!(game.can_pay(EventPrice::Hp(1)));
+        game.player.max_hp = 2;
+        assert!(!game.can_pay(EventPrice::MaxHp(2)));
+        game.player.shield_cap = 1;
+        assert!(!game.can_pay(EventPrice::ShieldCap(2)));
+        game.coins = 34;
+        assert!(!game.can_pay(EventPrice::Coins(35)));
+        game.coins = 35;
+        assert!(game.can_pay(EventPrice::Coins(35)));
+        assert!(game.can_pay(EventPrice::Nothing));
+    }
+
+    #[test]
+    fn taking_an_offer_pays_both_ways() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.scene = Scene::Event;
+        game.event = EventKind::Agent;
+        game.event_cursor = 0;
+        game.coins = 40;
+        let hp = game.player.hp;
+        let max_hp = game.player.max_hp;
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+        // 分他一份补给: 30 coins for two points of ceiling, and the bar follows.
+        assert_eq!(game.coins, 10);
+        assert_eq!(game.player.max_hp, max_hp + 2);
+        assert_eq!(game.player.hp, hp + 2);
+        assert!(game.event_taken[0]);
+        assert_eq!(game.scene, Scene::Event, "one purchase closed the room");
+
+        // The same row cannot be bought twice.
+        let coins = game.coins;
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.coins, coins, "a spent offer charged again");
+        assert_eq!(game.player.max_hp, max_hp + 2);
+    }
+
+    #[test]
+    fn an_offer_you_cannot_afford_is_refused() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.scene = Scene::Event;
+        game.event = EventKind::Agent;
+        game.event_cursor = 0;
+        game.coins = 5;
+        let max_hp = game.player.max_hp;
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.coins, 5);
+        assert_eq!(game.player.max_hp, max_hp);
+        assert!(!game.event_taken[0]);
+    }
+
+    #[test]
+    fn leaving_the_event_opens_the_gate() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.scene = Scene::Event;
+        game.event_cursor = EVENT_OFFERS;
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.scene, Scene::Combat);
+        assert!(game.gate_open);
+
+        // B walks out of the room from anywhere, including from an offer row.
+        game.scene = Scene::Event;
+        game.event_cursor = 0;
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                fire: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.scene, Scene::Combat);
+    }
+
+    #[test]
+    fn an_event_room_opens_its_own_scene() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.route[3] = NodeKind::Event;
+        game.load_node(3);
+        assert_eq!(game.scene, Scene::Event);
+        assert_eq!(game.node_kind, NodeKind::Event);
+        assert!(game.gate_open);
+        // The shop must not be what an event room hands you any more: the two
+        // rooms used to share one overlay, so this is the regression guard.
+        assert!(
+            game.shop.is_empty(),
+            "the event room stocked a shop"
+        );
+    }
+
+    #[test]
+    fn the_altar_pays_two_boons_for_two_points_of_ceiling() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.scene = Scene::Event;
+        game.event = EventKind::Altar;
+        game.event_cursor = 0;
+        let max_hp = game.player.max_hp;
+        let before: u32 = game.boons.iter().sum();
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.player.max_hp, max_hp - 2);
+        assert!(game.player.hp <= game.player.max_hp);
+        let after: u32 = game.boons.iter().sum();
+        assert_eq!(after, before + 2, "the altar paid out less than two boons");
+    }
+
+    #[test]
+    fn the_merchant_trades_from_this_rooms_pool() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.scene = Scene::Event;
+        game.event = EventKind::Merchant;
+        game.event_cursor = 0;
+        let hp = game.player.hp;
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.player.hp, hp - 2, "the gun cost no blood");
+        assert!(
+            game.gun_pool.contains(&game.weapon),
+            "the merchant handed out a gun from another room"
+        );
     }
 
     #[test]
