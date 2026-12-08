@@ -9,9 +9,10 @@ It opens on a skippable boot cut-scene, hands over to a three-row title, and dro
 - The roster stall is seven dossiers: the character on the left, and on the right its passive, its skill with the cooldown, and the four numbers the run would actually start with. 凛 and 苔原 are open from the first boot; the other five are bought with echoes (90 to 240), and the confirm button is the purchase.
 - The map stall is the two-tier route board: seven slots, three forks, the final boss and the supplies waiting for you. Its button is what walks you into the rift.
 - Talents spend echoes on vitality, damage and dash cooldown, five tiers each. The shop sells one-run supplies: shield battery, spare magazine and field ration.
-- In combat, use the D-pad to move and aim, A to jump, B to fire, and Down+B to slide.
+- In combat, use the D-pad to move and aim, A to jump, B to fire, and Down+B to slide; standing on a dropped gun raises a prompt, and A picks it up.
 - Press X for the character's own skill: 凛 fires an EMP burst, 苔原 siphons every loose pickup, 缄默 goes unseen for three seconds, 锤骨 shoulder-charges, 紫萝 overclocks the build for eight seconds, 赤鸦 sends a whole-room echo wave, and 夜刃 blinks through fire.
 - Each room is two viewports wide and the camera follows the hero. Clear every enemy to unlock the exit gate at the far right, then walk to it and press A to advance; a full-width bar above the action row shows your visible window, the hero, the gate, and one red mark per hostile still off screen.
+- Every wave lands in front of the hero: 250 px behind the back and 130 px under the feet stay clear, and the ten slots slide along the corridor in their original order, so nothing spawns in your face or piles up on one spot.
 - Guns and loot are no longer laid out in the room; they come off bodies.  A trash monster drops a gun about one time in eleven, every elite drops one, and the gun is drawn from the room's own pool, so a theme keeps its own arsenal.  Walk over one and press A to swap.
 - Route forks are chosen at the gate: take a safe 增幅, or trade your shield for a risk payout.
 - Die or beat the boss to bank echoes and return to the shelter; the save is written after every settlement.

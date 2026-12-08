@@ -215,7 +215,7 @@ Gizlet buttons are read through `gizlet-device-input`, which applies the player'
 | --- | --- | --- |
 | D-pad | Move and aim; Up/Down picks a row in a panel or the shop | Arrow keys / WASD |
 | Left/Right | Walk between shelter stalls; swap character, adjust a setting; pick a card or a route | Q / E |
-| A | Jump, confirm, open a stall, buy, or enter an open gate | Space, Enter, K |
+| A | Jump, confirm, open a stall, buy, enter an open gate, or pick up a gun you are standing on | Space, Enter, K |
 | B | Fire the equipped weapon; leave the shop | Backspace, J |
 | Down + B | Slide dash | Down + Backspace |
 | X | EMP burst: clears nearby bullets and chips nearby enemies | I |

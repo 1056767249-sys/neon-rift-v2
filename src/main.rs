@@ -230,8 +230,8 @@ unsafe fn draw_enemy(enemy: &Enemy) {
     sprites::draw_enemy(&assets().sprites, enemy);
 }
 
-unsafe fn draw_pickup(pickup: &game::Pickup) {
-    sprites::draw_pickup(&assets().sprites, pickup);
+unsafe fn draw_pickup(pickup: &game::Pickup, hot: bool) {
+    sprites::draw_pickup(&assets().sprites, pickup, hot);
 }
 
 unsafe fn draw_drop(drop: &game::Drop) {
@@ -754,6 +754,24 @@ unsafe fn draw_hud(game: &Game) {
         let label = if near_gate { "按 A 进入出口" } else { "出口已开启 >" };
         widgets::banner(320.0, 396.0, label, if near_gate { YELLOW } else { CYAN });
     }
+    // A gun on the floor is taken with a press, so it needs the same prompt a
+    // door gets.  The exit keeps the lower slot when both are in reach.
+    let standing_on = game
+        .near_pickup
+        .and_then(|i| game.pickups.get(i))
+        .map(|p| p.kind);
+    if let Some(kind) = standing_on {
+        let at_gate = game.gate_open
+            && game.player.rect.x + game.player.rect.w > gate_rect().x - 72.0;
+        if !at_gate {
+            widgets::banner(
+                320.0,
+                368.0,
+                &format!("按 A 拾取 · {}", kind.label()),
+                YELLOW,
+            );
+        }
+    }
     if game.toast_timer > 0.0 {
         let w = text_width(&game.toast, 12) + 28.0;
         let x = 320.0 - w / 2.0;
@@ -924,8 +942,8 @@ unsafe fn draw_world(game: &Game) {
     for drop in game.drops.iter().filter(|d| d.active) {
         draw_drop(drop);
     }
-    for pickup in &game.pickups {
-        draw_pickup(pickup);
+    for (index, pickup) in game.pickups.iter().enumerate() {
+        draw_pickup(pickup, game.near_pickup == Some(index));
     }
     for enemy in &game.enemies {
         // A dead boss keeps its death pose on screen for a beat.
@@ -2329,12 +2347,47 @@ fn main() {
                     kind: WeaponKind::Pulse,
                     rect: game::Rect::new(414.0, 398.0, 30.0, 30.0),
                     phase: 0.0,
+                    life: game::PICKUP_LIFE,
                 });
                 game.player.rect.x = 476.0;
                 // Show the pickup toast so the Chinese glyphs get checked too.
                 game.toast = format!("拾取：{}", game::DropKind::Cell.label());
                 game.toast_timer = 3.0;
                 game.player.rect.y = 424.0 - game.player.rect.h;
+            }
+            "pickup" | "pickup_fade" => {
+                // A gun under the hero with the prompt up: guns are taken with
+                // a press now, so the capture has to prove the banner reads and
+                // the halo lifts the right icon.  `pickup_fade` runs the same
+                // shot with the floor clock almost out, to check that a gun on
+                // its way off the floor is still legible.
+                game.start_run();
+                game.enemies.clear();
+                game.bullets.clear();
+                game.pickups.clear();
+                game.player.rect.x = 96.0;
+                game.player.facing = 1.0;
+                let cx = game.player.rect.x + game.player.rect.w * 0.5;
+                let life = if scene == "pickup_fade" {
+                    game::PICKUP_FADE * 0.32
+                } else {
+                    game::PICKUP_LIFE
+                };
+                game.pickups.push(game::Pickup {
+                    active: true,
+                    kind: WeaponKind::Pulse,
+                    rect: game::Rect::new(cx + 18.0, 424.0 - 34.0, 30.0, 30.0),
+                    phase: 0.0,
+                    life,
+                });
+                // The clock is set after the short warm-up so the fade lands on
+                // the captured frame instead of three frames earlier.
+                for _ in 0..20 {
+                    game.update(1.0 / 60.0, InputState::default());
+                }
+                if let Some(pickup) = game.pickups.first_mut() {
+                    pickup.life = life;
+                }
             }
             "room2" => {
                 game.start_run();

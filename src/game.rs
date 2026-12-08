@@ -2641,6 +2641,9 @@ pub struct Pickup {
     pub kind: WeaponKind,
     pub rect: Rect,
     pub phase: f32,
+    /// Seconds left on the floor.  A gun nobody wants is clutter: it fades out
+    /// after twenty seconds so a long room does not end up carpeted in spares.
+    pub life: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -2949,6 +2952,12 @@ pub const ELITES_IN_LAST_WAVE: usize = 1;
 /// How many columns a wave is dealt across.  Ten bodies over five columns
 /// leaves roughly 200 px between neighbours in the 1280 px room.
 const WAVE_COLUMNS: usize = 5;
+/// The hero's quiet zone.  Nothing lands behind the back or right under the
+/// feet: walking into a room and finding a body already at your shoulder reads
+/// as a cheap hit, not an ambush.  The two numbers differ because the front
+/// of the hero is where the fight is supposed to be.
+const QUIET_BEHIND: f32 = 250.0;
+const QUIET_AHEAD: f32 = 130.0;
 /// A whole beat between waves, so clearing one is a breath rather than a
 /// trigger for the next wall to arrive.
 pub const WAVE_GAP: f32 = 1.25;
@@ -2974,6 +2983,12 @@ const ELITE_DROPS: [DropKind; 2] = [DropKind::Card, DropKind::Meltdown];
 /// empty of choices, and every elite drops one for certain.
 const GUN_DROP_CHANCE: f32 = 0.09;
 const MAX_PICKUPS: usize = 3;
+/// How long a dropped gun stays on the floor.  Long enough to finish the fight
+/// in front of you, short enough that the room does not become a gun rack.
+pub const PICKUP_LIFE: f32 = 20.0;
+/// The last stretch of that life is spent blinking, so leaving a good gun
+/// behind is a choice and not something that happens while you look away.
+pub const PICKUP_FADE: f32 = 3.5;
 /// Chain window: a kill this soon after the last one keeps the chain alive.
 const COMBO_WINDOW: f32 = 1.8;
 /// Echoes paid for finishing a wave / clearing a room.
@@ -3389,6 +3404,10 @@ pub struct Game {
     /// Three-band weather emitter built on the same pool.
     pub weather: WeatherField,
     pub pickups: Vec<Pickup>,
+    /// Index into `pickups` of the gun the hero is standing over.  Guns are
+    /// taken with a press, never by walking into them, so this is also what
+    /// draws the "press A" prompt.
+    pub near_pickup: Option<usize>,
     pub drops: Vec<Drop>,
     /// Guns this room is allowed to drop.  Copied out of the room definition on
     /// load, so a kill can roll a weapon without rebuilding the room.
@@ -3539,6 +3558,7 @@ impl Game {
             },
             weather: WeatherField::new(),
             pickups: Vec::new(),
+            near_pickup: None,
             drops: Vec::new(),
             gun_pool: Vec::new(),
             platforms: Vec::new(),
@@ -3725,6 +3745,7 @@ impl Game {
         // remembers which guns it is allowed to give up when one falls.
         self.drops = Vec::new();
         self.pickups = Vec::new();
+        self.near_pickup = None;
         self.gun_pool = if populate { def.weapon_pool.to_vec() } else { Vec::new() };
         self.bullets.clear();
         self.particles.clear();
@@ -4107,14 +4128,48 @@ impl Game {
         }
     }
 
-    /// Fill the room with the next wave.  Ten monsters come in, spread over
-    /// five columns and two rows; the last wave adds one violet elite.
-    pub fn start_wave(&mut self) {
+/// Slide a spawn point out of the hero's quiet zone without stacking bodies.
+///
+/// The corridor is treated as one line with a hole punched in it: every slot is
+/// laid along the remaining length in the order it arrived, so ten bodies keep
+/// their relative spacing instead of piling up on the near edge of the gap.
+fn clear_of_hero(x: f32, hero_x: f32, facing: f32) -> f32 {
+    let start = 16.0;
+    let end = WORLD_W - 16.0;
+    let (lo, hi) = if facing >= 0.0 {
+        (hero_x - QUIET_BEHIND, hero_x + QUIET_AHEAD)
+    } else {
+        (hero_x - QUIET_AHEAD, hero_x + QUIET_BEHIND)
+    };
+    let lo = lo.max(start);
+    let hi = hi.min(end);
+    let span = end - start;
+    // A hero pinned in a corner can own nearly the whole corridor; there is no
+    // hole left to punch, so the slot stays where the deal put it.
+    if hi - lo >= span - 40.0 || hi <= lo {
+        return x.clamp(start, end);
+    }
+    let gap = hi - lo;
+    let t = ((x - start) / span).clamp(0.0, 1.0);
+    let mut pos = start + t * (span - gap);
+    if pos >= lo {
+        pos += gap;
+    }
+    pos.clamp(start, end)
+}
+
+/// Fill the room with the next wave.  Ten monsters come in, spread over
+/// five columns and two rows; the last wave adds one violet elite.
+pub fn start_wave(&mut self) {
         self.wave += 1;
         self.wave_timer = WAVE_GAP;
         let last = self.wave >= self.wave_total;
         let cast = room_def(self.room_index.min(ROOM_COUNT - 1)).cast;
         let kinds = cast.len();
+        // Where the hero stands right now: no body is dealt into the space
+        // behind their back, so a room never opens with a hit already loaded.
+        let hero_c = self.player.rect.x + self.player.rect.w / 2.0;
+        let facing = self.player.facing;
 
         for i in 0..WAVE_SIZE {
             // Fixed line-up: the cast is dealt in order, so a room always
@@ -4128,12 +4183,8 @@ impl Game {
             // Five columns span the full 1280 px room instead of one viewport,
             // and the back row is offset by half a column: ten distinct stalls,
             // no two bodies ever sharing a spot.
-            let mut x = 20.0 + col * step + if row > 0.0 { step * 0.5 } else { 0.0 };
-            // Never open a wave right on top of the player.
-            let pc = self.player.rect.x + self.player.rect.w / 2.0;
-            if (x - pc).abs() < 90.0 {
-                x = if x < pc { (x - 150.0).max(20.0) } else { (x + 150.0).min(WORLD_W - 20.0) };
-            }
+            let stall = 20.0 + col * step + if row > 0.0 { step * 0.5 } else { 0.0 };
+            let x = Self::clear_of_hero(stall, hero_c, facing);
             let floor = if kind.is_flying() {
                 286.0 + row * 78.0
             } else {
@@ -4150,7 +4201,11 @@ impl Game {
             let seed = self.next_affix().index();
             for i in 0..ELITES_IN_LAST_WAVE {
                 let kind = cast[(self.next_rand() * kinds as f32) as usize % kinds];
-                let x = 200.0 + i as f32 * 520.0 + self.next_rand() * 120.0;
+                let x = Self::clear_of_hero(
+                    200.0 + i as f32 * 520.0 + self.next_rand() * 120.0,
+                    hero_c,
+                    facing,
+                );
                 let floor = if kind.is_flying() { 320.0 } else { FLOOR_Y };
                 let mut enemy = Enemy::new(kind, x, floor);
                 enemy.phase = self.next_rand() * 8.0;
@@ -4169,8 +4224,12 @@ impl Game {
         if self.node_kind == NodeKind::Risk {
             for i in 0..RISK_ELITE_PER_WAVE {
                 let kind = cast[(self.next_rand() * kinds as f32) as usize % kinds];
-                let x = (160.0 + i as f32 * 660.0 + self.next_rand() * 100.0)
-                    .clamp(26.0, WORLD_W - 26.0);
+                let x = Self::clear_of_hero(
+                    (160.0 + i as f32 * 660.0 + self.next_rand() * 100.0)
+                        .clamp(26.0, WORLD_W - 26.0),
+                    hero_c,
+                    facing,
+                );
                 let floor = if kind.is_flying() { 320.0 } else { FLOOR_Y };
                 let mut enemy = Enemy::new(kind, x, floor);
                 enemy.phase = self.next_rand() * 8.0;
@@ -4998,7 +5057,17 @@ impl Game {
                 * WeatherField::speed_scale(self.room_index)
                 * spec.speed
                 * if self.haste_t > 0.0 { 1.40 } else { 1.0 };
-            p.vx = move_x * 240.0 * sprint;
+            // Ease into the target speed instead of snapping to it.  A body
+            // that reaches full pace on the first frame and stops dead on the
+            // last reads as a sprite being teleported; a 0.1 s ramp reads as
+            // weight.  The floor is high enough that control still feels crisp.
+            let target = move_x * 240.0 * sprint;
+            let accel = if p.on_ground { 2600.0 } else { 1500.0 };
+            let bite = (accel * dt).max(1.0);
+            p.vx += (target - p.vx).clamp(-bite, bite);
+            if move_x == 0.0 && p.vx.abs() < 6.0 {
+                p.vx = 0.0;
+            }
         }
 
         if input.jump && p.on_ground && p.dash_time <= 0.0 {
@@ -5009,6 +5078,9 @@ impl Game {
 
         p.vy = (p.vy + 900.0 * dt).min(640.0);
         let old_bottom = p.rect.y + p.rect.h;
+        // Fall speed at the moment of impact: a landing off a ledge should
+        // throw dust, a landing off a 2 px step should not.
+        let fall = p.vy;
         p.rect.x += p.vx * dt;
         p.rect.y += p.vy * dt;
         p.rect.x = p.rect.x.clamp(0.0, WORLD_W - p.rect.w);
@@ -5026,6 +5098,13 @@ impl Game {
                     p.rect.y = platform.rect.y - p.rect.h;
                     p.vy = 0.0;
                     p.on_ground = true;
+                    // 硬着陆：两侧各一撮灰，落地有重量。
+                    if fall > 420.0 {
+                        let fx = p.rect.x + p.rect.w * 0.5;
+                        let fy = p.rect.y + p.rect.h;
+                        self.kick_dust(fx, fy, -1.0);
+                        self.kick_dust(fx, fy, 1.0);
+                    }
                     break;
                 }
             }
@@ -5045,10 +5124,14 @@ impl Game {
         // 13.0, which drove the sheet at 182 frame flips per second and made
         // every hero look like it was vibrating in place.
         let speed = self.player.vx.abs();
+        // Foot speed follows ground speed.  A fixed rate made a walking hero
+        // slide along on the same 14 fps cycle as a sprinting one, which is the
+        // "ice skating" tell; tying the clock to velocity keeps the feet on the
+        // floor at any pace.
         let stride = if self.player.dash_time > 0.0 {
             1.7
         } else if self.player.on_ground && speed > 12.0 {
-            1.0
+            (speed / 240.0).clamp(0.45, 1.55)
         } else if self.player.on_ground {
             0.5
         } else {
@@ -5120,7 +5203,7 @@ impl Game {
 
         self.update_enemies(dt);
         self.update_bullets(dt);
-        self.update_pickups(dt);
+        self.update_pickups(dt, input.confirm);
         self.update_drops(dt);
 
         let player_rect = self.player.rect;
@@ -6148,6 +6231,7 @@ impl Game {
             kind,
             rect: Rect::new(dx, dy, 30.0, 30.0),
             phase: 0.0,
+            life: PICKUP_LIFE,
         });
     }
 
@@ -6164,29 +6248,63 @@ impl Game {
         (floor - 26.0).clamp(48.0, FLOOR_Y - 26.0)
     }
 
-    fn update_pickups(&mut self, dt: f32) {
-        let mut collected: Vec<(WeaponKind, f32, f32)> = Vec::new();
+    /// Guns are lifted by a press, the same way the exit is used.  Walking over
+    /// one used to swap the weapon by accident, which is the one decision in a
+    /// run that should never be made for you.
+    fn update_pickups(&mut self, dt: f32, confirm: bool) {
         for pickup in &mut self.pickups {
+            if pickup.active {
+                pickup.phase += dt * 3.0;
+                pickup.life -= dt;
+                if pickup.life <= 0.0 {
+                    pickup.active = false;
+                }
+            }
+        }
+        self.near_pickup = None;
+
+        let body = self.player.rect;
+        let body_c = body.x + body.w * 0.5;
+        let mut best: Option<(usize, f32)> = None;
+        for (index, pickup) in self.pickups.iter().enumerate() {
             if !pickup.active {
                 continue;
             }
-            pickup.phase += dt * 3.0;
-            if !self.player.rect.overlaps(pickup.rect) {
+            // Reach is a little wider than the icon: the hero has to be on top
+            // of the gun, but not pixel-perfect on it.
+            let zone = Rect::new(
+                pickup.rect.x - 16.0,
+                pickup.rect.y - 14.0,
+                pickup.rect.w + 32.0,
+                pickup.rect.h + 22.0,
+            );
+            if !body.overlaps(zone) {
                 continue;
             }
-            pickup.active = false;
-            collected.push((
-                pickup.kind,
-                pickup.rect.x + 9.0,
-                pickup.rect.y + 9.0,
-            ));
+            let dx = (pickup.rect.x + pickup.rect.w * 0.5 - body_c).abs();
+            if best.map_or(true, |(_, near)| dx < near) {
+                best = Some((index, dx));
+            }
         }
-        for (kind, x, y) in collected {
-            self.weapon = kind;
-            self.toast = format!("武器：{}", kind.label());
-            self.toast_timer = 2.5;
-            self.fx_burst(Fx::PickupLine, x, y, 18);
+
+        let Some((index, _)) = best else {
+            return;
+        };
+        self.near_pickup = Some(index);
+        if !confirm {
+            return;
         }
+
+        let pickup = &mut self.pickups[index];
+        pickup.active = false;
+        let kind = pickup.kind;
+        let x = pickup.rect.x + 9.0;
+        let y = pickup.rect.y + 9.0;
+        self.near_pickup = None;
+        self.weapon = kind;
+        self.toast = format!("武器：{}", kind.label());
+        self.toast_timer = 2.5;
+        self.fx_burst(Fx::PickupLine, x, y, 18);
     }
 
     fn damage_player(&mut self, amount: i32) {
@@ -7146,16 +7264,30 @@ mod tests {
         // Guns are no longer laid out in the room, so the test drops one the
         // same way a body would.
         let kind = game.gun_pool[0];
+        let cx = game.player.rect.x + game.player.rect.w * 0.5;
         game.pickups.push(Pickup {
             active: true,
             kind,
-            rect: Rect::new(220.0, 376.0, 30.0, 30.0),
+            rect: Rect::new(cx - 15.0, FLOOR_Y - 34.0, 30.0, 30.0),
             phase: 0.0,
+            life: PICKUP_LIFE,
         });
-        game.player.rect = game.pickups[0].rect;
+
+        // Standing over a gun is not picking it up: the hero may want to keep
+        // the weapon they already have, so the swap waits for a press.
+        let kept = game.weapon;
         game.update(1.0 / 60.0, InputState::default());
+        assert_eq!(game.near_pickup, Some(0), "the prompt never armed");
+        assert!(game.pickups[0].active, "a gun was taken without a press");
+        assert_eq!(game.weapon, kept);
+
+        game.update(
+            1.0 / 60.0,
+            InputState { confirm: true, ..InputState::default() },
+        );
         assert_eq!(game.weapon, kind);
         assert!(!game.pickups[0].active);
+        assert_eq!(game.near_pickup, None);
     }
 
     #[test]
@@ -7180,6 +7312,73 @@ mod tests {
         }
         for kind in WeaponKind::ALL {
             assert!(found.contains(&kind), "{} never drops", kind.label());
+        }
+    }
+
+    #[test]
+    fn unused_guns_expire() {
+        // A gun nobody picks up should not stay on the floor for the rest of
+        // the run; twenty seconds is roughly one fight in this room.
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        let kind = game.gun_pool[0];
+        let cx = game.player.rect.x + game.player.rect.w * 0.5;
+        game.pickups.push(Pickup {
+            active: true,
+            kind,
+            rect: Rect::new(cx - 15.0, FLOOR_Y - 34.0, 30.0, 30.0),
+            phase: 0.0,
+            life: PICKUP_LIFE,
+        });
+
+        game.update(1.0 / 60.0, InputState::default());
+        let left = game.pickups[0].life;
+        assert!(
+            left < PICKUP_LIFE && left > PICKUP_LIFE - 0.1,
+            "the floor clock did not tick: {left:.2}"
+        );
+
+        let kept = game.weapon;
+        game.pickups[0].life = 0.005;
+        game.update(1.0 / 60.0, InputState::default());
+        assert!(!game.pickups[0].active, "an expired gun stayed on the floor");
+        assert_eq!(game.near_pickup, None, "the prompt outlived the gun");
+        assert_eq!(game.weapon, kept, "an expired gun still changed the weapon");
+    }
+
+    #[test]
+    fn waves_never_open_on_the_hero() {
+        // Walking into a room and finding a body at your shoulder is a cheap
+        // hit.  Whichever way the hero faces, the deal has to leave their back
+        // and their feet clear.
+        for (start_x, facing) in [(40.0f32, 1.0f32), (WORLD_W - 80.0, -1.0)] {
+            let mut game = Game::new(SaveData::default());
+            game.start_run();
+            game.player.rect.x = start_x;
+            game.player.facing = facing;
+            game.enemies.clear();
+            game.start_wave();
+
+            let pc = game.player.rect.x + game.player.rect.w / 2.0;
+            assert_eq!(game.enemies.len(), WAVE_SIZE);
+            for enemy in &game.enemies {
+                let ex = enemy.rect.x + enemy.rect.w / 2.0;
+                assert!(
+                    (ex - pc).abs() >= QUIET_AHEAD - 1.0,
+                    "a body landed {:.0} px from the hero at facing {facing}",
+                    (ex - pc).abs()
+                );
+            }
+            // The slide must not pile bodies on the far edge either.
+            let mut xs: Vec<f32> = game
+                .enemies
+                .iter()
+                .map(|e| e.rect.x + e.rect.w / 2.0)
+                .collect();
+            xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            for pair in xs.windows(2) {
+                assert!(pair[1] - pair[0] > 30.0, "two bodies stacked on {:.0}", pair[0]);
+            }
         }
     }
 

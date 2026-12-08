@@ -13,7 +13,7 @@ use crate::boss_frames::BOSS_COUNT;
 use crate::vendor_frames::{VENDOR_COUNT, VENDORS};
 use crate::game::{
     BossKind, Drop, DropKind, EliteAffix, Enemy, EnemyKind, Pickup, Player, WeaponKind,
-    BOSS_BREAK_TIME, BOSS_DEATH_TIME, BOSS_POSE_TIME,
+    BOSS_BREAK_TIME, BOSS_DEATH_TIME, BOSS_POSE_TIME, PICKUP_FADE,
 };
 use raylib_sys::{
     Color, DrawCircle, DrawCircleLines, DrawEllipse, DrawEllipseLines, DrawLineEx, DrawPoly,
@@ -935,17 +935,55 @@ unsafe fn draw_boss(bank: &SpriteBank, enemy: &Enemy, boss: BossKind) {
     }
 }
 
-pub unsafe fn draw_pickup(bank: &SpriteBank, pickup: &Pickup) {
+pub unsafe fn draw_pickup(bank: &SpriteBank, pickup: &Pickup, hot: bool) {
     let texture = bank.weapon_texture(pickup.kind);
     let bob = (pickup.phase * 3.0).sin() * 2.0;
     let w = texture.width as f32;
     let h = texture.height as f32;
     let cx = pickup.rect.x + pickup.rect.w / 2.0;
+    // In reach: the halo pulses and the gun lifts a couple of pixels, so the
+    // prompt in the HUD has something on the floor to point at.
+    let lift = if hot { 2.0 } else { 0.0 };
+    let pulse = if hot {
+        0.72 + 0.28 * (pickup.phase * 4.0).sin()
+    } else {
+        0.0
+    };
     let x = cx - w / 2.0;
-    let y = pickup.rect.y + pickup.rect.h / 2.0 - h / 2.0 + bob;
+    let y = pickup.rect.y + pickup.rect.h / 2.0 - h / 2.0 + bob - lift;
     // Each gun has its own colour, so the halo tells two pickups apart even
     // when they share the same sprite.
     let (ar, ag, ab) = pickup.kind.accent();
+
+    // The last few seconds blink, faster as the clock runs out: a gun that
+    // vanishes without warning is worse than one that is obviously leaving.
+    // The blink only dims to about half, though — a warning you cannot see is
+    // just a gun that disappeared early — and the real fade is the last 0.6 s.
+    let fade = if pickup.life >= PICKUP_FADE {
+        1.0
+    } else {
+        let t = (pickup.life / PICKUP_FADE).clamp(0.0, 1.0);
+        let hz = 7.0 + (1.0 - t) * 11.0;
+        let blink = 0.72 + 0.28 * (pickup.life * hz).sin();
+        let dim = 0.5 + 0.5 * t;
+        let out = (pickup.life / 0.6).clamp(0.0, 1.0);
+        dim * blink * out
+    };
+    let lit = |base: f32| (base * fade).clamp(0.0, 255.0) as u8;
+
+    if hot {
+        DrawCircle(
+            cx as c_int,
+            (y + h / 2.0) as c_int,
+            (w * 0.95) as c_float,
+            Color {
+                r: ar,
+                g: ag,
+                b: ab,
+                a: lit(34.0 + 26.0 * pulse),
+            },
+        );
+    }
 
     // Soft halo instead of a box: loot on a dark floor needs light, not a frame.
     DrawCircle(
@@ -956,7 +994,7 @@ pub unsafe fn draw_pickup(bank: &SpriteBank, pickup: &Pickup) {
             r: ar,
             g: ag,
             b: ab,
-            a: 22,
+            a: lit(22.0),
         },
     );
     DrawCircle(
@@ -967,7 +1005,7 @@ pub unsafe fn draw_pickup(bank: &SpriteBank, pickup: &Pickup) {
             r: ar,
             g: ag,
             b: ab,
-            a: 38,
+            a: lit(38.0),
         },
     );
     DrawEllipse(
@@ -979,7 +1017,7 @@ pub unsafe fn draw_pickup(bank: &SpriteBank, pickup: &Pickup) {
             r: 30,
             g: 220,
             b: 230,
-            a: 70,
+            a: lit(70.0),
         },
     );
     DrawTexturePro(
@@ -998,7 +1036,12 @@ pub unsafe fn draw_pickup(bank: &SpriteBank, pickup: &Pickup) {
         },
         Vector2 { x: 0.0, y: 0.0 },
         0.0,
-        WHITE,
+        Color {
+            r: 255,
+            g: 255,
+            b: 255,
+            a: lit(255.0),
+        },
     );
 }
 
