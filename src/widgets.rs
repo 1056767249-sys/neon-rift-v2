@@ -100,15 +100,16 @@ pub unsafe fn meter(x: f32, y: f32, w: f32, h: f32, frac: f32, color: Color, bac
 }
 
 /// 键帽 + 动作，例如 `[X] 释放`。返回整块占用的宽度，方便横向排版。
-pub unsafe fn key_hint(x: f32, y: f32, key: &str, label: &str, color: Color) -> f32 {
-    let kw = text_width(key, 12) + 10.0;
-    fill_rect(x, y - 3.0, kw, 17.0, tint(color, 30));
+pub unsafe fn key_hint(x: f32, y: f32, key: &str, label: &str, size: i32, color: Color) -> f32 {
+    let kw = text_width(key, size) + 10.0;
+    let box_h = if size <= 10 { 14.0 } else { 17.0 };
+    fill_rect(x, y - 3.0, kw, box_h, tint(color, 30));
     fill_rect(x, y - 3.0, kw, 1.0, tint(color, 110));
-    outline_rect(x, y - 3.0, kw, 17.0, tint(color, 130));
-    text_centered(key, x + kw * 0.5, y as i32, 12, color);
+    outline_rect(x, y - 3.0, kw, box_h, tint(color, 130));
+    text_centered(key, x + kw * 0.5, y as i32, size, color);
     let lx = x + kw + 7.0;
-    text(label, lx as i32, y as i32, 12, tint(MUTED, 232));
-    lx + text_width(label, 12) - x
+    text(label, lx as i32, y as i32, size, tint(MUTED, 232));
+    lx + text_width(label, size) - x
 }
 
 /// 覆盖层面板的标题区：大标题、一句副标题、一条贯穿细线。

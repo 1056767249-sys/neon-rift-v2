@@ -12,6 +12,7 @@ mod screens;
 mod sprites;
 mod ui;
 mod ui_atlas;
+mod ui_small_atlas;
 mod vendor_frames;
 mod widgets;
 
@@ -39,6 +40,8 @@ use crate::palette::{
 
 struct Assets {
     ui: UiFont,
+    /// 12 px 的一套：只给常驻 HUD 用，菜单和卡片仍用 16 px。
+    ui_small: UiFont,
     sprites: SpriteBank,
     backgrounds: backgrounds::BackgroundBank,
 }
@@ -54,9 +57,17 @@ pub(crate) unsafe fn assets() -> &'static Assets {
     ASSETS.get().expect("assets not initialized")
 }
 
+/// HUD 专用的小号字：字号写 10 就走 12 px 的那套点阵字库，原尺寸绘制。
+/// 常驻面板占的是"能不能看清地上的怪"这笔账，所以顶部三块和底部操作
+/// 条用这一档；菜单与卡片仍然 16 px，读起来不累。
+/// 12 px 是重新排版出来的独立字形，不是把 16 px 缩一半 —— 缩放会把
+/// 中文的一像素笔画整行吃掉，那样省下来的空间全赔在可读性上。
+pub(crate) const HUD_TEXT: i32 = 10;
+
 fn text_scale(size: i32) -> f32 {
     // 三档：12/14/16 走原尺寸，20-28 走双倍（标题），32 以上走三倍。
     // 三倍档只给结算评级用 —— 那是全游戏唯一需要"一眼看到"的单字。
+    // 10 号不进这张表，它走 12 px 字库。
     if size >= 32 {
         3.0
     } else if size >= 20 {
@@ -83,15 +94,26 @@ pub(crate) unsafe fn line(x1: f32, y1: f32, x2: f32, y2: f32, c: Color) {
 }
 
 pub(crate) unsafe fn text(value: &str, x: i32, y: i32, size: i32, c: Color) {
+    if size <= HUD_TEXT {
+        assets().ui_small.draw(value, x as f32, y as f32, 1.0, c);
+        return;
+    }
     let scale = text_scale(size);
     assets().ui.draw(value, x as f32, y as f32, scale, c);
 }
 
 pub(crate) unsafe fn text_width(value: &str, size: i32) -> f32 {
+    if size <= HUD_TEXT {
+        return assets().ui_small.width(value, 1.0);
+    }
     assets().ui.width(value, text_scale(size))
 }
 
 pub(crate) unsafe fn text_centered(value: &str, center_x: f32, y: i32, size: i32, c: Color) {
+    if size <= HUD_TEXT {
+        assets().ui_small.draw_centered(value, center_x, y as f32, 1.0, c);
+        return;
+    }
     let scale = text_scale(size);
     assets().ui.draw_centered(value, center_x, y as f32, scale, c);
 }
@@ -286,12 +308,15 @@ unsafe fn seg_bar(x: f32, y: f32, w: f32, h: f32, count: i32, max: i32, fill: Co
 /// 中间两道缝各 9 px。底部操作条、增幅条、首领血条全部从这个栅格推
 /// 出来，所以三组面板永远对得上，不会出现 62 / 72 这种说不清的间距。
 const HUD_W: f32 = 202.0;
-const HUD_H: f32 = 76.0;
-const HUD_Y: f32 = 8.0;
+/// 面板压到 40 px 高：原来是 76 px 的三行结构，480 的量程里上下 HUD
+/// 合起来吃掉四分之一，能走位的地面反而不够。现在一律两行，10 号字
+/// 12 px 高，行距 17，面板只比两行文字高一点点。
+const HUD_H: f32 = 40.0;
+const HUD_Y: f32 = 6.0;
 const HUD_GAP: f32 = 9.0;
 /// 底部操作条的顶边：与三块面板同宽同列。
-const BAR_Y: f32 = 428.0;
-const BAR_H: f32 = 48.0;
+const BAR_Y: f32 = 434.0;
+const BAR_H: f32 = 38.0;
 
 fn hud_x(slot: usize) -> f32 {
     8.0 + slot as f32 * (HUD_W + HUD_GAP)
@@ -362,9 +387,9 @@ unsafe fn route_bar(x: f32, y: f32, w: f32, h: f32, game: &Game, progress: f32) 
 /// never reshuffles as the run grows.  Each cell fills from the bottom, so a
 /// build that is nearly finished reads as eight nearly-full columns.
 unsafe fn boon_strip(game: &Game) {
-    let (x, y, w, h) = (8.0, 80.0, HUD_W, 24.0);
+    let (x, y, w, h) = (8.0, 50.0, HUD_W, 22.0);
     widgets::plate(x, y, w, h, MAGENTA, 240);
-    text("增幅", (x + 9.0) as i32, (y + 6.0) as i32, 12, tint(MUTED, 235));
+    text("增幅", (x + 9.0) as i32, (y + 5.0) as i32, HUD_TEXT, tint(MUTED, 235));
     // 一条竖线分开标签和格子，格子的起点从此不随字数变化。
     fill_rect(x + 42.0, y + 5.0, 1.0, h - 10.0, tint(GRID, 220));
     let owned: Vec<(BoonKind, u32)> = BoonKind::ALL
@@ -374,7 +399,7 @@ unsafe fn boon_strip(game: &Game) {
         .filter(|(_, level)| *level > 0)
         .collect();
     if owned.is_empty() {
-        text("尚未装配", (x + 50.0) as i32, (y + 6.0) as i32, 12, tint(MUTED, 175));
+        text("尚未装配", (x + 50.0) as i32, (y + 5.0) as i32, HUD_TEXT, tint(MUTED, 175));
         return;
     }
     // 八格：11 px 方块、4 px 间隔，正好铺满 202 宽的面板。六十张卡的池子
@@ -386,17 +411,17 @@ unsafe fn boon_strip(game: &Game) {
         // inside its box even then.
         let frac = (*level as f32 / kind.max() as f32).min(1.0);
         let slot = x + 50.0 + i as f32 * 15.0;
-        fill_rect(slot, y + 5.0, 11.0, 14.0, tint(DARK, 245));
-        fill_rect(slot, y + 19.0 - 14.0 * frac, 11.0, 14.0 * frac, tint(color, 215));
-        fill_rect(slot, y + 19.0 - 14.0 * frac, 11.0, 1.0, tint(TEXT, 90));
-        outline_rect(slot, y + 5.0, 11.0, 14.0, tint(color, 115));
+        fill_rect(slot, y + 5.0, 11.0, 12.0, tint(DARK, 245));
+        fill_rect(slot, y + 17.0 - 12.0 * frac, 11.0, 12.0 * frac, tint(color, 215));
+        fill_rect(slot, y + 17.0 - 12.0 * frac, 11.0, 1.0, tint(TEXT, 90));
+        outline_rect(slot, y + 5.0, 11.0, 12.0, tint(color, 115));
     }
     if owned.len() > 8 {
         text(
             &format!("+{}", owned.len() - 8),
             (x + 50.0 + 8.0 * 15.0) as i32,
-            (y + 6.0) as i32,
-            12,
+            (y + 5.0) as i32,
+            HUD_TEXT,
             tint(MUTED, 215),
         );
     }
@@ -413,7 +438,7 @@ unsafe fn draw_boss_gauge(game: &Game) {
     if enemy.boss.is_none() {
         return;
     }
-    let (x, y, w, h) = (hud_x(1), 88.0, HUD_W * 2.0 + HUD_GAP, 32.0);
+    let (x, y, w, h) = (hud_x(1), 76.0, HUD_W * 2.0 + HUD_GAP, 28.0);
     // The second half is a different fight, so it gets a different reading:
     // the pink chrome turns hot and the label says which half this is.
     let phase = if enemy.boss_broken { ORANGE } else { BOSS };
@@ -426,40 +451,40 @@ unsafe fn draw_boss_gauge(game: &Game) {
     } else {
         format!("首领 · {}", game.boss_title())
     };
-    text(&name, (x + 9.0) as i32, (y + 6.0) as i32, 12, phase);
+    text(&name, (x + 9.0) as i32, (y + 4.0) as i32, HUD_TEXT, phase);
     if enemy.boss_broken {
-        let nw = text_width(&name, 12);
-        text("二阶段", (x + 15.0 + nw) as i32, (y + 6.0) as i32, 12, tint(ORANGE, 240));
+        let nw = text_width(&name, HUD_TEXT);
+        text("二阶段", (x + 13.0 + nw) as i32, (y + 4.0) as i32, HUD_TEXT, tint(ORANGE, 240));
     }
     // 「样式」两字在这里被右边界切掉过一半：中文字宽比 text_width 估得宽，
     // 换成 # 前缀既短又能读成编号。
     let tag = format!("#{:03}/{}", enemy.boss_variant + 1, BOSS_VARIANT_COUNT);
-    widgets::text_right(&tag, x + w - 9.0, y + 6.0, 12, tint(MUTED, 220));
+    widgets::text_right(&tag, x + w - 9.0, y + 4.0, HUD_TEXT, tint(MUTED, 220));
     // The omen sits beside the palette tag: both answer "which fight is this",
     // and both were already named at the shelter, so the player arrives with
     // the words the gauge repeats.
     let (or_, og, ob) = game.boss_omen.color();
     let omen_color = Color { r: or_, g: og, b: ob, a: 255 };
     let omen = game.boss_omen.label();
-    let ow = text_width(omen, 12);
-    let tw = text_width(&tag, 12);
+    let ow = text_width(omen, HUD_TEXT);
+    let tw = text_width(&tag, HUD_TEXT);
     text(
         omen,
         (x + w - 9.0 - tw - 14.0 - ow) as i32,
-        (y + 6.0) as i32,
-        12,
+        (y + 4.0) as i32,
+        HUD_TEXT,
         omen_color,
     );
-    fill_rect(x + w - 9.0 - tw - 7.0, y + 8.0, 1.0, 11.0, tint(GRID, 240));
+    fill_rect(x + w - 9.0 - tw - 7.0, y + 6.0, 1.0, 9.0, tint(GRID, 240));
 
     // 血条两侧各缩 12 px：贴着边框画会和边框糊成一条，不像血条像下沿。
     let bar_x = x + 12.0;
-    let bar_y = y + 19.0;
+    let bar_y = y + 17.0;
     let bar_w = w - 24.0;
-    fill_rect(bar_x, bar_y, bar_w, 9.0, tint(BG, 250));
+    fill_rect(bar_x, bar_y, bar_w, 8.0, tint(BG, 250));
     let frac = (enemy.hp as f32 / enemy.max_hp.max(1) as f32).clamp(0.0, 1.0);
     if frac > 0.0 {
-        fill_rect(bar_x, bar_y, bar_w * frac, 9.0, phase);
+        fill_rect(bar_x, bar_y, bar_w * frac, 8.0, phase);
         // 血量越低越亮，读起来像在升温
         let hot = 1.0 - frac;
         fill_rect(
@@ -471,10 +496,10 @@ unsafe fn draw_boss_gauge(game: &Game) {
         );
     }
     for k in 1..4 {
-        fill_rect(bar_x + bar_w * 0.25 * k as f32, bar_y + 6.0, 1.0, 3.0, tint(DARK, 210));
+        fill_rect(bar_x + bar_w * 0.25 * k as f32, bar_y + 5.0, 1.0, 3.0, tint(DARK, 210));
     }
     // 半血门槛：一根亮竖线，二阶段从这里开始。
-    fill_rect(bar_x + bar_w * 0.5 - 1.0, bar_y - 2.0, 2.0, 12.0, tint(TEXT, 160));
+    fill_rect(bar_x + bar_w * 0.5 - 1.0, bar_y - 2.0, 2.0, 11.0, tint(TEXT, 160));
 }
 
 /// A slim strip inside the centre panel: the lit window is the visible half
@@ -522,30 +547,27 @@ unsafe fn draw_hud(game: &Game) {
     let shield = game.player.shield.max(0);
 
     // ---------- 左上：生命 / 护盾 ----------
+    // 两行：标签在左、条在中间、数值在右，全部压在同一行里。原来是
+    // 「文字一行、条一行」的四行结构，光这一块就吃掉 76 px。
     let left = hud_x(0);
     widgets::plate(left, HUD_Y, HUD_W, HUD_H, CYAN, 246);
-    text("生命", (left + 9.0) as i32, 15, 12, tint(MUTED, 240));
+    let bar_x = left + 46.0;
+    let bar_w = HUD_W - 46.0 - 34.0;
+    text("生命", (left + 9.0) as i32, 7, HUD_TEXT, tint(MUTED, 240));
+    seg_bar(bar_x, 9.0, bar_w, 8.0, hp, max_hp, hp_color, tint(DARK, 248));
     widgets::text_right(
         &format!("{}/{}", hp, max_hp),
         left + HUD_W - 9.0,
-        15.0,
-        12,
+        7.0,
+        HUD_TEXT,
         hp_color,
     );
-    seg_bar(left + 9.0, 31.0, HUD_W - 18.0, 10.0, hp, max_hp, hp_color, tint(DARK, 248));
-    text("护盾", (left + 9.0) as i32, 49, 12, tint(MUTED, 240));
-    widgets::text_right(
-        &format!("{}/{}", shield, cap),
-        left + HUD_W - 9.0,
-        49.0,
-        12,
-        if shield > 0 { tint(CYAN, 235) } else { tint(MUTED, 185) },
-    );
+    text("护盾", (left + 9.0) as i32, 25, HUD_TEXT, tint(MUTED, 240));
     widgets::meter(
-        left + 9.0,
-        65.0,
-        HUD_W - 18.0,
-        5.0,
+        bar_x,
+        27.0,
+        bar_w,
+        6.0,
         shield as f32 / cap as f32,
         CYAN,
         tint(DARK, 248),
@@ -553,13 +575,20 @@ unsafe fn draw_hud(game: &Game) {
     // 分格：Aegis 会把上限抬高，格子跟着变多，所以"上限涨了"是看得见的。
     for i in 1..cap {
         fill_rect(
-            left + 9.0 + (HUD_W - 18.0) * i as f32 / cap as f32,
-            65.0,
+            bar_x + bar_w * i as f32 / cap as f32,
+            27.0,
             1.0,
-            5.0,
+            6.0,
             tint(DARK, 205),
         );
     }
+    widgets::text_right(
+        &format!("{}/{}", shield, cap),
+        left + HUD_W - 9.0,
+        25.0,
+        HUD_TEXT,
+        if shield > 0 { tint(CYAN, 235) } else { tint(MUTED, 185) },
+    );
 
     // ---------- 中上：节点 / 波次 / 路线 ----------
     let mid = hud_x(1);
@@ -573,24 +602,32 @@ unsafe fn draw_hud(game: &Game) {
         NODE_COUNT,
         game.node_kind.label()
     );
-    text_centered(&node_label, mid + HUD_W * 0.5, 13, 12, TEXT);
+    text_centered(&node_label, mid + HUD_W * 0.5, 7, HUD_TEXT, TEXT);
 
+    // 精英词缀只剩一行的位置：战斗房报波次，精英房把这行让给词缀，
+    // 「剩几只」和「带着什么」本来就是同一件事的两面。
+    let marks = game::squad_marks(&game.enemies);
     let (line, line_color) = if game.gate_open {
         ("出口已开启".to_string(), GREEN)
     } else {
         match game.node_kind {
             NodeKind::Combat | NodeKind::Risk => (
-                format!("第 {}/{} 波 · 剩余 {}", game.wave, game.wave_total, remaining),
+                format!("第 {}/{} 波 · 剩 {}", game.wave, game.wave_total, remaining),
                 if remaining == 0 { GREEN } else { tint(MUTED, 235) },
             ),
-            NodeKind::Elite => (
-                format!(
-                    "精英 ×{} · 剩余 {}",
-                    game.enemies.iter().filter(|e| e.elite).count(),
-                    remaining
-                ),
-                if remaining == 0 { GREEN } else { tint(RED, 235) },
-            ),
+            NodeKind::Elite => {
+                let text = if marks.is_empty() {
+                    format!("剩 {}", remaining)
+                } else {
+                    format!("剩 {} · {}", remaining, marks)
+                };
+                let color = if marks.is_empty() {
+                    if remaining == 0 { GREEN } else { tint(RED, 235) }
+                } else {
+                    tint(YELLOW, 240)
+                };
+                (text, color)
+            }
             NodeKind::Boss | NodeKind::Gate => (
                 // 名字和血条已经在同一屏上了，这里只报"这一房是什么"，
                 // 省下来的宽度正好让这行不再贴边。
@@ -610,14 +647,7 @@ unsafe fn draw_hud(game: &Game) {
             _ => ("读档中".to_string(), tint(MUTED, 220)),
         }
     };
-    text_centered(&line, mid + HUD_W * 0.5, 31, 12, line_color);
-
-    // 精英词缀单独一行。拼在波次后面会把整行挤出面板，而这行是玩家
-    // 唯一能读到"紫色身体带着哪三条词缀"的地方。
-    let marks = game::squad_marks(&game.enemies);
-    if !marks.is_empty() {
-        text_centered(&marks, mid + HUD_W * 0.5, 47, 12, tint(YELLOW, 240));
-    }
+    text_centered(&line, mid + HUD_W * 0.5, 24, HUD_TEXT, line_color);
 
     // 进度：节点路线 + 当前节点内的完成度
     let progress = if game.node_kind.is_combat() {
@@ -638,35 +668,39 @@ unsafe fn draw_hud(game: &Game) {
     };
     // 路线条贴着面板底：它是这一局的骨架，压在最下沿，读完上面三行才
     // 落到它身上。
-    route_bar(mid + 9.0, 69.0, HUD_W - 18.0, 4.0, game, progress);
+    route_bar(mid + 9.0, 40.0, HUD_W - 18.0, 4.0, game, progress);
 
     // ---------- 右上：残响 / 数据币 / 击杀 ----------
     let right = hud_x(2);
     widgets::plate(right, HUD_Y, HUD_W, HUD_H, ORANGE, 246);
-    text("残响", (right + 9.0) as i32, 15, 12, tint(MUTED, 240));
+    text(
+        &format!("残响 +{}", game.pending_echoes()),
+        (right + 9.0) as i32,
+        7,
+        HUD_TEXT,
+        GREEN,
+    );
     widgets::text_right(
         &format!("总计 {}", game.save.echoes),
         right + HUD_W - 9.0,
-        15.0,
-        12,
+        7.0,
+        HUD_TEXT,
         tint(MUTED, 220),
     );
     text(
-        &format!("+{}", game.pending_echoes()),
+        &format!("击杀 {}", game.kills),
         (right + 9.0) as i32,
-        33,
-        12,
-        GREEN,
+        24,
+        HUD_TEXT,
+        tint(MUTED, 240),
     );
     widgets::text_right(
         &format!("数据币 {}", game.coins),
         right + HUD_W - 9.0,
-        33.0,
-        12,
+        24.0,
+        HUD_TEXT,
         ORANGE,
     );
-    text("击杀", (right + 9.0) as i32, 52, 12, tint(MUTED, 240));
-    widgets::text_right(&game.kills.to_string(), right + HUD_W - 9.0, 52.0, 12, TEXT);
 
     boon_strip(game);
 
@@ -697,7 +731,7 @@ unsafe fn draw_hud(game: &Game) {
     // ---------- 房间雷达：一条横贯屏幕的剖面 ----------
     // 视野窗、主角、出口、屏幕外还有几只敌人都在这条上。它不挂在任何一块
     // 面板里，因为它描述的是场地，而三块面板描述的是「我」。
-    world_bar(8.0, 419.0, 624.0, 6.0, game);
+    world_bar(8.0, 428.0, 624.0, 4.0, game);
 
     // ---------- 底部操作条 ----------
     widgets::plate(8.0, BAR_Y, HUD_W, BAR_H, CYAN, 246);
@@ -711,9 +745,10 @@ unsafe fn draw_hud(game: &Game) {
     let skill_ready = game.player.skill_cd <= 0.0;
     widgets::key_hint(
         16.0,
-        438.0,
+        442.0,
         "X",
         spec.skill,
+        HUD_TEXT,
         if skill_ready { hero_accent } else { tint(hero_accent, 150) },
     );
     let skill_state = if skill_ready {
@@ -724,13 +759,13 @@ unsafe fn draw_hud(game: &Game) {
     widgets::text_right(
         &skill_state,
         8.0 + HUD_W - 9.0,
-        438.0,
-        12,
+        442.0,
+        HUD_TEXT,
         if skill_ready { GREEN } else { tint(MUTED, 215) },
     );
     widgets::meter(
         16.0,
-        461.0,
+        459.0,
         HUD_W - 16.0,
         5.0,
         1.0 - (game.player.skill_cd / spec.cd).clamp(0.0, 1.0),
@@ -743,9 +778,10 @@ unsafe fn draw_hud(game: &Game) {
     let dash_x = hud_x(1) + 8.0;
     widgets::key_hint(
         dash_x,
-        438.0,
+        442.0,
         "↓+B",
         "闪避",
+        HUD_TEXT,
         if dash_ready { CYAN } else { tint(CYAN, 150) },
     );
     let dash_state = if dash_ready {
@@ -756,14 +792,14 @@ unsafe fn draw_hud(game: &Game) {
     widgets::text_right(
         &dash_state,
         hud_x(1) + HUD_W - 9.0,
-        438.0,
-        12,
+        442.0,
+        HUD_TEXT,
         if dash_ready { GREEN } else { tint(MUTED, 215) },
     );
     let dash_max = game.player.dash_cd_max.max(0.001);
     widgets::meter(
         dash_x,
-        461.0,
+        459.0,
         HUD_W - 16.0,
         5.0,
         1.0 - (game.player.dash_cd / dash_max).clamp(0.0, 1.0),
@@ -773,7 +809,7 @@ unsafe fn draw_hud(game: &Game) {
 
     // 武器：把增幅折算进显示伤害，HUD 与实际出伤一致
     let wx = hud_x(2) + 8.0;
-    sprites::draw_item_icon(&assets().sprites, game.weapon, wx, 434.0, 24.0);
+    sprites::draw_item_icon(&assets().sprites, game.weapon, wx, 437.0, 16.0);
     let (ar, ag, ab) = game.weapon.accent();
     text(
         &format!(
@@ -783,13 +819,13 @@ unsafe fn draw_hud(game: &Game) {
                 + game.weapon.damage_bonus()
                 + game.boon_family(BoonFamily::Power).round() as i32
         ),
-        (wx + 40.0) as i32,
-        436,
-        12,
+        (wx + 26.0) as i32,
+        439,
+        HUD_TEXT,
         Color { r: ar, g: ag, b: ab, a: 255 },
     );
-    widgets::key_hint(wx, 458.0, "B", "射击", tint(CYAN, 215));
-    widgets::key_hint(wx + 64.0, 458.0, "A", "跳跃", tint(CYAN, 215));
+    widgets::key_hint(wx, 455.0, "B", "射击", HUD_TEXT, tint(CYAN, 215));
+    widgets::key_hint(wx + 56.0, 455.0, "A", "跳跃", HUD_TEXT, tint(CYAN, 215));
 
     if game.gate_open {
         let near_gate = game.player.rect.x + game.player.rect.w > gate_rect().x - 72.0;
@@ -826,9 +862,9 @@ unsafe fn draw_hud(game: &Game) {
         let x = 320.0 - w / 2.0;
         let fade = (game.toast_timer * 3.0).min(1.0);
         let a = |v: f32| (v * fade) as u8;
-        // 首领血条占了 88..120，平时那一条 toast 会正好压在血条的名字上。
-        // 有血条时往下让 20 px，把"打的是谁"留给血条自己说。
-        let ty = if game.boss_enemy().is_some() { 124.0 } else { 104.0 };
+        // 首领血条占了 76..104，平时那一条 toast 会正好压在血条的名字上。
+        // 有血条时往下让 8 px，把"打的是谁"留给血条自己说。
+        let ty = if game.boss_enemy().is_some() { 108.0 } else { 76.0 };
         widgets::slab(x, ty, w, 22.0, tint(DARK, a(218.0)));
         widgets::outline_slab(x, ty, w, 22.0, tint(YELLOW, a(155.0)));
         fill_rect(x, ty, w - widgets::CUT, 2.0, tint(YELLOW, a(180.0)));
@@ -1047,9 +1083,9 @@ unsafe fn draw_chapter_card(game: &Game) {
         + 72.0;
     let x = 320.0 - w * 0.5;
     // 画面上三分之一：脚下那块地是唯一不能挡的东西，怪从哪边来全靠看得见。
-    // 有首领血条的那一房，血条和让位后的 toast 占掉了 88..146，卡片再往下
-    // 挪 12 px，三者才不会叠成一团。
-    let y = if game.boss_enemy().is_some() { 152.0 } else { 140.0 };
+    // 有首领血条的那一房，血条和让位后的 toast 占掉了 76..130，卡片再往下
+    // 挪 14 px，三者才不会叠成一团。
+    let y = if game.boss_enemy().is_some() { 116.0 } else { 100.0 };
 
     widgets::slab(x, y, w, 78.0, tint(DARK, a(214.0)));
     widgets::outline_slab(x, y, w, 78.0, tint(CYAN, a(170.0)));
@@ -2542,6 +2578,7 @@ fn main() {
         raylib_sys::SetTargetFPS(60);
         let _ = ASSETS.set(Assets {
             ui: UiFont::load(),
+            ui_small: UiFont::load_small(),
             sprites: SpriteBank::load(),
             backgrounds: backgrounds::BackgroundBank::load(),
         });
@@ -2583,6 +2620,8 @@ fn main() {
             raylib_sys::CloseWindow();
             if let Some(assets) = ASSETS.get() {
                 assets.ui.unload();
+            assets.ui_small.unload();
+                assets.ui_small.unload();
                 assets.sprites.unload();
                 assets.backgrounds.unload();
             }
@@ -2660,6 +2699,14 @@ fn main() {
                     _ => 5,
                 };
                 game.open_panel(panel, Scene::Station);
+                // 档案柜有三个抽屉，截图时用第 4 个参数指定页。
+                if panel == Panel::Save {
+                    game.panel_page = args
+                        .get(4)
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(0usize)
+                        .min(game::PANEL_SAVE_PAGES - 1);
+                }
                 game.panel_cursor = args
                     .get(3)
                     .and_then(|value| value.parse().ok())
@@ -3447,6 +3494,8 @@ fn main() {
             raylib_sys::CloseWindow();
             if let Some(assets) = ASSETS.get() {
                 assets.ui.unload();
+            assets.ui_small.unload();
+                assets.ui_small.unload();
                 assets.sprites.unload();
                 assets.backgrounds.unload();
             }
@@ -3491,6 +3540,7 @@ fn main() {
         raylib_sys::CloseWindow();
         if let Some(assets) = ASSETS.get() {
             assets.ui.unload();
+            assets.ui_small.unload();
             assets.sprites.unload();
             assets.backgrounds.unload();
         }

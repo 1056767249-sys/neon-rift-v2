@@ -46,12 +46,12 @@ def atlas_characters() -> list[str]:
     return chars
 
 
-def render(chars: list[str], font_path: pathlib.Path) -> Image.Image:
-    font = ImageFont.truetype(str(font_path), CELL)
+def render(chars: list[str], font_path: pathlib.Path, cell_size: int) -> Image.Image:
+    font = ImageFont.truetype(str(font_path), cell_size)
     rows = (len(chars) + COLS - 1) // COLS
-    atlas = Image.new("RGBA", (COLS * CELL, rows * CELL), (0, 0, 0, 0))
+    atlas = Image.new("RGBA", (COLS * cell_size, rows * cell_size), (0, 0, 0, 0))
     for index, ch in enumerate(chars):
-        cell = Image.new("L", (CELL, CELL), 0)
+        cell = Image.new("L", (cell_size, cell_size), 0)
         draw = ImageDraw.Draw(cell)
         draw.text((0, 0), ch, font=font, fill=255)
         bbox = cell.getbbox()
@@ -60,12 +60,16 @@ def render(chars: list[str], font_path: pathlib.Path) -> Image.Image:
         # ASCII keeps its 8px column so half-width text stays compact; the
         # glyph itself is already left-aligned inside the cell by Unifont.
         mask = cell.point(lambda value: 255 if value > 96 else 0)
-        atlas.paste((255, 255, 255, 255), ((index % COLS) * CELL, (index // COLS) * CELL), mask)
+        atlas.paste(
+            (255, 255, 255, 255),
+            ((index % COLS) * cell_size, (index // COLS) * cell_size),
+            mask,
+        )
     return atlas
 
 
-def write_rust(chars: list[str], out: pathlib.Path) -> None:
-    advances = [8 if ord(ch) < 0x80 else 16 for ch in chars]
+def write_rust(chars: list[str], out: pathlib.Path, cell_size: int, prefix: str) -> None:
+    advances = [cell_size // 2 if ord(ch) < 0x80 else cell_size for ch in chars]
     escaped = (
         "".join(chars)
         .replace("\\", "\\\\")
@@ -75,10 +79,10 @@ def write_rust(chars: list[str], out: pathlib.Path) -> None:
     out.write_text(
         "// Generated from GNU Unifont 16.0.04 (SIL OFL 1.1). Do not edit by hand.\n"
         "// Regenerate with: python scripts/gen_font_atlas.py\n"
-        f"pub const UI_ATLAS_COLS: usize = {COLS};\n"
-        f"pub const UI_CELL: usize = {CELL};\n"
-        f'pub const UI_CHARS: &str = "{escaped}";\n'
-        f"pub const UI_ADVANCE: &[u8] = &[{advances_src}];\n",
+        f"pub const {prefix}_ATLAS_COLS: usize = {COLS};\n"
+        f"pub const {prefix}_CELL: usize = {cell_size};\n"
+        f'pub const {prefix}_CHARS: &str = "{escaped}";\n'
+        f"pub const {prefix}_ADVANCE: &[u8] = &[{advances_src}];\n",
         encoding="utf-8",
     )
 
@@ -93,11 +97,17 @@ def main() -> int:
         return 1
 
     chars = atlas_characters()
-    atlas = render(chars, font_path)
-    png = ROOT / "assets/fonts/ui_atlas.png"
-    atlas.save(png)
-    write_rust(chars, ROOT / "src/ui_atlas.rs")
-    print(f"{len(chars)} glyphs -> {png.relative_to(ROOT)} {atlas.size}")
+    # 两套：16 px 给所有菜单和卡片，12 px 给常驻 HUD。HUD 一缩小，
+    # 屏幕上下就各让出一条街景；菜单不动，读起来还是原来的分量。
+    for cell_size, png_name, rust_name, prefix in (
+        (CELL, "ui_atlas", "ui_atlas.rs", "UI"),
+        (12, "ui_small", "ui_small_atlas.rs", "SMALL"),
+    ):
+        atlas = render(chars, font_path, cell_size)
+        png = ROOT / f"assets/fonts/{png_name}.png"
+        atlas.save(png)
+        write_rust(chars, ROOT / f"src/{rust_name}", cell_size, prefix)
+        print(f"{len(chars)} glyphs @{cell_size}px -> {png.relative_to(ROOT)} {atlas.size}")
     return 0
 
 

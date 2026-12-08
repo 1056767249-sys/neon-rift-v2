@@ -1,4 +1,5 @@
 use crate::ui_atlas::{UI_ADVANCE, UI_ATLAS_COLS, UI_CELL, UI_CHARS};
+use crate::ui_small_atlas::{SMALL_ADVANCE, SMALL_ATLAS_COLS, SMALL_CELL, SMALL_CHARS};
 use raylib_sys::{
     Color, DrawTexturePro, LoadImageFromMemory, LoadTextureFromImage, Rectangle, SetTextureFilter,
     Texture2D, TextureFilter, UnloadImage, Vector2,
@@ -7,23 +8,57 @@ use std::ffi::{c_int, c_uchar, CString};
 
 // Embedded so the same binary works on desktop and inside the Gizlet package.
 static ATLAS_PNG: &[u8] = include_bytes!("../assets/fonts/ui_atlas.png");
+// 12 px 的一套专门给常驻 HUD：缩小后的面板放 16 px 的字会撑破两行的预算。
+static SMALL_PNG: &[u8] = include_bytes!("../assets/fonts/ui_small.png");
 
+/// 一张点阵字图集。16 px 与 12 px 两套共用这一份实现，只有格子大小、
+/// 字宽表和字符表不同；绘制路径完全一致，所以两边永远同步。
 pub struct UiFont {
     texture: Texture2D,
+    cell: usize,
+    cols: usize,
+    chars: &'static str,
+    advance: &'static [u8],
 }
 
 impl UiFont {
     pub unsafe fn load() -> Self {
+        Self::load_atlas(ATLAS_PNG, UI_CELL, UI_ATLAS_COLS, UI_CHARS, UI_ADVANCE)
+    }
+
+    pub unsafe fn load_small() -> Self {
+        Self::load_atlas(
+            SMALL_PNG,
+            SMALL_CELL,
+            SMALL_ATLAS_COLS,
+            SMALL_CHARS,
+            SMALL_ADVANCE,
+        )
+    }
+
+    unsafe fn load_atlas(
+        png: &'static [u8],
+        cell: usize,
+        cols: usize,
+        chars: &'static str,
+        advance: &'static [u8],
+    ) -> Self {
         let kind = CString::new(".png").unwrap();
         let image = LoadImageFromMemory(
             kind.as_ptr(),
-            ATLAS_PNG.as_ptr() as *const c_uchar,
-            ATLAS_PNG.len() as c_int,
+            png.as_ptr() as *const c_uchar,
+            png.len() as c_int,
         );
         let texture = LoadTextureFromImage(image);
         UnloadImage(image);
         SetTextureFilter(texture, TextureFilter::TEXTURE_FILTER_POINT as c_int);
-        Self { texture }
+        Self {
+            texture,
+            cell,
+            cols,
+            chars,
+            advance,
+        }
     }
 
     pub unsafe fn unload(&self) {
@@ -33,28 +68,29 @@ impl UiFont {
     pub unsafe fn draw(&self, text: &str, x: f32, y: f32, scale: f32, color: Color) {
         let mut cx = x;
         let mut cy = y;
-        let line_h = UI_CELL as f32 * scale;
+        let cell = self.cell as f32;
+        let line_h = cell * scale;
         for ch in text.chars() {
             if ch == '\n' {
                 cx = x;
                 cy += line_h;
                 continue;
             }
-            let Some(index) = UI_CHARS.chars().position(|value| value == ch) else {
+            let Some(index) = self.chars.chars().position(|value| value == ch) else {
                 continue;
             };
-            let advance = UI_ADVANCE[index] as f32;
+            let advance = self.advance[index] as f32;
             let source = Rectangle {
-                x: (index % UI_ATLAS_COLS) as f32 * UI_CELL as f32,
-                y: (index / UI_ATLAS_COLS) as f32 * UI_CELL as f32,
+                x: (index % self.cols) as f32 * cell,
+                y: (index / self.cols) as f32 * cell,
                 width: advance,
-                height: UI_CELL as f32,
+                height: cell,
             };
             let dest = Rectangle {
                 x: cx,
                 y: cy,
                 width: advance * scale,
-                height: UI_CELL as f32 * scale,
+                height: cell * scale,
             };
             DrawTexturePro(
                 self.texture,
@@ -71,10 +107,10 @@ impl UiFont {
     pub fn width(&self, text: &str, scale: f32) -> f32 {
         text.chars()
             .filter_map(|ch| {
-                UI_CHARS
+                self.chars
                     .chars()
                     .position(|value| value == ch)
-                    .map(|index| UI_ADVANCE[index] as f32 * scale)
+                    .map(|index| self.advance[index] as f32 * scale)
             })
             .sum()
     }

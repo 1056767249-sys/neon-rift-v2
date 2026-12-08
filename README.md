@@ -67,7 +67,13 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   blast iris, a tomb arch, a container door, a data vortex and a platform turnstile. The gate stays
   in the same spot on the right wall, so the route reads the same but the place tells you where
   you are.
-- The whole UI is Chinese, drawn from an embedded 16px glyph atlas so it renders without system fonts.
+- The whole UI is Chinese, drawn from two embedded glyph atlases (16 px for menus and cards, 12 px for
+  the permanent HUD) so it renders without system fonts.
+- The HUD is two rows tall, not four.  Every top block puts its label, its bar and its number on one
+  line, the bottom bar does the same for skill, dash and gun, and both run on the 12 px atlas at 0.0
+  scale — a 40 px block instead of 76, a 38 px action bar instead of 48, leaving 24 more pixels of
+  street above the hero.  The 12 px set is re-typeset from Unifont rather than downscaled from the
+  16 px one, because a 0.75 scale drops whole one-pixel strokes out of Chinese glyphs.
 - Every plate in the game is drawn through one shared chrome in `src/widgets.rs`: a cut top-right
   corner, a two-tone top rule, a lit left spine and a hairline edge.  The three HUD blocks, the
   build strip, the boss banner and the three action blocks sit on one fixed column grid
@@ -105,7 +111,12 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   every later run starts one shield wider.
 - The archive cabinet is the route itself: one filed bit per chapter left behind, drawn as 序..终 on
   the map board with a lit dot once filed, and a 档案 n/7 readout on the finale band.  A run that
-  stops in chapter four leaves the last three slots dark.
+  stops in chapter four leaves the last three slots dark.  The 档案 stall opens the same cabinet as
+  three drawers — seven chapter folders with their keeper's name, eight achievement lamps, and the
+  ledger — with eight lamps lit from what the save actually recorded: first run, all seven chapters,
+  all three answers, a 20-chain, 800 echoes in one run, eight weapon swaps in one run, three gate
+  bosses in one run, and the walker ending.  A lit lamp is never extinguished; an unlit one shows
+  how far along it is (档案 3/7, 连击 12/20).
 - The run is settled at the shelter, not at the first door: the map board rolls the boss, the two
   cards of every fork and the variant of each room when the hero walks up to it, and the departure
   button walks that plan instead of rolling again.  Wandering back to the title keeps the plan, and

@@ -8,8 +8,8 @@
 use crate::actor_frames::HERO_NAMES;
 use crate::backgrounds;
 use crate::game::{
-    self, Game, Panel, Scene, StationChoice, BOOT_LEN, HUB_STATIONS, KIT_COUNT, KIT_STOCK_MAX,
-    NODE_COUNT,
+    self, Game, Panel, Scene, StationChoice, BOOT_LEN, CHAPTERS, HUB_STATIONS, KIT_COUNT,
+    KIT_STOCK_MAX, LAMP_COUNT, LAMPS, NODE_COUNT, PANEL_SAVE_PAGES,
 };
 use crate::palette::{
     tint, BG, BOSS, CYAN, DARK, GREEN, GRID, MAGENTA, MUTED, ORANGE, PANEL, RED, TEXT, YELLOW,
@@ -18,7 +18,7 @@ use crate::vendor_frames::VENDOR_NAMES;
 use crate::widgets;
 use crate::{
     assets, draw_player, draw_screen_fx, draw_vendor, fill_circle, fill_rect, line, node_color,
-    outline_rect, text, text_centered, text_width, vignette,
+    outline_rect, text, text_centered, text_width, vignette, wrap_cjk,
 };
 use raylib_sys::{Color, Vector2};
 
@@ -719,11 +719,15 @@ unsafe fn draw_stall_icon(cx: f32, cy: f32, index: usize, c: Color) {
             fill_rect(cx - 11.0, cy - 1.0, 22.0, 2.0, tint(DARK, 220));
             fill_rect(cx - 2.0, cy - 9.0, 4.0, 5.0, c);
         }
-        // 存档: disc.
+        // 档案: a three-drawer cabinet.  Three stacked boxes with a pull on
+        // each — the one silhouette that reads as "records" at 40 px.
         4 => {
-            fill_rect(cx - 10.0, cy - 10.0, 20.0, 20.0, tint(c, 200));
-            fill_rect(cx - 5.0, cy - 7.0, 10.0, 6.0, tint(DARK, 225));
-            fill_rect(cx - 6.0, cy + 1.0, 12.0, 7.0, tint(DARK, 200));
+            fill_rect(cx - 10.0, cy - 11.0, 20.0, 23.0, tint(c, 195));
+            for k in 0..3 {
+                let dy = cy - 9.0 + k as f32 * 7.0;
+                fill_rect(cx - 8.0, dy, 16.0, 6.0, tint(DARK, 215));
+                fill_rect(cx - 3.0, dy + 2.0, 6.0, 2.0, tint(c, 230));
+            }
         }
         // 设置: gear stand-in, ring with four teeth.
         _ => {
@@ -779,9 +783,9 @@ unsafe fn draw_hub_footer(game: &Game) {
     // standing in front of, then put the other two keys after it in a
     // quieter colour so the eye lands on the name first.
     let talk = format!("与{}交谈", VENDOR_NAMES[game.hub_focus]);
-    let w = widgets::key_hint(16.0, 459.0, "A", &talk, CYAN);
-    let w2 = widgets::key_hint(16.0 + w + 14.0, 459.0, "←/→", "换摊位", tint(MUTED, 205));
-    widgets::key_hint(16.0 + w + w2 + 28.0, 459.0, "P", "回到标题", tint(MUTED, 205));
+    let w = widgets::key_hint(16.0, 459.0, "A", &talk, 12, CYAN);
+    let w2 = widgets::key_hint(16.0 + w + 14.0, 459.0, "←/→", "换摊位", 12, tint(MUTED, 205));
+    widgets::key_hint(16.0 + w + w2 + 28.0, 459.0, "P", "回到标题", 12, tint(MUTED, 205));
 
     let kits = game.save.kit_shield + game.save.kit_coins + game.save.kit_health;
     widgets::text_right(
@@ -842,7 +846,11 @@ fn panel_hint(game: &Game) -> &'static str {
         Panel::Roster => "←/→ 换人    A 确认",
         Panel::Talents => "↑/↓ 选择分支    A 安装",
         Panel::Market => "↑/↓ 选择补给    A 购买",
-        Panel::Save => "↑/↓ 选择    A 确认",
+        Panel::Save => match game.panel_page {
+            0 => "←/→ 翻页    ↑/↓ 选章",
+            1 => "←/→ 翻页    ↑/↓ 选灯",
+            _ => "←/→ 翻页    ↑/↓ 选择    A 确认",
+        },
         Panel::Options => "↑/↓ 选择    ←/→ 或 A 调整",
         Panel::None => "",
     }
@@ -1264,6 +1272,203 @@ unsafe fn panel_market(game: &Game, x: f32, y: f32, w: f32) {
 }
 
 unsafe fn panel_save(game: &Game, x: f32, y: f32, w: f32) {
+    // 三个抽屉：七章档案、灯牌墙、统计。页签常驻在标题下，翻页的时候
+    // 手指不用猜自己在哪一页。
+    let tabs = ["七章", "灯牌", "统计"];
+    let mut tx = x + 28.0;
+    for (i, label) in tabs.iter().enumerate() {
+        let tw = text_width(label, 12) + 24.0;
+        let on = game.panel_page == i;
+        if on {
+            widgets::slab(tx, y + 68.0, tw, 20.0, tint(CYAN, 24));
+            fill_rect(tx, y + 68.0, tw, 2.0, tint(CYAN, 215));
+        }
+        text_centered(
+            label,
+            tx + tw * 0.5,
+            (y + 72.0) as i32,
+            12,
+            if on { YELLOW } else { tint(MUTED, 175) },
+        );
+        tx += tw + 6.0;
+    }
+
+    match game.panel_page.min(PANEL_SAVE_PAGES - 1) {
+        0 => save_archives(game, x, y, w),
+        1 => save_lamps(game, x, y, w),
+        _ => save_stats(game, x, y, w),
+    }
+}
+
+/// 第一页：七章档案。每格是一份卷宗，走过的亮着，没走到的只剩一个
+/// 空壳——这和地图板上的七个小点是同一件事，只是这里给得出人名。
+unsafe fn save_archives(game: &Game, x: f32, y: f32, w: f32) {
+    let cell_w = 62.0;
+    let gap = 7.0;
+    let span = cell_w * NODE_COUNT as f32 + gap * (NODE_COUNT - 1) as f32;
+    let start = x + (w - span) * 0.5;
+    let top = y + 104.0;
+    for i in 0..NODE_COUNT {
+        let cx = start + i as f32 * (cell_w + gap);
+        let filed = game.save.archives & (1u32 << i) != 0;
+        let on = game.panel_cursor == i;
+        let accent = if filed { CYAN } else { tint(GRID, 210) };
+        widgets::slab(cx, top, cell_w, 100.0, tint(if on { PANEL } else { DARK }, 248));
+        widgets::outline_slab(
+            cx,
+            top,
+            cell_w,
+            100.0,
+            if on { YELLOW } else { accent },
+        );
+        fill_rect(
+            cx,
+            top,
+            cell_w - widgets::CUT,
+            2.0,
+            if filed { tint(CYAN, 215) } else { tint(GRID, 200) },
+        );
+        // 章名占第一行：一格一份卷宗，读到的应该是"第几章"，不是编号。
+        text_centered(
+            CHAPTERS[i].name,
+            cx + cell_w * 0.5,
+            (top + 10.0) as i32,
+            16,
+            if filed { TEXT } else { tint(MUTED, 135) },
+        );
+        // 区主最多两行：12 px 字实际占 16 px 高，行距必须给足，否则第二
+        // 行会压在下面的归档状态上。
+        for (k, line) in wrap_cjk(CHAPTERS[i].keeper, cell_w - 8.0, 12)
+            .iter()
+            .take(2)
+            .enumerate()
+        {
+            text_centered(
+                line,
+                cx + cell_w * 0.5,
+                (top + 34.0 + k as f32 * 16.0) as i32,
+                12,
+                if filed { tint(MAGENTA, 205) } else { tint(MUTED, 115) },
+            );
+        }
+        text_centered(
+            if filed { "已归档" } else { "未归档" },
+            cx + cell_w * 0.5,
+            (top + 78.0) as i32,
+            12,
+            if filed { tint(GREEN, 210) } else { tint(MUTED, 120) },
+        );
+    }
+
+    // 底部一句：七个格子里亮了几格，是这一栏唯一需要心算的数字。
+    let filed = game.save.archives.count_ones();
+    text_centered(
+        &format!("档案 {}/{} · 走过一章就留下一份", filed, NODE_COUNT),
+        320.0,
+        (y + 230.0) as i32,
+        12,
+        tint(MUTED, 210),
+    );
+    // 三结局徽记：答过的亮，没答的留一个空灯座。
+    let by = y + 262.0;
+    let bw = 150.0;
+    let bgap = 12.0;
+    let bstart = x + (w - (bw * 3.0 + bgap * 2.0)) * 0.5;
+    for (i, ending) in game::ENDINGS.iter().enumerate() {
+        let bx = bstart + i as f32 * (bw + bgap);
+        let got = game.save.endings & ending.bit != 0;
+        widgets::slab(bx, by, bw, 50.0, tint(DARK, 232));
+        widgets::outline_slab(bx, by, bw, 50.0, if got { tint(ORANGE, 200) } else { tint(GRID, 200) });
+        fill_circle(bx + 16.0, by + 18.0, 5.0, if got { ORANGE } else { tint(MUTED, 70) });
+        if got {
+            fill_circle(bx + 16.0, by + 18.0, 11.0, tint(ORANGE, 26));
+        }
+        text(
+            ending.title,
+            (bx + 30.0) as i32,
+            (by + 9.0) as i32,
+            12,
+            if got { tint(ORANGE, 245) } else { tint(MUTED, 150) },
+        );
+        text(
+            if got { ending.badge } else { "未答" },
+            (bx + 30.0) as i32,
+            (by + 28.0) as i32,
+            12,
+            if got { tint(TEXT, 215) } else { tint(MUTED, 120) },
+        );
+    }
+}
+
+/// 第二页：八盏灯牌。灯亮着说明做到过，灯下的字写的是条件或进度。
+unsafe fn save_lamps(game: &Game, x: f32, y: f32, w: f32) {
+    let cols = 4.0;
+    let gap = 10.0;
+    let cell_w = (w - 56.0 - gap * (cols - 1.0)) / cols;
+    let cell_h = 104.0;
+    let start = x + 28.0;
+    let top = y + 108.0;
+    for i in 0..LAMP_COUNT {
+        let col = (i % 4) as f32;
+        let row = (i / 4) as f32;
+        let cx = start + col * (cell_w + gap);
+        let cy = top + row * (cell_h + 16.0);
+        let lit = game.lamp_lit(i);
+        let on = game.panel_cursor == i;
+        let accent = if lit { YELLOW } else { tint(GRID, 205) };
+        widgets::slab(cx, cy, cell_w, cell_h, tint(if on { PANEL } else { DARK }, 246));
+        widgets::outline_slab(cx, cy, cell_w, cell_h, if on { CYAN } else { accent });
+        fill_rect(
+            cx,
+            cy,
+            cell_w - widgets::CUT,
+            2.0,
+            if lit { tint(YELLOW, 220) } else { tint(GRID, 190) },
+        );
+        // 灯座：亮的是实心灯，灭的是圆框。
+        let lx = cx + 18.0;
+        let ly = cy + 20.0;
+        fill_rect(lx - 2.0, ly + 7.0, 4.0, 5.0, tint(GRID, 200));
+        if lit {
+            fill_circle(lx, ly, 6.0, YELLOW);
+            fill_circle(lx, ly, 13.0, tint(YELLOW, 26));
+        } else {
+            raylib_sys::DrawCircleLines(lx as i32, ly as i32, 6.0, tint(MUTED, 150));
+        }
+        text(
+            LAMPS[i].name,
+            (cx + 32.0) as i32,
+            (cy + 12.0) as i32,
+            12,
+            if lit { tint(YELLOW, 250) } else { tint(MUTED, 160) },
+        );
+        let hint = game.lamp_hint(i);
+        for (k, line) in wrap_cjk(&hint, cell_w - 20.0, 12)
+            .iter()
+            .take(3)
+            .enumerate()
+        {
+            text(
+                line,
+                (cx + 10.0) as i32,
+                (cy + 40.0 + k as f32 * 16.0) as i32,
+                12,
+                if lit { tint(TEXT, 205) } else { tint(MUTED, 135) },
+            );
+        }
+    }
+    let lit = game.save.lamps.count_ones().min(LAMP_COUNT as u32);
+    text_centered(
+        &format!("灯牌 {}/{} · 点亮后不再熄灭", lit, LAMP_COUNT),
+        320.0,
+        (y + 332.0) as i32,
+        12,
+        tint(MUTED, 210),
+    );
+}
+
+/// 第三页：统计与两个操作。前半是这盘存档的全部数字，后半是出口。
+unsafe fn save_stats(game: &Game, x: f32, y: f32, w: f32) {
     let rows = [
         ("残响", format!("{}", game.save.echoes)),
         ("轮次", format!("{}", game.save.runs)),
@@ -1273,7 +1478,10 @@ unsafe fn panel_save(game: &Game, x: f32, y: f32, w: f32) {
         ),
         ("天赋总级", format!("{}", game.talent_tiers())),
         ("当前角色", HERO_NAMES[game.hero].to_string()),
-        ("存档文件", "neon-rift-v2.json".to_string()),
+        (
+            "灯牌",
+            format!("{}/{}", game.save.lamps.count_ones().min(LAMP_COUNT as u32), LAMP_COUNT),
+        ),
         (
             "自动保存",
             if game.save_dirty {
@@ -1286,7 +1494,7 @@ unsafe fn panel_save(game: &Game, x: f32, y: f32, w: f32) {
     let lx = x + 28.0;
     let lw = w - 56.0;
     for (i, (label, value)) in rows.iter().enumerate() {
-        widgets::stat_row(lx, y + 78.0 + i as f32 * 24.0, lw, label, value, TEXT);
+        widgets::stat_row(lx, y + 106.0 + i as f32 * 24.0, lw, label, value, TEXT);
     }
 
     // Two actions, the second one destructive and two-step.  The label
@@ -1299,7 +1507,7 @@ unsafe fn panel_save(game: &Game, x: f32, y: f32, w: f32) {
     };
     let actions = [back, "清除进度"];
     for (i, label) in actions.iter().enumerate() {
-        let by = y + 266.0 + i as f32 * 40.0;
+        let by = y + 286.0 + i as f32 * 42.0;
         let on = game.panel_cursor == i;
         let danger = i == 1;
         let accent = if danger { RED } else { CYAN };

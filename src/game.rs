@@ -124,7 +124,7 @@ impl Panel {
             Panel::Roster => "幸存者档案",
             Panel::Talents => "残响天赋",
             Panel::Market => "补给摊位",
-            Panel::Save => "存档记录",
+            Panel::Save => "记忆档案",
             Panel::Options => "终端设置",
         }
     }
@@ -136,7 +136,7 @@ impl Panel {
             Panel::Roster => "七人七套被动与技能",
             Panel::Talents => "残响换来的永久强化",
             Panel::Market => "只对下一轮生效",
-            Panel::Save => "自动保存在每次结算后",
+            Panel::Save => "七章档案 · 八盏灯牌 · 三个结局",
             Panel::Options => "只影响这台机器",
         }
     }
@@ -149,7 +149,7 @@ pub const HUB_STATIONS: [(&str, Panel, &str); 6] = [
     ("角色", Panel::Roster, "档案"),
     ("天赋", Panel::Talents, "永久"),
     ("商店", Panel::Market, "补给"),
-    ("存档", Panel::Save, "记录"),
+    ("档案", Panel::Save, "记忆"),
     ("设置", Panel::Options, "调校"),
 ];
 
@@ -3718,6 +3718,33 @@ pub const ENDINGS: [Ending; ENDING_COUNT] = [
     },
 ];
 
+/// 成就灯牌: the wall above the cabinet.  A lamp lights the first time its
+/// condition is met and never goes out — so the board answers "what have I
+/// already done" without a menu of numbers.  Bits live in `SaveData.lamps`.
+pub const LAMP_COUNT: usize = 8;
+
+/// 档案柜的页数：七章、灯牌、统计。
+pub const PANEL_SAVE_PAGES: usize = 3;
+
+pub struct Lamp {
+    /// Two characters: the plaque is 62 px wide and has to fit at 16 px.
+    pub name: &'static str,
+    /// What lights it, in the same two-or-four-character voice as the name.
+    pub hint: &'static str,
+    pub bit: u32,
+}
+
+pub const LAMPS: [Lamp; LAMP_COUNT] = [
+    Lamp { name: "初灯", hint: "完成一局", bit: 1 << 0 },
+    Lamp { name: "七章", hint: "档案集齐", bit: 1 << 1 },
+    Lamp { name: "三答", hint: "结局全答", bit: 1 << 2 },
+    Lamp { name: "连锁", hint: "连击 20", bit: 1 << 3 },
+    Lamp { name: "残响", hint: "残响 800", bit: 1 << 4 },
+    Lamp { name: "换枪", hint: "换枪 8 次", bit: 1 << 5 },
+    Lamp { name: "守门", hint: "三场守门", bit: 1 << 6 },
+    Lamp { name: "行者", hint: "行者结局", bit: 1 << 7 },
+];
+
 fn room_def(index: usize) -> RoomDef {
     let index = index.min(ROOM_COUNT - 1);
     let theme = index % BG_COUNT;
@@ -3744,6 +3771,8 @@ pub struct Game {
     /// Scene to fall back to when the panel closes (title or hub).
     pub panel_origin: Scene,
     pub panel_cursor: usize,
+    /// 档案柜三页：0 = 七章档案，1 = 成就灯牌，2 = 统计与两个操作。
+    pub panel_page: usize,
     /// Two-step confirmation for the destructive save action.
     pub panel_armed: bool,
     /// Which stall the hero is standing at in the shelter.
@@ -3795,6 +3824,10 @@ pub struct Game {
     pub combo: u32,
     pub combo_timer: f32,
     pub best_combo: u32,
+    /// 单局计数：换枪次数与打穿的守门战数。灯牌由它们点亮，所以只在
+    /// 一局之内累加，`start_run` 清零。
+    pub run_swaps: u32,
+    pub gates_beaten: u32,
     /// Extra echoes from kill chains and cleared waves.  Added to the kill and
     /// room payout when the run ends.
     pub bonus_echoes: u32,
@@ -3920,6 +3953,7 @@ impl Game {
             panel: Panel::None,
             panel_origin: Scene::Title,
             panel_cursor: 0,
+            panel_page: 0,
             panel_armed: false,
             hub_focus: 0,
             hub_greet_t: 0.0,
@@ -3957,6 +3991,8 @@ impl Game {
             combo: 0,
             combo_timer: 0.0,
             best_combo: 0,
+            run_swaps: 0,
+            gates_beaten: 0,
             bonus_echoes: 0,
             shake: 0.0,
             camera_x: 0.0,
@@ -4927,6 +4963,8 @@ pub fn start_wave(&mut self) {
         self.combo = 0;
         self.combo_timer = 0.0;
         self.best_combo = 0;
+        self.run_swaps = 0;
+        self.gates_beaten = 0;
         self.bonus_echoes = 0;
         self.shake = 0.0;
         self.camera_x = 0.0;
@@ -5071,6 +5109,7 @@ pub fn start_wave(&mut self) {
         self.panel = panel;
         self.panel_origin = origin;
         self.panel_cursor = 0;
+        self.panel_page = 0;
         self.panel_armed = false;
     }
 
@@ -5095,7 +5134,12 @@ pub fn start_wave(&mut self) {
             Panel::Roster => 1,
             Panel::Talents => 3,
             Panel::Market => KIT_COUNT,
-            Panel::Save => 2,
+            // 档案柜三页：七章档案、八盏灯牌、统计与两个操作。
+            Panel::Save => match self.panel_page {
+                0 => NODE_COUNT,
+                1 => LAMP_COUNT,
+                _ => 2,
+            },
             Panel::Options => 4,
         }
     }
@@ -5171,7 +5215,19 @@ pub fn start_wave(&mut self) {
                 }
             }
             Panel::Save => {
-                if input.confirm {
+                // ←/→ 翻抽屉：七章档案、灯牌墙、统计与两个操作。
+                if input.left_pressed || input.right_pressed {
+                    let last = PANEL_SAVE_PAGES - 1;
+                    self.panel_page = if input.left_pressed {
+                        (self.panel_page + last) % PANEL_SAVE_PAGES
+                    } else {
+                        (self.panel_page + 1) % PANEL_SAVE_PAGES
+                    };
+                    self.panel_cursor = 0;
+                    self.panel_armed = false;
+                    self.fx_burst(Fx::Sweep, 320.0, 300.0, 5);
+                }
+                if input.confirm && self.panel_page == 2 {
                     if self.panel_cursor == 0 {
                         self.close_panel();
                     } else if self.panel_armed {
@@ -5943,6 +5999,7 @@ pub fn start_wave(&mut self) {
                 } else if boss {
                     BOSS_COINS
                 } else if keeper {
+                    self.gates_beaten += 1;
                     GATE_COINS
                 } else if trial {
                     if trial_kept { ROOM_COINS * 2 } else { ROOM_COINS / 2 }
@@ -6308,6 +6365,7 @@ pub fn start_wave(&mut self) {
         }
         // Walking out of a chapter files it in the cabinet.
         self.archive_chapter(self.node_index);
+        self.sync_lamps();
         if self.open_fork() {
             return;
         }
@@ -6354,6 +6412,65 @@ pub fn start_wave(&mut self) {
         }
     }
 
+    /// 灯牌点亮：八条条件全都可重算，所以没有额外的进度字段。一局结束、
+    /// 一次归档或一次换枪之后跑一遍，把满足的位并进 `save.lamps`；写进
+    /// 存档的灯不会再灭，墙上永远记得做到过什么。
+    pub fn sync_lamps(&mut self) {
+        let mut bits = 0u32;
+        if self.save.runs > 0 {
+            bits |= LAMPS[0].bit;
+        }
+        if self.save.archives.count_ones() as usize == NODE_COUNT {
+            bits |= LAMPS[1].bit;
+        }
+        let all_answers = ENDING_SEAL | ENDING_TAKE | ENDING_WALKER;
+        if self.save.endings & all_answers == all_answers {
+            bits |= LAMPS[2].bit;
+        }
+        if self.best_combo >= 20 {
+            bits |= LAMPS[3].bit;
+        }
+        if self.echoes_gained.max(self.pending_echoes()) >= 800 {
+            bits |= LAMPS[4].bit;
+        }
+        if self.run_swaps >= 8 {
+            bits |= LAMPS[5].bit;
+        }
+        if self.gates_beaten >= 3 {
+            bits |= LAMPS[6].bit;
+        }
+        if self.save.endings & ENDING_WALKER != 0 {
+            bits |= LAMPS[7].bit;
+        }
+        if bits & !self.save.lamps != 0 {
+            self.save.lamps |= bits;
+            self.save_dirty = true;
+        }
+    }
+
+    pub fn lamp_lit(&self, index: usize) -> bool {
+        self.save.lamps & LAMPS[index.min(LAMP_COUNT - 1)].bit != 0
+    }
+
+    /// 灯下的那一行：亮着的写条件，没亮的写还差多少。整面墙都能读懂，
+    /// 才不至于变成八个问号。
+    pub fn lamp_hint(&self, index: usize) -> String {
+        let index = index.min(LAMP_COUNT - 1);
+        if self.lamp_lit(index) {
+            return LAMPS[index].hint.to_string();
+        }
+        match index {
+            0 => "完成一局".to_string(),
+            1 => format!("档案 {}/{}", self.save.archives.count_ones(), NODE_COUNT),
+            2 => format!("结局 {}/3", (self.save.endings & 0b111).count_ones()),
+            3 => format!("连击 {}/20", self.best_combo),
+            4 => format!("残响 {}", self.echoes_gained.max(self.pending_echoes())),
+            5 => format!("换枪 {}/8", self.run_swaps),
+            6 => format!("守门 {}/3", self.gates_beaten),
+            _ => "七章齐 · 缄默通关".to_string(),
+        }
+    }
+
     /// Answer the core.  Pays the ending once, files the cabinet, and hands
     /// over to the epilogue.
     pub fn choose_ending(&mut self, index: usize) {
@@ -6367,6 +6484,7 @@ pub fn start_wave(&mut self) {
         if self.save.endings & bit == 0 {
             self.save.endings |= bit;
         }
+        self.sync_lamps();
         self.epilogue_t = 0.0;
         self.scene = Scene::Epilogue;
         self.save_dirty = true;
@@ -7062,6 +7180,8 @@ pub fn start_wave(&mut self) {
         let y = pickup.rect.y + 9.0;
         self.near_pickup = None;
         self.weapon = kind;
+        self.run_swaps += 1;
+        self.sync_lamps();
         self.toast = format!("武器：{}", kind.label());
         self.toast_timer = 2.5;
         self.fx_burst(Fx::PickupLine, x, y, 18);
@@ -7161,6 +7281,7 @@ pub fn start_wave(&mut self) {
         self.save.echoes += self.echoes_gained;
         self.save.runs += 1;
         self.save.best_room = self.save.best_room.max(self.rooms_cleared as u32);
+        self.sync_lamps();
         self.scene = Scene::Settlement;
         self.save_dirty = true;
         self.fx_burst(
@@ -9359,6 +9480,66 @@ mod tests {
         affixed_kill.register_kill(100.0, 400.0, true, Some(EliteAffix::Aegis));
         assert_eq!(plain.coins, ELITE_COINS);
         assert_eq!(affixed_kill.coins, ELITE_COINS + AFFIX_COINS);
+    }
+
+    #[test]
+    fn a_finished_run_lights_the_first_lamp() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        assert!(!game.lamp_lit(0));
+        game.finish_run(true);
+        assert!(game.lamp_lit(0), "完成一局就该点亮初灯");
+        assert_eq!(game.save.lamps & LAMPS[0].bit, LAMPS[0].bit);
+    }
+
+    #[test]
+    fn lamps_read_the_run_that_earned_them() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.run_swaps = 8;
+        game.best_combo = 20;
+        game.gates_beaten = 3;
+        game.echoes_gained = 800;
+        game.sync_lamps();
+        for i in [3, 4, 5, 6] {
+            assert!(game.lamp_lit(i), "灯 {} 该亮", i);
+        }
+        // 条件不满足的位不会被顺手写进去。
+        assert!(!game.lamp_lit(1));
+    }
+
+    #[test]
+    fn the_cabinet_lights_its_long_lamps_from_the_save() {
+        let mut save = SaveData::default();
+        save.archives = (1u32 << NODE_COUNT) - 1;
+        save.endings = ENDING_SEAL | ENDING_TAKE | ENDING_WALKER;
+        let mut game = Game::new(save);
+        game.sync_lamps();
+        assert!(game.lamp_lit(1), "七章齐");
+        assert!(game.lamp_lit(2), "三答齐");
+        assert!(game.lamp_lit(7), "行者");
+        assert_eq!(game.save.lamps.count_ones(), 3);
+    }
+
+    #[test]
+    fn a_lit_lamp_stays_lit_across_runs() {
+        let mut save = SaveData::default();
+        save.lamps = LAMPS[5].bit;
+        let mut game = Game::new(save);
+        game.start_run();
+        assert!(game.lamp_lit(5), "开一局不会把灯吹灭");
+        assert_eq!(game.run_swaps, 0, "换枪计数按局清零");
+    }
+
+    #[test]
+    fn the_cabinet_has_a_row_for_each_page() {
+        let mut game = Game::new(SaveData::default());
+        game.open_panel(Panel::Save, Scene::Station);
+        assert_eq!(game.panel_rows(), NODE_COUNT);
+        game.panel_page = 1;
+        assert_eq!(game.panel_rows(), LAMP_COUNT);
+        game.panel_page = 2;
+        assert_eq!(game.panel_rows(), 2);
     }
 
     #[test]

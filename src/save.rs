@@ -54,6 +54,10 @@ pub struct SaveData {
     /// the walker bit also carries a permanent starting shield.
     #[serde(default)]
     pub endings: u32,
+    /// 成就灯牌: one bit per lamp on the cabinet wall.  A lamp is lit the
+    /// moment its condition is met and never goes out; see `LAMPS`.
+    #[serde(default)]
+    pub lamps: u32,
 }
 
 fn default_true() -> bool {
@@ -90,6 +94,7 @@ impl Default for SaveData {
             kit_health: 0,
             archives: 0,
             endings: 0,
+            lamps: 0,
         }
     }
 }
@@ -177,6 +182,7 @@ mod tests {
             kit_health: 0,
             archives: 0b010_1011,
             endings: 0b101,
+            lamps: 0b0100_0011,
         };
         let text = serde_json::to_string(&save).unwrap();
         let parsed: SaveData = serde_json::from_str(&text).unwrap();
