@@ -301,7 +301,7 @@ impl SpriteBank {
 
     /// Texture of the weapon's floor pickup icon.
     pub fn weapon_texture(&self, weapon: WeaponKind) -> Texture2D {
-        self.items[weapon.index().min(9)]
+        self.items[weapon.icon() as usize % self.items.len()]
     }
 
     /// Texture of a loot icon.
@@ -667,13 +667,17 @@ unsafe fn draw_boss(bank: &SpriteBank, enemy: &Enemy, boss: BossKind) {
     }
 }
 
-pub unsafe fn draw_pickup(bank: &SpriteBank, pickup: &Pickup) {    let texture = bank.weapon_texture(pickup.kind);
+pub unsafe fn draw_pickup(bank: &SpriteBank, pickup: &Pickup) {
+    let texture = bank.weapon_texture(pickup.kind);
     let bob = (pickup.phase * 3.0).sin() * 2.0;
     let w = texture.width as f32;
     let h = texture.height as f32;
     let cx = pickup.rect.x + pickup.rect.w / 2.0;
     let x = cx - w / 2.0;
     let y = pickup.rect.y + pickup.rect.h / 2.0 - h / 2.0 + bob;
+    // Each gun has its own colour, so the halo tells two pickups apart even
+    // when they share the same sprite.
+    let (ar, ag, ab) = pickup.kind.accent();
 
     // Soft halo instead of a box: loot on a dark floor needs light, not a frame.
     DrawCircle(
@@ -681,10 +685,10 @@ pub unsafe fn draw_pickup(bank: &SpriteBank, pickup: &Pickup) {    let texture =
         (y + h / 2.0) as c_int,
         (w * 0.72) as c_float,
         Color {
-            r: 30,
-            g: 220,
-            b: 230,
-            a: 20,
+            r: ar,
+            g: ag,
+            b: ab,
+            a: 22,
         },
     );
     DrawCircle(
@@ -692,10 +696,10 @@ pub unsafe fn draw_pickup(bank: &SpriteBank, pickup: &Pickup) {    let texture =
         (y + h / 2.0) as c_int,
         (w * 0.48) as c_float,
         Color {
-            r: 40,
-            g: 232,
-            b: 240,
-            a: 30,
+            r: ar,
+            g: ag,
+            b: ab,
+            a: 38,
         },
     );
     DrawEllipse(

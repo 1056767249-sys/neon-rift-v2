@@ -1,7 +1,9 @@
 mod actor_frames;
 mod backgrounds;
 mod boss_frames;
+mod bullets;
 mod game;
+mod palette;
 mod platforms;
 mod portals;
 mod save;
@@ -24,21 +26,10 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use ui::UiFont;
 
-const BG: Color = Color { r: 0x12, g: 0x0c, b: 0x1f, a: 255 };
-const PANEL: Color = Color { r: 0x1d, g: 0x15, b: 0x30, a: 255 };
-const GRID: Color = Color { r: 0x2c, g: 0x20, b: 0x48, a: 255 };
-const CYAN: Color = Color { r: 0x28, g: 0xe0, b: 0xd0, a: 255 };
-const MAGENTA: Color = Color { r: 0xd9, g: 0x3b, b: 0xff, a: 255 };
-const ORANGE: Color = Color { r: 0xff, g: 0x9a, b: 0x3c, a: 255 };
-const GREEN: Color = Color { r: 0xa8, g: 0xff, b: 0x3e, a: 255 };
-const RED: Color = Color { r: 0xff, g: 0x3b, b: 0x5c, a: 255 };
-const YELLOW: Color = Color { r: 0xff, g: 0xe6, b: 0x66, a: 255 };
-/// Boss pink: hot enough to differ from the elite red at a glance.
-const BOSS: Color = Color { r: 0xff, g: 0x6a, b: 0xc8, a: 255 };
-const TEXT: Color = Color { r: 0xf2, g: 0xe9, b: 0xff, a: 255 };
-const MUTED: Color = Color { r: 0x9c, g: 0x92, b: 0xb8, a: 255 };
-const DARK: Color = Color { r: 0x08, g: 0x06, b: 0x12, a: 255 };
-const SCANLINE: Color = Color { r: 0x00, g: 0x00, b: 0x00, a: 24 };
+use crate::palette::{
+    tint, BG, BOSS, CYAN, DARK, GREEN, GRID, MAGENTA, MUTED, ORANGE, PANEL, RED, SCANLINE, TEXT,
+    YELLOW,
+};
 
 struct Assets {
     ui: UiFont,
@@ -55,10 +46,6 @@ static ASSETS: OnceLock<Assets> = OnceLock::new();
 
 unsafe fn assets() -> &'static Assets {
     ASSETS.get().expect("assets not initialized")
-}
-
-fn tint(c: Color, a: u8) -> Color {
-    Color { a, ..c }
 }
 
 fn text_scale(size: i32) -> f32 {
@@ -166,208 +153,9 @@ unsafe fn draw_screen_fx() {
 }
 
 /// One projectile, drawn from its style tag.  Every weapon in the pack gets a
-/// distinct silhouette so a shot is identifiable from the shape alone: bullet,
-/// pellet, beam, orb, blade, ring.
+/// silhouette of its own, so the shot in the air tells you what you are holding.
 unsafe fn draw_bullet(b: &game::Bullet, time: f32) {
-    if !b.active {
-        return;
-    }
-    let speed = (b.vx * b.vx + b.vy * b.vy).sqrt().max(1.0);
-    let ux = b.vx / speed;
-    let uy = b.vy / speed;
-    let ang = uy.atan2(ux).to_degrees();
-    let c = Vec2 { x: b.x, y: b.y };
-
-    // Shared tail: a short gradient streak behind the head.
-    let tail = |reach: f32, col: Color, alpha: u8| {
-        raylib_sys::DrawLineEx(
-            Vec2 {
-                x: b.x - ux * reach,
-                y: b.y - uy * reach,
-            },
-            c,
-            2.0,
-            tint(col, alpha),
-        );
-    };
-
-    match b.style {
-        // 0 · 脉冲手枪: a four-sided energy cap.
-        0 => {
-            tail(13.0, CYAN, 80);
-            raylib_sys::DrawPoly(c, 4, 4.6, ang, tint(CYAN, 225));
-            raylib_sys::DrawPoly(c, 4, 2.1, ang, TEXT);
-        }
-        // 1 · 霓虹霰弹: a coarse pellet with a dotted trail.
-        1 => {
-            for i in 1..=3 {
-                let t = i as f32 * 0.020;
-                fill_rect(
-                    b.x - b.vx * t - 1.5,
-                    b.y - b.vy * t - 1.5,
-                    3.0,
-                    3.0,
-                    tint(GREEN, 120_u8.saturating_sub(i as u8 * 28)),
-                );
-            }
-            fill_rect(b.x - 3.0, b.y - 3.0, 6.0, 6.0, tint(GREEN, 225));
-            fill_rect(b.x - 1.5, b.y - 1.5, 3.0, 3.0, TEXT);
-        }
-        // 2 · 穿甲长枪: a needle of light.
-        2 => {
-            tail(26.0, YELLOW, 60);
-            raylib_sys::DrawLineEx(
-                Vec2 {
-                    x: b.x - ux * 14.0,
-                    y: b.y - uy * 14.0,
-                },
-                Vec2 {
-                    x: b.x + ux * 4.0,
-                    y: b.y + uy * 4.0,
-                },
-                2.0,
-                tint(YELLOW, 210),
-            );
-            fill_circle(b.x, b.y, 1.9, TEXT);
-        }
-        // 3 · 三联重炮: a heavy shell inside a shock ring.
-        3 => {
-            tail(14.0, ORANGE, 70);
-            fill_circle(b.x, b.y, 6.8, tint(ORANGE, 62));
-            fill_circle(b.x, b.y, 4.4, tint(ORANGE, 215));
-            fill_circle(b.x, b.y, 2.0, TEXT);
-        }
-        // 4 · 紫电风暴: a spark with a forked trail.
-        4 => {
-            let nx = -uy;
-            let ny = ux;
-            let mut px = b.x - ux * 20.0;
-            let mut py = b.y - uy * 20.0;
-            for i in 0..3 {
-                let side = if i % 2 == 0 { 1.0 } else { -1.0 } * 3.6;
-                let t = (i as f32 + 1.0) / 3.0;
-                let qx = b.x - ux * 20.0 * (1.0 - t) + nx * side;
-                let qy = b.y - uy * 20.0 * (1.0 - t) + ny * side;
-                line(px, py, qx, qy, tint(MAGENTA, 150 - i as u8 * 34));
-                px = qx;
-                py = qy;
-            }
-            fill_circle(b.x, b.y, 2.8, tint(MAGENTA, 235));
-            fill_circle(b.x, b.y, 1.2, TEXT);
-        }
-        // 5 · 裂地重炮: a molten core with a cross flare.
-        5 => {
-            let nx = -uy;
-            let ny = ux;
-            for i in 0..2 {
-                let (ax, ay) = if i == 0 { (nx, ny) } else { (ux, uy) };
-                raylib_sys::DrawLineEx(
-                    Vec2 {
-                        x: b.x - ax * 8.5,
-                        y: b.y - ay * 8.5,
-                    },
-                    Vec2 {
-                        x: b.x + ax * 8.5,
-                        y: b.y + ay * 8.5,
-                    },
-                    1.0,
-                    tint(RED, 150),
-                );
-            }
-            fill_circle(b.x, b.y, 7.6, tint(RED, 52));
-            fill_circle(b.x, b.y, 4.8, tint(RED, 210));
-            fill_circle(b.x, b.y, 2.4, TEXT);
-        }
-        // 6 · 幻光刃: a flying blade, tip forward.
-        6 => {
-            let nx = -uy;
-            let ny = ux;
-            let tip = Vec2 {
-                x: b.x + ux * 13.0,
-                y: b.y + uy * 13.0,
-            };
-            let l = Vec2 {
-                x: b.x - ux * 9.0 + nx * 4.4,
-                y: b.y - uy * 9.0 + ny * 4.4,
-            };
-            let r = Vec2 {
-                x: b.x - ux * 9.0 - nx * 4.4,
-                y: b.y - uy * 9.0 - ny * 4.4,
-            };
-            raylib_sys::DrawTriangle(tip, r, l, tint(MAGENTA, 205));
-            raylib_sys::DrawTriangle(
-                Vec2 {
-                    x: b.x + ux * 8.0,
-                    y: b.y + uy * 8.0,
-                },
-                Vec2 {
-                    x: b.x - ux * 4.0 + nx * 1.9,
-                    y: b.y - uy * 4.0 + ny * 1.9,
-                },
-                Vec2 {
-                    x: b.x - ux * 4.0 - nx * 1.9,
-                    y: b.y - uy * 4.0 - ny * 1.9,
-                },
-                TEXT,
-            );
-        }
-        // 7 · 回旋环刃: a spinning open ring.
-        7 => {
-            let spin = time * 620.0;
-            raylib_sys::DrawRing(c, 5.0, 8.4, spin, spin + 360.0, 22, tint(CYAN, 205));
-            raylib_sys::DrawRing(c, 3.6, 4.6, spin, spin + 360.0, 18, tint(MAGENTA, 190));
-            fill_circle(b.x, b.y, 1.8, tint(TEXT, 225));
-        }
-        // 8 · 磁轨球: an orb with two orbiting satellite points.
-        8 => {
-            fill_circle(b.x, b.y, 7.0, tint(MAGENTA, 80));
-            fill_circle(b.x, b.y, 4.2, tint(MAGENTA, 225));
-            fill_circle(b.x, b.y, 1.8, TEXT);
-            for k in 0..3 {
-                let a = time * 7.0 + k as f32 * std::f32::consts::TAU / 3.0;
-                fill_circle(
-                    b.x + a.cos() * 9.0,
-                    b.y + a.sin() * 9.0,
-                    1.8,
-                    tint(CYAN, 210),
-                );
-            }
-        }
-        // 9 · 相位光塔: a thin continuous beam.
-        9 => {
-            raylib_sys::DrawLineEx(
-                Vec2 {
-                    x: b.x - ux * 30.0,
-                    y: b.y - uy * 30.0,
-                },
-                Vec2 {
-                    x: b.x + ux * 6.0,
-                    y: b.y + uy * 6.0,
-                },
-                3.0,
-                tint(GREEN, 70),
-            );
-            raylib_sys::DrawLineEx(
-                Vec2 {
-                    x: b.x - ux * 30.0,
-                    y: b.y - uy * 30.0,
-                },
-                Vec2 {
-                    x: b.x + ux * 6.0,
-                    y: b.y + uy * 6.0,
-                },
-                1.0,
-                tint(GREEN, 225),
-            );
-            fill_rect(b.x - 1.0, b.y - 1.0, 2.0, 2.0, TEXT);
-        }
-        // Hostile shots keep one look so they are never mistaken for loot fire.
-        _ => {
-            tail(10.0, MAGENTA, 110);
-            raylib_sys::DrawPoly(c, 4, 4.2, ang + 45.0, tint(MAGENTA, 230));
-            raylib_sys::DrawPoly(c, 4, 1.9, ang + 45.0, TEXT);
-        }
-    }
+    bullets::draw_bullet(b, time);
 }
 
 unsafe fn draw_particle(p: &Particle) {
@@ -725,6 +513,7 @@ unsafe fn draw_hud(game: &Game) {
 
     // 武器：把增幅折算进显示伤害，HUD 与实际出伤一致
     sprites::draw_item_icon(&assets().sprites, game.weapon, 436.0, 439.0, 26.0);
+    let (ar, ag, ab) = game.weapon.accent();
     text(
         &format!(
             "{} · 伤害 {}",
@@ -734,7 +523,7 @@ unsafe fn draw_hud(game: &Game) {
         476,
         441,
         12,
-        MAGENTA,
+        Color { r: ar, g: ag, b: ab, a: 255 },
     );
     text("[B] 射击   [A] 跳跃", 476, 461, 12, tint(MUTED, 200));
 
@@ -939,6 +728,42 @@ unsafe fn draw_anim_preview(offset: f32) {
             draw_enemy(&enemy);
         }
         text(kind.label(), x as i32, (foot + 6.0) as i32, 12, MAGENTA);
+    }
+}
+
+/// Debug board: every gun in the pack, one shot each, so all thirty-six
+/// silhouettes can be compared side by side in a single capture.
+unsafe fn draw_gun_board() {
+    raylib_sys::ClearBackground(BG);
+    for x in (0..SCREEN_W as i32).step_by(32) {
+        fill_rect(x as f32, 0.0, 1.0, SCREEN_H as f32, tint(GRID, 70));
+    }
+    for y in (0..SCREEN_H as i32).step_by(32) {
+        fill_rect(0.0, y as f32, SCREEN_W as f32, 1.0, tint(GRID, 70));
+    }
+    text("武器弹道 · 36 式", 12, 8, 12, CYAN);
+
+    for (i, kind) in WeaponKind::ALL.iter().enumerate() {
+        let column = (i % 6) as f32;
+        let row = (i / 6) as f32;
+        let cell_x = 10.0 + column * 104.0;
+        let cell_y = 32.0 + row * 72.0;
+        outline_rect(cell_x, cell_y, 100.0, 66.0, tint(GRID, 150));
+        let shot = game::Bullet {
+            active: true,
+            x: cell_x + 50.0,
+            y: cell_y + 24.0,
+            vx: 220.0,
+            vy: 0.0,
+            life: 9.0,
+            friendly: true,
+            damage: 1,
+            style: kind.style(),
+            pierce: 0,
+        };
+        bullets::draw_bullet(&shot, 0.6);
+        text(&format!("{:02}", i), cell_x as i32 + 4, cell_y as i32 + 44, 12, MUTED);
+        text(kind.label(), cell_x as i32 + 24, cell_y as i32 + 44, 12, CYAN);
     }
 }
 
@@ -1833,27 +1658,14 @@ fn main() {
                 game.toast_timer = 2.0;
             }
             "shots" => {
-                // One row of every projectile style, so the silhouettes can be
-                // compared side by side in a single capture.
+                // The hostile bolt on its own, so it can be compared with the
+                // player shots on the "guns" board and never be mistaken for
+                // one of them.
                 game.start_run();
                 for enemy in &mut game.enemies {
                     enemy.hp = 0;
                 }
                 game.bullets.clear();
-                for (i, kind) in WeaponKind::ALL.iter().enumerate() {
-                    game.bullets.push(game::Bullet {
-                        active: true,
-                        x: 62.0 + i as f32 * 58.0,
-                        y: 210.0,
-                        vx: 210.0,
-                        vy: 0.0,
-                        life: 9.0,
-                        friendly: true,
-                        damage: 1,
-                        style: kind.style(),
-                        pierce: 0,
-                    });
-                }
                 game.bullets.push(game::Bullet {
                     active: true,
                     x: 250.0,
@@ -2231,6 +2043,8 @@ fn main() {
                         .and_then(|(_, value)| value.parse::<f32>().ok())
                         .unwrap_or(0.0);
                     draw_anim_preview(offset);
+                } else if scene == "guns" {
+                    draw_gun_board();
                 } else {
                     match game.scene {
                         Scene::Station => draw_station(&game),

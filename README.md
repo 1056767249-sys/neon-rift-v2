@@ -28,8 +28,14 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
 - Combat nodes roll 2–8 waves of 16 monsters and close with two violet elites; the elite node is
   three elites plus a short escort. 风险节点 strips the shield on entry, folds one elite into each
   of its two waves, and pays double coins plus a free 增幅 on clear.
-- Ten weapons found as pickups, each with its own projectile silhouette: 脉冲手枪, 霓虹霰弹,
-  穿甲长枪, 三联重炮, 紫电风暴, 裂地重炮, 幻光刃, 回旋环刃, 磁轨球, 相位光塔.
+- Thirty-six weapons found as pickups, each with its own projectile silhouette: 脉冲手枪,
+  霓虹霰弹, 穿甲长枪, 三联重炮, 紫电风暴, 裂地重炮, 幻光刃, 回旋环刃, 磁轨球, 相位光塔,
+  铆钉连射, 双持脉冲, 钉刺弹, 蜂鸣飞弹, 铁砂倾泻, 破片霰铳, 光矛透甲, 铬合金弹头, 曲速飞镖,
+  陨石核, 裂地榴炮, 液氮弹丸, 电弧穿刺, 离子串珠, 磁暴线圈, 闪耀棱镜, 虚空触须, 双生刃,
+  电浆球, 黑洞核, 太阳耀斑, 中子脉冲, 虚空裂片, 光棱透镜, 持续射线, 棱晶穿透.
+  Every room offers a pool of six and deals three of them out on each visit, so two runs
+  through the same room hand out different guns.  Each gun also carries its own colour,
+  which is what tells two pickups apart on the floor.
 - Six monsters: 巡弋机, 清道夫, 吞噬球, 虚空术士, 雷暴云, 裂口者.
 - In-run build: eight stackable 增幅 (damage, fire rate, split shot, pierce, crit, leech, shield,
   move speed), picked three-at-a-time at 增幅节点.
@@ -96,13 +102,13 @@ Reference run — Ryzen 5 5600, Radeon RX 6750 GRE 10 GB, Windows 10, 640x480 wi
 
 | pass | result |
 | --- | --- |
-| 60 Hz locked | 59.3 fps, p99 17.4 ms, worst 17.4 ms, no missed frames |
-| 120 Hz locked | 122.5 fps, p99 9.1 ms, worst 9.1 ms |
-| 144 Hz locked | 143.0 fps, p99 7.3 ms, worst 7.7 ms |
-| 240 Hz locked | 250.3 fps, p99 4.2 ms, worst 4.5 ms |
-| unlocked, combat | 1.39 ms average frame (1.12 ms median) → ~720 fps |
+| 60 Hz locked | 59.1 fps, p99 17.4 ms, worst 17.4 ms, no missed frames |
+| 120 Hz locked | 120.1 fps, p99 9.1 ms, worst 9.1 ms |
+| 144 Hz locked | 143.2 fps, p99 7.4 ms, worst 7.5 ms |
+| 240 Hz locked | 241.2 fps, p99 5.0 ms, worst 5.2 ms |
+| unlocked, combat | 1.21 ms average frame (1.16 ms median) → ~825 fps |
 | unlocked, station | 0.20 ms → ~5 000 fps |
-| logic only | 3.1 us per update, 0.2% of a 60 Hz frame |
+| logic only | 2.7 us per update, 0.2% of a 60 Hz frame |
 
 Rendering is the entire cost; the rules are nearly free.  The cap lives in `main.rs`
 (`SetTargetFPS(60)`) — raise it to 120 or 144 if the target display supports it.
@@ -115,6 +121,8 @@ Rendering is the entire cost; the rules are nearly free.  The cap lives in `main
 - `src/save.rs` — Versioned save load/store.
 - `src/sprites.rs` — Embedded sprite textures and the sliced-frame draw helpers.
 - `src/backgrounds.rs` — Painted room backdrops and their procedural weather layers.
+- `src/bullets.rs` — The projectile renderer: one silhouette per weapon.
+- `src/palette.rs` — The colours the whole game draws with.
 - `src/platforms.rs` — Room materials, platform shapes and the ground drawn under each room.
 - `src/portals.rs` — The seven exit formats, one per room.
 - `src/boss_frames.rs` — Generated boss sheet geometry.

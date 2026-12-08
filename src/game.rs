@@ -80,17 +80,44 @@ pub enum Scene {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
 pub enum WeaponKind {
-    Pulse,
-    Scatter,
-    Rail,
-    Triple,
-    Storm,
-    Siege,
-    Edge,
-    Ring,
-    Orb,
-    Beacon,
+    Pulse = 0,
+    Scatter = 1,
+    Rail = 2,
+    Triple = 3,
+    Storm = 4,
+    Siege = 5,
+    Edge = 6,
+    Ring = 7,
+    Orb = 8,
+    Beacon = 9,
+    Trigger = 10,
+    TwinPulse = 11,
+    Nail = 12,
+    Buzz = 13,
+    Grit = 14,
+    Shard = 15,
+    Lance = 16,
+    Slug = 17,
+    Dart = 18,
+    Meteor = 19,
+    Grenade = 20,
+    Frost = 21,
+    Arc = 22,
+    Bead = 23,
+    Coil = 24,
+    Prism = 25,
+    Tendril = 26,
+    TwinBlade = 27,
+    Plasma = 28,
+    Singularity = 29,
+    Flare = 30,
+    Neutron = 31,
+    Shardlet = 32,
+    Lens = 33,
+    Ray = 34,
+    Crystal = 35,
 }
 
 /// One row of the weapon table.  Everything that differs between guns lives
@@ -102,12 +129,18 @@ pub struct WeaponSpec {
     pub damage: i32,
     /// Fan angles, in radians, one bullet per entry.
     pub offsets: &'static [f32],
-    /// How the projectile is drawn - see `draw_bullet`.
+    /// How the projectile is drawn - see `src/bullets.rs`.
     pub style: u8,
+    /// Which weapon sprite the pickup and the HUD show.  Ten sprites are
+    /// available, so guns of the same family share one.
+    pub icon: u8,
+    /// The colour this gun is marked with.  Thirty-six guns share ten icons,
+    /// so the colour is what tells two pickups apart on the floor.
+    pub accent: (u8, u8, u8),
 }
 
 impl WeaponKind {
-    pub const ALL: [WeaponKind; 10] = [
+    pub const ALL: [WeaponKind; 36] = [
         WeaponKind::Pulse,
         WeaponKind::Scatter,
         WeaponKind::Rail,
@@ -118,21 +151,38 @@ impl WeaponKind {
         WeaponKind::Ring,
         WeaponKind::Orb,
         WeaponKind::Beacon,
+        WeaponKind::Trigger,
+        WeaponKind::TwinPulse,
+        WeaponKind::Nail,
+        WeaponKind::Buzz,
+        WeaponKind::Grit,
+        WeaponKind::Shard,
+        WeaponKind::Lance,
+        WeaponKind::Slug,
+        WeaponKind::Dart,
+        WeaponKind::Meteor,
+        WeaponKind::Grenade,
+        WeaponKind::Frost,
+        WeaponKind::Arc,
+        WeaponKind::Bead,
+        WeaponKind::Coil,
+        WeaponKind::Prism,
+        WeaponKind::Tendril,
+        WeaponKind::TwinBlade,
+        WeaponKind::Plasma,
+        WeaponKind::Singularity,
+        WeaponKind::Flare,
+        WeaponKind::Neutron,
+        WeaponKind::Shardlet,
+        WeaponKind::Lens,
+        WeaponKind::Ray,
+        WeaponKind::Crystal,
     ];
 
+    /// The weapon's place in the table.  The enum carries the number itself,
+    /// so the index can never drift away from the discriminant.
     pub fn index(self) -> usize {
-        match self {
-            WeaponKind::Pulse => 0,
-            WeaponKind::Scatter => 1,
-            WeaponKind::Rail => 2,
-            WeaponKind::Triple => 3,
-            WeaponKind::Storm => 4,
-            WeaponKind::Siege => 5,
-            WeaponKind::Edge => 6,
-            WeaponKind::Ring => 7,
-            WeaponKind::Orb => 8,
-            WeaponKind::Beacon => 9,
-        }
+        self as usize
     }
 
     pub fn spec(self) -> &'static WeaponSpec {
@@ -145,6 +195,16 @@ impl WeaponKind {
 
     pub fn style(self) -> u8 {
         self.spec().style
+    }
+
+    /// The weapon sprite this gun shows in the world and in the HUD.
+    pub fn icon(self) -> u8 {
+        self.spec().icon
+    }
+
+    /// The colour this gun is marked with.
+    pub fn accent(self) -> (u8, u8, u8) {
+        self.spec().accent
     }
 
     fn cooldown(self) -> f32 {
@@ -169,7 +229,7 @@ impl WeaponKind {
 pub const ENEMY_STYLE: u8 = 255;
 
 /// Indexed by `WeaponKind::index`, so keep the order in sync with the enum.
-pub static WEAPONS: [WeaponSpec; 10] = [
+pub static WEAPONS: [WeaponSpec; 36] = [
     WeaponSpec {
         label: "脉冲手枪",
         cooldown: 0.16,
@@ -177,6 +237,8 @@ pub static WEAPONS: [WeaponSpec; 10] = [
         damage: 0,
         offsets: &[0.0],
         style: 0,
+        icon: 0,
+        accent: (40, 224, 208),
     },
     WeaponSpec {
         label: "霓虹霰弹",
@@ -185,14 +247,18 @@ pub static WEAPONS: [WeaponSpec; 10] = [
         damage: 0,
         offsets: &[-0.22, -0.07, 0.07, 0.22],
         style: 1,
+        icon: 1,
+        accent: (168, 255, 62),
     },
     WeaponSpec {
         label: "穿甲长枪",
-        cooldown: 0.50,
+        cooldown: 0.5,
         speed: 620.0,
         damage: 1,
         offsets: &[0.0],
         style: 2,
+        icon: 2,
+        accent: (255, 230, 102),
     },
     WeaponSpec {
         label: "三联重炮",
@@ -201,6 +267,8 @@ pub static WEAPONS: [WeaponSpec; 10] = [
         damage: 1,
         offsets: &[-0.10, 0.0, 0.10],
         style: 3,
+        icon: 5,
+        accent: (255, 154, 60),
     },
     WeaponSpec {
         label: "紫电风暴",
@@ -209,6 +277,8 @@ pub static WEAPONS: [WeaponSpec; 10] = [
         damage: 0,
         offsets: &[0.0],
         style: 4,
+        icon: 4,
+        accent: (217, 59, 255),
     },
     WeaponSpec {
         label: "裂地重炮",
@@ -217,6 +287,8 @@ pub static WEAPONS: [WeaponSpec; 10] = [
         damage: 2,
         offsets: &[-0.07, 0.07],
         style: 5,
+        icon: 3,
+        accent: (255, 59, 92),
     },
     WeaponSpec {
         label: "幻光刃",
@@ -225,14 +297,18 @@ pub static WEAPONS: [WeaponSpec; 10] = [
         damage: 1,
         offsets: &[0.0],
         style: 6,
+        icon: 6,
+        accent: (224, 122, 255),
     },
     WeaponSpec {
         label: "回旋环刃",
-        cooldown: 0.40,
+        cooldown: 0.4,
         speed: 380.0,
         damage: 1,
         offsets: &[0.0],
         style: 7,
+        icon: 6,
+        accent: (96, 216, 255),
     },
     WeaponSpec {
         label: "磁轨球",
@@ -241,14 +317,278 @@ pub static WEAPONS: [WeaponSpec; 10] = [
         damage: 1,
         offsets: &[0.0],
         style: 8,
+        icon: 7,
+        accent: (200, 96, 255),
     },
     WeaponSpec {
         label: "相位光塔",
-        cooldown: 0.30,
+        cooldown: 0.3,
+        speed: 470.0,
+        damage: 0,
+        offsets: &[0.0],
+        style: 9,
+        icon: 9,
+        accent: (122, 255, 208),
+    },
+    WeaponSpec {
+        label: "铆钉连射",
+        cooldown: 0.13,
+        speed: 500.0,
+        damage: 0,
+        offsets: &[0.0],
+        style: 10,
+        icon: 0,
+        accent: (255, 192, 64),
+    },
+    WeaponSpec {
+        label: "双持脉冲",
+        cooldown: 0.21,
+        speed: 460.0,
+        damage: 0,
+        offsets: &[-0.06, 0.06],
+        style: 11,
+        icon: 0,
+        accent: (80, 255, 160),
+    },
+    WeaponSpec {
+        label: "钉刺弹",
+        cooldown: 0.23,
+        speed: 540.0,
+        damage: 1,
+        offsets: &[0.0],
+        style: 12,
+        icon: 0,
+        accent: (255, 138, 48),
+    },
+    WeaponSpec {
+        label: "蜂鸣飞弹",
+        cooldown: 0.19,
+        speed: 500.0,
+        damage: 0,
+        offsets: &[0.0],
+        style: 13,
+        icon: 0,
+        accent: (192, 255, 80),
+    },
+    WeaponSpec {
+        label: "铁砂倾泻",
+        cooldown: 0.44,
+        speed: 320.0,
+        damage: 0,
+        offsets: &[-0.34, -0.17, 0.0, 0.17, 0.34],
+        style: 14,
+        icon: 1,
+        accent: (216, 80, 64),
+    },
+    WeaponSpec {
+        label: "破片霰铳",
+        cooldown: 0.38,
+        speed: 380.0,
+        damage: 1,
+        offsets: &[-0.20, -0.07, 0.07, 0.20],
+        style: 15,
+        icon: 1,
+        accent: (138, 255, 138),
+    },
+    WeaponSpec {
+        label: "光矛透甲",
+        cooldown: 0.58,
+        speed: 700.0,
+        damage: 1,
+        offsets: &[0.0],
+        style: 16,
+        icon: 2,
+        accent: (255, 216, 32),
+    },
+    WeaponSpec {
+        label: "铬合金弹头",
+        cooldown: 0.5,
+        speed: 600.0,
+        damage: 2,
+        offsets: &[0.0],
+        style: 17,
+        icon: 2,
+        accent: (144, 192, 224),
+    },
+    WeaponSpec {
+        label: "曲速飞镖",
+        cooldown: 0.32,
         speed: 660.0,
         damage: 1,
         offsets: &[0.0],
-        style: 9,
+        style: 18,
+        icon: 2,
+        accent: (255, 96, 208),
+    },
+    WeaponSpec {
+        label: "陨石核",
+        cooldown: 0.74,
+        speed: 250.0,
+        damage: 3,
+        offsets: &[0.0],
+        style: 19,
+        icon: 3,
+        accent: (255, 112, 40),
+    },
+    WeaponSpec {
+        label: "裂地榴炮",
+        cooldown: 0.66,
+        speed: 280.0,
+        damage: 2,
+        offsets: &[-0.10, 0.10],
+        style: 20,
+        icon: 3,
+        accent: (224, 64, 32),
+    },
+    WeaponSpec {
+        label: "液氮弹丸",
+        cooldown: 0.44,
+        speed: 350.0,
+        damage: 1,
+        offsets: &[0.0],
+        style: 21,
+        icon: 5,
+        accent: (176, 240, 255),
+    },
+    WeaponSpec {
+        label: "电弧穿刺",
+        cooldown: 0.11,
+        speed: 530.0,
+        damage: 0,
+        offsets: &[0.0],
+        style: 22,
+        icon: 4,
+        accent: (64, 255, 240),
+    },
+    WeaponSpec {
+        label: "离子串珠",
+        cooldown: 0.14,
+        speed: 510.0,
+        damage: 0,
+        offsets: &[0.0],
+        style: 23,
+        icon: 4,
+        accent: (255, 80, 160),
+    },
+    WeaponSpec {
+        label: "磁暴线圈",
+        cooldown: 0.28,
+        speed: 450.0,
+        damage: 1,
+        offsets: &[0.0],
+        style: 24,
+        icon: 4,
+        accent: (112, 255, 112),
+    },
+    WeaponSpec {
+        label: "闪耀棱镜",
+        cooldown: 0.24,
+        speed: 440.0,
+        damage: 1,
+        offsets: &[0.0],
+        style: 25,
+        icon: 6,
+        accent: (176, 128, 255),
+    },
+    WeaponSpec {
+        label: "虚空触须",
+        cooldown: 0.3,
+        speed: 390.0,
+        damage: 1,
+        offsets: &[0.0],
+        style: 26,
+        icon: 6,
+        accent: (96, 48, 160),
+    },
+    WeaponSpec {
+        label: "双生刃",
+        cooldown: 0.22,
+        speed: 430.0,
+        damage: 1,
+        offsets: &[-0.12, 0.12],
+        style: 27,
+        icon: 8,
+        accent: (96, 255, 208),
+    },
+    WeaponSpec {
+        label: "电浆球",
+        cooldown: 0.52,
+        speed: 330.0,
+        damage: 1,
+        offsets: &[0.0],
+        style: 28,
+        icon: 7,
+        accent: (80, 208, 255),
+    },
+    WeaponSpec {
+        label: "黑洞核",
+        cooldown: 0.62,
+        speed: 290.0,
+        damage: 2,
+        offsets: &[0.0],
+        style: 29,
+        icon: 7,
+        accent: (160, 64, 255),
+    },
+    WeaponSpec {
+        label: "太阳耀斑",
+        cooldown: 0.48,
+        speed: 350.0,
+        damage: 2,
+        offsets: &[0.0],
+        style: 30,
+        icon: 7,
+        accent: (255, 208, 64),
+    },
+    WeaponSpec {
+        label: "中子脉冲",
+        cooldown: 0.4,
+        speed: 370.0,
+        damage: 1,
+        offsets: &[0.0],
+        style: 31,
+        icon: 7,
+        accent: (160, 255, 96),
+    },
+    WeaponSpec {
+        label: "虚空裂片",
+        cooldown: 0.36,
+        speed: 360.0,
+        damage: 1,
+        offsets: &[0.0],
+        style: 32,
+        icon: 8,
+        accent: (208, 64, 144),
+    },
+    WeaponSpec {
+        label: "光棱透镜",
+        cooldown: 0.2,
+        speed: 580.0,
+        damage: 0,
+        offsets: &[0.0],
+        style: 33,
+        icon: 9,
+        accent: (128, 255, 255),
+    },
+    WeaponSpec {
+        label: "持续射线",
+        cooldown: 0.17,
+        speed: 640.0,
+        damage: 0,
+        offsets: &[0.0],
+        style: 34,
+        icon: 9,
+        accent: (96, 255, 128),
+    },
+    WeaponSpec {
+        label: "棱晶穿透",
+        cooldown: 0.27,
+        speed: 560.0,
+        damage: 1,
+        offsets: &[0.0],
+        style: 35,
+        icon: 9,
+        accent: (255, 160, 224),
     },
 ];
 
@@ -1190,7 +1530,12 @@ struct RoomDef {
     platforms: Vec<Rect>,
     /// The bestiary this room draws its waves from.
     cast: &'static [EnemyKind],
-    pickups: Vec<(WeaponKind, f32, f32)>,
+    /// The guns this room can offer.  Three of them are dealt out of the pool
+    /// every time the room loads, so the same room hands out different guns
+    /// on different runs.
+    weapon_pool: &'static [WeaponKind],
+    /// Where the weapon pickups sit.
+    pickup_spots: &'static [(f32, f32)],
     /// Hand-placed loot, besides whatever the monsters scatter on death.
     drops: Vec<(DropKind, f32, f32)>,
 }
@@ -1205,12 +1550,15 @@ fn room_def(index: usize) -> RoomDef {
                 Rect::new(400.0, 300.0, 124.0, 16.0),
             ],
             cast: &[EnemyKind::Drone, EnemyKind::Cleaner, EnemyKind::Orb],
-            // Every gun in the pack is reachable; spread them so each room
-            // shows a different set of projectile looks.
-            pickups: vec![
-                (WeaponKind::Scatter, 416.0, 268.0),
-                (WeaponKind::Storm, 190.0, 320.0),
+            weapon_pool: &[
+                WeaponKind::Pulse,
+                WeaponKind::Trigger,
+                WeaponKind::TwinPulse,
+                WeaponKind::Nail,
+                WeaponKind::Buzz,
+                WeaponKind::Rail,
             ],
+            pickup_spots: &[(416.0, 268.0), (190.0, 320.0), (330.0, 398.0)],
             drops: vec![
                 (DropKind::Medkit, 92.0, 400.0),
                 (DropKind::Shard, 462.0, 400.0),
@@ -1231,10 +1579,15 @@ fn room_def(index: usize) -> RoomDef {
                 EnemyKind::Cloud,
                 EnemyKind::Maw,
             ],
-            pickups: vec![
-                (WeaponKind::Rail, 330.0, 262.0),
-                (WeaponKind::Triple, 118.0, 322.0),
+            weapon_pool: &[
+                WeaponKind::Scatter,
+                WeaponKind::Grit,
+                WeaponKind::Shard,
+                WeaponKind::Prism,
+                WeaponKind::Lens,
+                WeaponKind::Bead,
             ],
+            pickup_spots: &[(330.0, 262.0), (118.0, 322.0), (420.0, 398.0)],
             drops: vec![
                 (DropKind::Pad, 74.0, 400.0),
                 (DropKind::Medkit, 306.0, 400.0),
@@ -1255,10 +1608,15 @@ fn room_def(index: usize) -> RoomDef {
                 EnemyKind::Cleaner,
                 EnemyKind::Drone,
             ],
-            pickups: vec![
-                (WeaponKind::Siege, 168.0, 314.0),
-                (WeaponKind::Beacon, 300.0, 398.0),
+            weapon_pool: &[
+                WeaponKind::Siege,
+                WeaponKind::Meteor,
+                WeaponKind::Grenade,
+                WeaponKind::Frost,
+                WeaponKind::Triple,
+                WeaponKind::Coil,
             ],
+            pickup_spots: &[(168.0, 314.0), (300.0, 398.0), (450.0, 274.0)],
             drops: vec![
                 (DropKind::Cell, 60.0, 400.0),
                 (DropKind::Meltdown, 236.0, 398.0),
@@ -1279,10 +1637,15 @@ fn room_def(index: usize) -> RoomDef {
                 EnemyKind::Mage,
                 EnemyKind::Cloud,
             ],
-            pickups: vec![
-                (WeaponKind::Edge, 118.0, 322.0),
-                (WeaponKind::Ring, 490.0, 310.0),
+            weapon_pool: &[
+                WeaponKind::Edge,
+                WeaponKind::Tendril,
+                WeaponKind::TwinBlade,
+                WeaponKind::Ring,
+                WeaponKind::Orb,
+                WeaponKind::Arc,
             ],
+            pickup_spots: &[(118.0, 322.0), (490.0, 310.0), (300.0, 286.0)],
             drops: vec![
                 (DropKind::Shard, 130.0, 400.0),
                 (DropKind::Pad, 300.0, 400.0),
@@ -1302,10 +1665,15 @@ fn room_def(index: usize) -> RoomDef {
                 EnemyKind::Cleaner,
                 EnemyKind::Orb,
             ],
-            pickups: vec![
-                (WeaponKind::Orb, 360.0, 272.0),
-                (WeaponKind::Pulse, 150.0, 322.0),
+            weapon_pool: &[
+                WeaponKind::Storm,
+                WeaponKind::Arc,
+                WeaponKind::Coil,
+                WeaponKind::Lance,
+                WeaponKind::Plasma,
+                WeaponKind::Beacon,
             ],
+            pickup_spots: &[(360.0, 272.0), (150.0, 322.0), (430.0, 398.0)],
             drops: vec![
                 (DropKind::Cell, 84.0, 400.0),
                 (DropKind::Card, 250.0, 400.0),
@@ -1325,10 +1693,15 @@ fn room_def(index: usize) -> RoomDef {
                 EnemyKind::Cloud,
                 EnemyKind::Maw,
             ],
-            pickups: vec![
-                (WeaponKind::Scatter, 320.0, 278.0),
-                (WeaponKind::Rail, 490.0, 312.0),
+            weapon_pool: &[
+                WeaponKind::Beacon,
+                WeaponKind::Ray,
+                WeaponKind::Crystal,
+                WeaponKind::Singularity,
+                WeaponKind::Flare,
+                WeaponKind::Neutron,
             ],
+            pickup_spots: &[(320.0, 278.0), (490.0, 312.0), (140.0, 324.0)],
             drops: vec![
                 (DropKind::Pad, 140.0, 400.0),
                 (DropKind::Meltdown, 330.0, 400.0),
@@ -1348,10 +1721,15 @@ fn room_def(index: usize) -> RoomDef {
                 EnemyKind::Orb,
                 EnemyKind::Mage,
             ],
-            pickups: vec![
-                (WeaponKind::Triple, 180.0, 318.0),
-                (WeaponKind::Edge, 400.0, 272.0),
+            weapon_pool: &[
+                WeaponKind::Slug,
+                WeaponKind::Dart,
+                WeaponKind::Shardlet,
+                WeaponKind::Scatter,
+                WeaponKind::Edge,
+                WeaponKind::Trigger,
             ],
+            pickup_spots: &[(180.0, 318.0), (400.0, 272.0), (200.0, 398.0)],
             drops: vec![
                 (DropKind::Shard, 90.0, 400.0),
                 (DropKind::Cell, 300.0, 400.0),
@@ -1564,11 +1942,19 @@ impl Game {
             Vec::new()
         };
         self.pickups = if populate {
-            def.pickups
+            // The room offers a pool of guns and deals three of them out of
+            // it, so the same room never hands out the same set twice.
+            let mut pool: Vec<WeaponKind> = def.weapon_pool.to_vec();
+            for index in (1..pool.len()).rev() {
+                let swap = (self.next_layout_rand() * (index + 1) as f32) as usize % (index + 1);
+                pool.swap(index, swap);
+            }
+            def.pickup_spots
                 .iter()
-                .map(|(kind, x, y)| Pickup {
+                .enumerate()
+                .map(|(i, (x, y))| Pickup {
                     active: true,
-                    kind: *kind,
+                    kind: pool[i % pool.len()],
                     rect: Rect::new(*x, *y, 30.0, 30.0),
                     phase: 0.0,
                 })
@@ -3586,17 +3972,49 @@ mod tests {
     }
 
     #[test]
-    fn every_weapon_has_a_pickup_somewhere() {
+    fn every_weapon_is_in_some_room_pool() {
         let mut found: Vec<WeaponKind> = vec![WeaponKind::Pulse];
         for room in 0..ROOM_COUNT {
-            for (kind, _, _) in room_def(room).pickups {
-                if !found.contains(&kind) {
-                    found.push(kind);
+            for kind in room_def(room).weapon_pool {
+                if !found.contains(kind) {
+                    found.push(*kind);
                 }
             }
         }
         for kind in WeaponKind::ALL {
             assert!(found.contains(&kind), "{} never drops", kind.label());
+        }
+    }
+
+    #[test]
+    fn a_room_deals_out_different_guns_each_time() {
+        // The pool is shuffled on every load, so two visits to the same room
+        // must not hand out the same set of weapons.
+        let mut game = Game::new(SaveData::default());
+        let mut seen: Vec<Vec<WeaponKind>> = Vec::new();
+        for _ in 0..16 {
+            game.preview_room(0);
+            let mut guns: Vec<WeaponKind> = game.pickups.iter().map(|p| p.kind).collect();
+            guns.sort_by_key(|kind| kind.index());
+            if !seen.contains(&guns) {
+                seen.push(guns);
+            }
+        }
+        assert!(
+            seen.len() >= 2,
+            "the street always dealt out the same guns"
+        );
+    }
+
+    #[test]
+    fn every_weapon_has_its_own_silhouette_and_a_known_icon() {
+        let mut styles: Vec<u8> = WeaponKind::ALL.iter().map(|k| k.style()).collect();
+        styles.sort_unstable();
+        styles.dedup();
+        assert_eq!(styles.len(), WeaponKind::ALL.len(), "two guns share a style");
+        for kind in WeaponKind::ALL {
+            assert!(kind.icon() < 10, "{} points at a missing sprite", kind.label());
+            assert!(kind.label().chars().count() <= 5, "{} is too long for the HUD", kind.label());
         }
     }
 
