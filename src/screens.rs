@@ -396,9 +396,13 @@ pub unsafe fn draw_hub(game: &Game) {
         );
     }
 
+    // The camp keeps living behind the hero: six survivors, one per gap.
+    let cx = station_center(game.hub_focus);
+    draw_camp_props(game.time);
+    draw_campers(game.time, cx);
+
     // Hero in front of the selected stall.  Idle animation stops while a
     // terminal is open, so the panel gets the attention.
-    let cx = station_center(game.hub_focus);
     let mut p = game::Player::default();
     p.rect.x = cx - p.rect.w * 0.5;
     p.rect.y = 424.0 - p.rect.h;
@@ -636,6 +640,481 @@ unsafe fn draw_stall_icon(cx: f32, cy: f32, index: usize, c: Color) {
     }
 }
 
+// ------------------------------------------------------------- campers ----
+
+/// Cloth tones for the camp: dull on purpose, but a clear step above the
+/// boards, or a figure at 480p reads as debris.
+const CLOAK_PLUM: Color = Color {
+    r: 0x5e,
+    g: 0x4a,
+    b: 0x8a,
+    a: 255,
+};
+const CLOAK_RUST: Color = Color {
+    r: 0x7c,
+    g: 0x52,
+    b: 0x38,
+    a: 255,
+};
+const CLOAK_TEAL: Color = Color {
+    r: 0x37,
+    g: 0x62,
+    b: 0x6c,
+    a: 255,
+};
+const FACE: Color = Color {
+    r: 0x84,
+    g: 0x60,
+    b: 0x64,
+    a: 255,
+};
+
+/// Same colour, brighter or darker.  Keeps every camper on one hue ramp.
+fn shade(c: Color, k: f32) -> Color {
+    Color {
+        r: (c.r as f32 * k).clamp(0.0, 255.0) as u8,
+        g: (c.g as f32 * k).clamp(0.0, 255.0) as u8,
+        b: (c.b as f32 * k).clamp(0.0, 255.0) as u8,
+        a: c.a,
+    }
+}
+
+/// A limb or a strap: a thick line, which reads as an arm at this size where
+/// a 1 px line only reads as a scratch.
+unsafe fn limb(x0: f32, y0: f32, x1: f32, y1: f32, thick: f32, c: Color) {
+    raylib_sys::DrawLineEx(
+        Vector2 { x: x0, y: y0 },
+        Vector2 { x: x1, y: y1 },
+        thick,
+        c,
+    );
+}
+
+enum Pose {
+    /// 朝火堆伸手取暖。
+    Warm,
+    /// 靠在摊位腿边抽一根。
+    Lean,
+    /// 抱着膝盖缩成一团。
+    Sit,
+    /// 跪在地上修装备。
+    Kneel,
+    /// 抱着枪放哨。
+    Guard,
+    /// 坐在木箱上晃腿。
+    Perch,
+}
+
+struct Camper {
+    x: f32,
+    /// Feet line (or seat line, for `Perch`).
+    y: f32,
+    height: f32,
+    pose: Pose,
+    coat: Color,
+    accent: Color,
+    phase: f32,
+    /// Which way they face while nobody is close.
+    facing: f32,
+}
+
+/// Six survivors in the gaps between the stalls.  They are set dressing: no
+/// prompt, no cursor, no hitbox — the camp is a place, not a menu.
+const CAMPERS: [Camper; 6] = [
+    // 守着罐头火取暖的人。
+    Camper {
+        x: 225.0,
+        y: 426.0,
+        height: 38.0,
+        pose: Pose::Warm,
+        coat: CLOAK_RUST,
+        accent: ORANGE,
+        phase: 0.4,
+        facing: -1.0,
+    },
+    // 靠在地图摊位边上抽烟的老兵。
+    Camper {
+        x: 131.0,
+        y: 424.0,
+        height: 41.0,
+        pose: Pose::Lean,
+        coat: CLOAK_TEAL,
+        accent: ORANGE,
+        phase: 1.9,
+        facing: 1.0,
+    },
+    // 抱着膝盖缩着的孩子。
+    Camper {
+        x: 319.0,
+        y: 426.0,
+        height: 26.0,
+        pose: Pose::Sit,
+        coat: CLOAK_PLUM,
+        accent: CYAN,
+        phase: 3.1,
+        facing: 1.0,
+    },
+    // 跪着修装备的技师。
+    Camper {
+        x: 413.0,
+        y: 426.0,
+        height: 29.0,
+        pose: Pose::Kneel,
+        coat: CLOAK_RUST,
+        accent: YELLOW,
+        phase: 0.9,
+        facing: -1.0,
+    },
+    // 抱着枪值守的护卫。
+    Camper {
+        x: 507.0,
+        y: 424.0,
+        height: 44.0,
+        pose: Pose::Guard,
+        coat: CLOAK_TEAL,
+        accent: CYAN,
+        phase: 2.4,
+        facing: -1.0,
+    },
+    // 坐在右侧木箱上的人。
+    Camper {
+        x: 600.0,
+        y: 404.0,
+        height: 29.0,
+        pose: Pose::Perch,
+        coat: CLOAK_PLUM,
+        accent: MAGENTA,
+        phase: 4.2,
+        facing: -1.0,
+    },
+];
+
+/// Odds and ends that make the six read as residents rather than statues:
+/// a propped rifle, a bundle, an oil can, and litter on the boards.
+unsafe fn draw_camp_props(t: f32) {
+    // 老兵那支靠在地图摊位腿上的枪。
+    limb(124.0, 382.0, 129.0, 424.0, 2.0, tint(GRID, 250));
+    fill_rect(122.0, 380.0, 4.0, 3.0, tint(MUTED, 225));
+    fill_rect(126.0, 388.0, 2.0, 4.0, tint(GRID, 240));
+
+    // 孩子脚边的行李包。
+    fill_rect(331.0, 418.0, 9.0, 6.0, tint(PANEL, 252));
+    fill_rect(331.0, 418.0, 9.0, 1.0, tint(MUTED, 150));
+    outline_rect(331.0, 418.0, 9.0, 6.0, tint(GRID, 235));
+    fill_rect(333.0, 416.0, 5.0, 2.0, tint(GRID, 240));
+
+    // 技师的油壶。
+    let glug = 0.8 + ((t * 1.4).sin() * 0.5 + 0.5) * 0.2;
+    fill_circle(397.0, 422.0, 5.0, tint(YELLOW, (14.0 * glug) as u8));
+    fill_rect(394.0, 417.0, 6.0, 7.0, tint(PANEL, 250));
+    fill_rect(394.0, 417.0, 6.0, 1.0, tint(YELLOW, 110));
+    fill_rect(397.0, 414.0, 1.0, 3.0, tint(GRID, 240));
+
+    // 地上的碎纸与纸板：营地有人住过的痕迹。
+    for (x, y, w, c) in [
+        (86.0, 438.0, 5.0, GRID),
+        (152.0, 441.0, 3.0, MUTED),
+        (268.0, 437.0, 6.0, GRID),
+        (352.0, 442.0, 4.0, MUTED),
+        (446.0, 438.0, 5.0, GRID),
+        (556.0, 441.0, 3.0, MUTED),
+    ] {
+        fill_rect(x, y, w, 1.0, tint(c, 90));
+    }
+}
+
+unsafe fn draw_campers(time: f32, hero_x: f32) {
+    for c in CAMPERS.iter() {
+        let gap = hero_x - c.x;
+        let facing = if gap.abs() < 74.0 && gap.abs() > 2.0 {
+            gap.signum()
+        } else {
+            c.facing
+        };
+        draw_camper(c, time, facing);
+    }
+}
+
+/// Standing body shared by the upright poses: boots, legs, a coat with a lit
+/// edge and a centre fold, plus shoulder plates.  Arms are the pose's job.
+struct Frame {
+    head_cy: f32,
+    hr: f32,
+    shoulder: f32,
+    hip: f32,
+    w: f32,
+}
+
+unsafe fn camper_stand(x: f32, y: f32, h: f32, coat: Color) -> Frame {
+    let w = (h * 0.30).max(9.0);
+    let hr = (h * 0.15).max(4.0);
+    let head_cy = y - h + hr;
+    let shoulder = head_cy + hr * 0.9;
+    let hip = y - h * 0.45;
+    let dark = shade(coat, 0.62);
+
+    // Boots first: they sit a touch wider than the legs.
+    fill_rect(x - w * 0.56, y - 3.0, 6.0, 3.0, tint(DARK, 250));
+    fill_rect(x + w * 0.56 - 6.0, y - 3.0, 6.0, 3.0, tint(DARK, 250));
+    limb(x - w * 0.34, hip, x - w * 0.34, y - 2.0, 3.5, dark);
+    limb(x + w * 0.34, hip, x + w * 0.34, y - 2.0, 3.5, dark);
+
+    // Coat: straight, lit on one edge, shaded on the other, fold down the middle.
+    fill_rect(x - w * 0.5, shoulder, w, hip - shoulder + 3.0, coat);
+    fill_rect(x - w * 0.5, shoulder, 1.0, hip - shoulder + 3.0, shade(coat, 1.4));
+    fill_rect(x + w * 0.5 - 1.0, shoulder, 1.0, hip - shoulder + 3.0, shade(coat, 0.45));
+    fill_rect(x - 0.5, shoulder + 2.0, 1.0, hip - shoulder, shade(coat, 0.7));
+    fill_rect(x - w * 0.5, hip - 2.0, w, 2.0, shade(coat, 0.4));
+    // Shoulder seams: 2 px, or they read as a pack strapped to the back.
+    fill_rect(x - w * 0.58, shoulder, w * 0.16, 2.0, shade(coat, 1.25));
+    fill_rect(x + w * 0.42, shoulder, w * 0.16, 2.0, shade(coat, 1.25));
+
+    Frame {
+        head_cy,
+        hr,
+        shoulder,
+        hip,
+        w,
+    }
+}
+
+/// Hooded head: dark cowl, a sliver of face turned toward `facing`, and one
+/// accent-coloured light where the eyes would be.
+unsafe fn camper_head(x: f32, cy: f32, r: f32, coat: Color, accent: Color, facing: f32, eye: u8) {
+    fill_circle(x, cy + 0.5, r, shade(coat, 0.45));
+    fill_circle(x, cy - 0.6, r - 1.0, shade(coat, 1.05));
+    fill_rect(x - r * 0.45, cy - r + 0.5, r * 0.9, 1.0, tint(accent, 75));
+    let fx = x + facing * r * 0.5;
+    fill_rect(fx - 1.5, cy - 1.5, 3.0, 4.0, tint(FACE, 235));
+    fill_rect(fx - 1.0, cy - 1.0, 2.0, 1.0, tint(accent, eye));
+    fill_rect(fx - 1.5, cy + 2.0, 3.0, 1.0, tint(DARK, 150));
+}
+
+/// Contact shadow, a strip of light at the boots, and the haze of the string
+/// lights, so a figure sits on the boards instead of floating over them.
+unsafe fn camper_ground(x: f32, y: f32, h: f32, accent: Color) {
+    raylib_sys::DrawEllipse(
+        x as i32,
+        (y + 1.0) as i32,
+        (h * 0.30).max(5.0),
+        2.5,
+        tint(DARK, 215),
+    );
+    fill_rect(x - h * 0.17, y, h * 0.34, 1.0, tint(accent, 55));
+    fill_circle(x, y - h * 0.42, h * 0.78, tint(accent, 7));
+    fill_circle(x, y - h * 0.42, h * 0.54, tint(accent, 9));
+    fill_circle(x, y - h * 0.42, h * 0.32, tint(accent, 11));
+}
+
+/// Smoke or steam: three dots drifting up and fading out.
+unsafe fn wisp(x: f32, y: f32, t: f32, phase: f32, c: Color) {
+    for k in 0..3 {
+        let f = (t * 0.7 + phase * 0.3 + k as f32 * 0.34) % 1.0;
+        let py = y - f * 15.0;
+        let px = x + (t * 1.3 + k as f32 * 2.0 + phase).sin() * (1.0 + f * 2.0);
+        let a = ((1.0 - f) * 90.0) as u8;
+        fill_circle(px, py, 1.0 + f * 1.2, tint(c, a));
+    }
+}
+
+unsafe fn draw_camper(c: &Camper, t: f32, facing: f32) {
+    let bob = ((t * 1.6 + c.phase).sin() * 0.9).round();
+    let sway = ((t * 0.55 + c.phase * 1.7).sin() * 0.6).round();
+    let x = c.x + sway;
+    let y = c.y + bob;
+    let h = c.height;
+    let coat = c.coat;
+    let accent = c.accent;
+    let dark = shade(coat, 0.62);
+
+    camper_ground(x, y, h, accent);
+
+    match c.pose {
+        Pose::Warm => {
+            let f = camper_stand(x, y, h, coat);
+            let (w, shoulder, hip) = (f.w, f.shoulder, f.hip);
+
+            // Hunched over a can fire: both arms leave the shoulder from
+            // outside the coat, or they dissolve into the torso at this size.
+            let fire_x = x + facing * 9.0;
+            let hand_y = y - h * 0.30;
+            limb(x + facing * w * 0.52, shoulder + 1.0, fire_x - facing * 1.0, hand_y, 3.0, shade(coat, 0.7));
+            limb(x - facing * w * 0.52, shoulder + 4.0, fire_x + facing * 2.0, hand_y + 1.0, 3.0, shade(coat, 0.55));
+            fill_circle(fire_x - facing * 1.0, hand_y, 2.5, tint(FACE, 225));
+            fill_circle(fire_x + facing * 2.0, hand_y + 1.0, 2.5, tint(FACE, 200));
+
+            // The fire itself: a punched can, three tongues of flame.
+            fill_circle(fire_x, y - 6.0, 18.0, tint(ORANGE, 12));
+            fill_circle(fire_x, y - 6.0, 9.0, tint(ORANGE, 22));
+            fill_rect(fire_x - 4.0, y - 5.0, 9.0, 5.0, tint(DARK, 245));
+            fill_rect(fire_x - 4.0, y - 5.0, 9.0, 1.0, tint(GRID, 205));
+            for k in 0..3 {
+                let fh = 5.0 + hash01((t * 7.0) as u32 * 5 + k) * 7.0;
+                let fx = fire_x - 3.0 + k as f32 * 3.0;
+                raylib_sys::DrawTriangle(
+                    Vector2 { x: fx, y: y - 5.0 - fh },
+                    Vector2 { x: fx - 2.0, y: y - 4.0 },
+                    Vector2 { x: fx + 2.0, y: y - 4.0 },
+                    tint(if k % 2 == 0 { ORANGE } else { YELLOW }, 205),
+                );
+            }
+            // Light comes from below: the hem and the boots catch it.
+            fill_rect(x - w * 0.5, hip, w, 1.0, tint(ORANGE, 120));
+            fill_rect(x - w * 0.56, y - 3.0, 6.0, 1.0, tint(ORANGE, 90));
+            wisp(fire_x, y - 12.0, t, c.phase, tint(ORANGE, 45));
+
+            camper_head(x, f.head_cy + 1.0, f.hr, coat, accent, facing, 220);
+            // Knitted beanie: narrower than the hood, plus a bobble.
+            fill_rect(x - f.hr * 0.7, f.head_cy - f.hr + 1.0, f.hr * 1.4, 2.0, shade(coat, 1.25));
+            fill_rect(x, f.head_cy - f.hr - 0.5, 1.0, 1.0, tint(accent, 170));
+        }
+        Pose::Lean => {
+            let f = camper_stand(x, y, h, coat);
+            let (w, hr, shoulder, hip) = (f.w, f.hr, f.shoulder, f.hip);
+
+            // One boot crossed over the other, front leg angled out.
+            limb(x - facing * 1.0, hip, x + facing * 6.0, y - 2.0, 3.5, dark);
+            fill_rect(x + facing * 6.0 - 2.0, y - 3.0, 6.0, 3.0, tint(DARK, 250));
+
+            // Near arm braced on the stall leg, far arm up at the mouth.
+            let brace = x + facing * (w * 0.5 + 7.0);
+            limb(x + facing * w * 0.46, shoulder + 2.0, brace, y - h * 0.44, 3.0, shade(coat, 0.92));
+            fill_rect(brace - 1.0, y - h * 0.44, 3.0, 3.0, tint(FACE, 225));
+            limb(
+                x - facing * w * 0.4,
+                shoulder + 5.0,
+                x + facing * (hr * 0.8),
+                f.head_cy + 2.0,
+                3.0,
+                shade(coat, 1.1),
+            );
+
+            camper_head(x, f.head_cy, hr, coat, accent, facing, 205);
+            // Respirator canister on the cheek.
+            fill_rect(
+                x - facing * (hr * 0.7) - 1.0,
+                f.head_cy + hr * 0.4,
+                2.0,
+                3.0,
+                tint(GRID, 245),
+            );
+
+            // Cigarette: ember, glow, smoke.
+            let mx = x + facing * (hr + 3.0);
+            let my = f.head_cy + 1.0;
+            limb(mx, my, mx + facing * 4.0, my - 1.0, 1.0, tint(MUTED, 235));
+            let flick = 160.0 + hash01((t * 9.0) as u32 * 3 + 1) * 90.0;
+            fill_rect(mx + facing * 4.0, my - 1.5, 1.0, 1.0, tint(ORANGE, flick as u8));
+            fill_circle(mx + facing * 4.0, my - 1.0, 3.0, tint(ORANGE, 24));
+            wisp(mx + facing * 5.0, my - 2.0, t, c.phase, tint(MUTED, 55));
+        }
+        Pose::Sit => {
+            // A folded blanket to sit on, edged in the shelter's accent.
+            fill_rect(x - 8.0, y - 2.0, 16.0, 3.0, shade(coat, 0.72));
+            fill_rect(x - 8.0, y - 2.0, 16.0, 1.0, tint(accent, 65));
+
+            // Knees up, shins down to the boards, arms around them.
+            let knee_x = x + facing * 8.0;
+            let knee_y = y - 11.0;
+            limb(x, y - 5.0, knee_x, knee_y, 4.0, shade(coat, 0.8));
+            limb(knee_x, knee_y, knee_x + facing * 1.0, y - 1.0, 4.0, shade(coat, 0.65));
+            fill_circle(knee_x, knee_y, 2.0, shade(coat, 1.0));
+            // Torso hunched over the knees.
+            fill_rect(x - 5.0, y - 17.0, 10.0, 12.0, coat);
+            fill_rect(x - 5.0, y - 17.0, 10.0, 1.0, shade(coat, 1.45));
+            limb(x - facing * 4.0, y - 16.0, knee_x - facing * 1.0, knee_y - 1.0, 3.0, shade(coat, 1.05));
+            fill_rect(knee_x - 2.0, knee_y - 1.0, 3.0, 3.0, tint(FACE, 220));
+
+            camper_head(x - facing * 0.5, y - h + 5.0, 4.8, coat, accent, facing, 230);
+            // Something small and soft held against the chest.
+            fill_rect(x + facing * 6.0 - 1.5, y - 14.0, 3.0, 4.0, tint(MUTED, 195));
+            fill_circle(x + facing * 6.0, y - 14.5, 1.5, tint(MUTED, 220));
+        }
+        Pose::Kneel => {
+            // Crouched over the work: back leg folded under, front knee up.
+            limb(x - facing * 2.0, y - 7.0, x - facing * 10.0, y - 2.0, 4.0, shade(coat, 0.55));
+            let knee_x = x + facing * 7.0;
+            limb(x, y - 7.0, knee_x, y - 12.0, 4.0, shade(coat, 0.85));
+            limb(knee_x, y - 12.0, knee_x + facing * 1.0, y - 1.0, 4.0, shade(coat, 0.68));
+            // Torso leaning into the job.
+            fill_rect(x - 6.0, y - 21.0, 12.0, 14.0, coat);
+            fill_rect(x - 6.0, y - 21.0, 12.0, 1.0, shade(coat, 1.45));
+            fill_rect(x - 6.0, y - 9.0, 12.0, 2.0, shade(coat, 0.45));
+            // Both hands down at the work, sparks off the tool.
+            limb(x + facing * 4.0, y - 18.0, x + facing * 9.0, y - 8.0, 3.0, shade(coat, 1.15));
+            limb(x - facing * 3.0, y - 17.0, x + facing * 4.0, y - 7.0, 3.0, shade(coat, 0.95));
+            fill_rect(x + facing * 8.0, y - 9.0, 3.0, 3.0, tint(FACE, 220));
+
+            camper_head(x, y - 24.0, 5.0, coat, accent, facing, 235);
+            // Goggles pushed up on the brow.
+            fill_rect(x - 5.0, y - 26.0, 10.0, 2.0, tint(GRID, 250));
+            fill_rect(x - 4.0, y - 26.0, 3.0, 1.0, tint(accent, 220));
+
+            // Toolbox and the sparks coming off the repair.
+            let bx = x - facing * 13.0;
+            fill_rect(bx - 5.0, y - 6.0, 11.0, 6.0, tint(PANEL, 252));
+            fill_rect(bx - 5.0, y - 6.0, 11.0, 1.0, tint(accent, 120));
+            outline_rect(bx - 5.0, y - 6.0, 11.0, 6.0, tint(GRID, 240));
+            fill_rect(bx - 2.0, y - 8.0, 4.0, 2.0, tint(MUTED, 210));
+            for k in 0..2 {
+                if hash01((t * 13.0) as u32 * 5 + k) > 0.45 {
+                    let sx = bx + (k as f32 - 0.5) * 7.0;
+                    limb(sx, y - 2.0, sx + 3.0, y - 8.0, 1.0, tint(YELLOW, 215));
+                    fill_circle(sx, y - 2.0, 1.0, tint(YELLOW, 190));
+                }
+            }
+        }
+        Pose::Guard => {
+            let f = camper_stand(x, y, h, coat);
+            let (w, shoulder, hip) = (f.w, f.shoulder, f.hip);
+
+            // Weapon strap across the chest.
+            limb(x - w * 0.44, shoulder + 1.0, x + w * 0.44, hip - 4.0, 2.0, shade(coat, 0.4));
+
+            camper_head(x, f.head_cy, f.hr, coat, accent, facing, 240);
+            // Helmet: a lit brim and an antenna.
+            fill_rect(x - f.hr - 1.5, f.head_cy - 2.5, (f.hr + 1.5) * 2.0, 3.0, shade(coat, 1.3));
+            fill_rect(x - f.hr, f.head_cy - 3.0, f.hr * 2.0, 1.0, tint(accent, 160));
+            fill_rect(x + 2.0, f.head_cy - f.hr - 4.0, 1.0, 4.0, tint(GRID, 240));
+            let blink = 120.0 + hash01((t * 3.0) as u32 * 11) * 100.0;
+            fill_rect(x + 2.0, f.head_cy - f.hr - 5.0, 1.0, 1.0, tint(RED, blink as u8));
+
+            // Rifle held across the body, barrel up.
+            let gx = x + facing * 9.0;
+            limb(x - facing * 6.0, y - 5.0, gx, y - h * 0.76, 2.5, tint(GRID, 250));
+            fill_rect(gx - 1.0, y - h * 0.76 - 2.0, 2.0, 2.0, tint(MUTED, 235));
+            limb(x - facing * 6.0, y - 5.0, x - facing * 9.0, y - 2.0, 2.5, shade(coat, 0.6));
+            // Both hands on the weapon.
+            fill_rect(x + facing * 4.0, y - 19.0, 3.0, 3.0, tint(FACE, 230));
+            fill_rect(x - facing * 4.0, y - 12.0, 3.0, 3.0, tint(FACE, 210));
+
+            // Visor sweep: a slow bar of light across the helmet.
+            let sweep = ((t * 0.5 + c.phase).sin() * 0.5 + 0.5) * (f.hr * 2.0);
+            fill_rect(x - f.hr + sweep, f.head_cy - 1.5, 2.0, 1.0, tint(accent, 255));
+        }
+        Pose::Perch => {
+            let swing = ((t * 1.7 + c.phase).sin() * 1.0).round();
+            // Legs hanging off the crate, swinging out of step.
+            limb(x - 3.5, y, x - 4.0, y + 9.0 + swing, 3.5, dark);
+            limb(x + 3.5, y, x + 4.0, y + 9.0 - swing, 3.5, shade(coat, 0.52));
+            fill_rect(x - 6.5, y + 9.0 + swing, 6.0, 3.0, tint(DARK, 250));
+            fill_rect(x + 1.0, y + 9.0 - swing, 6.0, 3.0, tint(DARK, 250));
+            // Torso wrapped in a blanket, one arm out with a mug.
+            fill_rect(x - 6.0, y - 17.0, 12.0, 17.0, coat);
+            fill_rect(x - 7.5, y - 18.0, 15.0, 4.0, shade(coat, 1.28));
+            fill_rect(x - 7.5, y - 18.0, 15.0, 1.0, tint(accent, 110));
+            fill_rect(x - 6.0, y - 17.0, 12.0, 1.0, shade(coat, 0.48));
+            fill_rect(x - 6.0, y - 3.0, 12.0, 2.0, shade(coat, 0.45));
+            camper_head(x, y - 21.0, 4.8, coat, accent, facing, 210);
+            // Tin mug and its steam.
+            let mx = x + facing * 8.0;
+            limb(x + facing * 5.0, y - 13.0, mx, y - 9.0, 3.0, shade(coat, 0.9));
+            fill_rect(mx - 1.5, y - 9.0, 3.0, 3.0, tint(PANEL, 252));
+            fill_rect(mx - 1.5, y - 9.0, 3.0, 1.0, tint(accent, 160));
+            wisp(mx, y - 11.0, t, c.phase, tint(TEXT, 65));
+        }
+    }
+}
 unsafe fn draw_hub_top(game: &Game) {
     fill_rect(0.0, 0.0, 640.0, 52.0, tint(DARK, 232));
     fill_rect(0.0, 52.0, 640.0, 1.0, tint(CYAN, 110));

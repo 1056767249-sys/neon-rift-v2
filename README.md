@@ -12,6 +12,11 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   each one opens a terminal panel over the camp instead of pushing a menu onto a list.  The hub is
   where a run is armed: the map board shows the seven slots, the forks, the boss and the supplies
   waiting for you, and its button walks you through the rift.
+- The camp is inhabited, not just furnished.  Six survivors stand in the gaps between the stalls —
+  a man hunched over a tin-can fire, a veteran propped against a post with a cigarette, a child on a
+  folded blanket, a mechanic on his knees with a toolbox, a guard with a rifle and a visor that
+  sweeps, someone perched on a crate with a mug.  They breathe on their own phase, turn their heads
+  as the hero walks past, and can never be opened: they are scenery, and that is the point.
 - Seven character sheets, all usable from the roster terminal, each animated from its own pose track.
   The pick is saved with the profile, so the shelter, the title and the run all show the same hero.
 - Sixty-three named rooms: seven painted themes crossed with nine platform skeletons (单层台地,

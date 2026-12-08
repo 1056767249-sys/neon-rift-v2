@@ -1774,6 +1774,12 @@ fn main() {
             }
             "station" | "hub" => {
                 demo_shelter(&mut game);
+                // station [seconds]: hold the camp at a given clock, so the
+                // idle loops of the six residents can be checked frame by frame.
+                game.time = args
+                    .get(3)
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(0.0);
                 game.toast.clear();
                 game.toast_timer = 0.0;
                 game.scene = Scene::Station;
