@@ -43,7 +43,9 @@ checksums = []
 for path in paths:
     with path.open("rb") as source:
         digest = hashlib.file_digest(source, "sha256").hexdigest()
-    checksums.append(f"{digest} {path.relative_to(app).as_posix()}\n")
+    # 两个空格：串口格式是 sha256sum 的 `hash␠␠path`。安装器按第一处连续
+    # 两个空格切分，只写一个会被判成 bad CHECKSUMS line，包整份作废。
+    checksums.append(f"{digest}  {path.relative_to(app).as_posix()}\n")
 checksum_path.write_text("".join(checksums), encoding="utf-8", newline="\n")
 
 with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED, allowZip64=False) as archive:

@@ -145,6 +145,17 @@ bash scripts/package.sh
 
 The driver expands the linker response file rustc writes and injects `-target aarch64-linux-gnu`; on Linux cc-rs supplies both to the sh wrapper. `make-raylib-stub.py` covers the other host-only piece: runtime 1's `libraylib.so.600` lives on the card or in a Bazel build, so the script emits an empty shared object that carries that SONAME. It is never shipped and never called — the device resolves the real library at launch.
 
+### Install without a network
+
+A Gizlet OS card carries `card-install` in its boot partition's `features`, which means the data partition can be written from the desktop. Pull the card, put it in a card reader, and:
+
+```sh
+python scripts/card-install.py --disk 2 --list   # list partitions first
+python scripts/card-install.py --disk 2          # then install
+```
+
+It unmounts the FAT boot volume, takes partition 3's offset, and drives [gizlet-card](https://github.com/gizlet/card-tool) through `check`, `install` and `close` — the same libext2fs path the desktop Launcher uses. Put the card back and the handheld's own startup service finishes the install. `GIZLET_CARD` points at the binary if it is not in `../tools/`.
+
 On Windows with MinGW, `raylib-sys` needs `libclang.dll` and the MinGW headers. This project's local verification used a NuGet `libclang.runtime.win-x64` DLL and these variables, with `MINGW` pointing at the MinGW root:
 
 ```sh
