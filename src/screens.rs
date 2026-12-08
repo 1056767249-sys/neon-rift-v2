@@ -943,6 +943,11 @@ unsafe fn panel_map(game: &Game, x: f32, y: f32, w: f32) {
 }
 
 unsafe fn panel_roster(game: &Game, x: f32, y: f32, w: f32) {
+    let spec = game::hero_spec(game.hero);
+    let (ar, ag, ab) = spec.accent;
+    let accent = Color { r: ar, g: ag, b: ab, a: 255 };
+    let open = game.hero_unlocked(game.hero);
+
     // Preview: the actual character sheet, so the pick is not a text claim.
     let card_x = x + 22.0;
     let card_y = y + 76.0;
@@ -950,13 +955,13 @@ unsafe fn panel_roster(game: &Game, x: f32, y: f32, w: f32) {
     let card_h = 150.0;
     widgets::slab(card_x, card_y, card_w, card_h, tint(DARK, 160));
     widgets::outline_slab(card_x, card_y, card_w, card_h, tint(GRID, 205));
-    fill_rect(card_x, card_y, card_w - widgets::CUT, 2.0, tint(CYAN, 150));
+    fill_rect(card_x, card_y, card_w - widgets::CUT, 2.0, tint(accent, 150));
 
     let stage = card_x + card_w * 0.5;
     let floor = card_y + card_h - 22.0;
-    fill_circle(stage, floor, 42.0, tint(CYAN, 16));
-    fill_circle(stage, floor, 26.0, tint(CYAN, 22));
-    fill_rect(stage - 62.0, floor, 124.0, 2.0, tint(CYAN, 80));
+    fill_circle(stage, floor, 42.0, tint(accent, 16));
+    fill_circle(stage, floor, 26.0, tint(accent, 22));
+    fill_rect(stage - 62.0, floor, 124.0, 2.0, tint(accent, 80));
     let mut p = game::Player::default();
     p.rect.x = stage - p.rect.w * 0.5;
     p.rect.y = floor - p.rect.h;
@@ -964,35 +969,104 @@ unsafe fn panel_roster(game: &Game, x: f32, y: f32, w: f32) {
     p.on_ground = true;
     p.anim = game.time * 1.2;
     draw_player(&p, game.hero);
+    // A locked body is drawn through its own silhouette, so the roster reads
+    // as "not yet mine" without hiding what the character looks like.
+    if !open {
+        fill_rect(card_x + 2.0, card_y + 2.0, card_w - 4.0, card_h - 30.0, tint(DARK, 130));
+    }
 
-    text_centered(HERO_NAMES[game.hero], stage, (card_y + 10.0) as i32, 12, CYAN);
+    text_centered(HERO_NAMES[game.hero], stage, (card_y + 10.0) as i32, 12, accent);
     text_centered(
-        &format!("CH-{:03}", game.hero + 1),
+        &format!("CH-{:03} · {}", game.hero + 1, spec.role),
         stage,
         (card_y + card_h + 6.0) as i32,
         12,
-        tint(MUTED, 180),
+        tint(MUTED, 200),
     );
 
-    // Stats are the run's real numbers, upgrading included.
-    let stats = [
-        ("生命上限", format!("{}", game.player.max_hp)),
-        ("伤害", format!("{}", game.player.damage)),
-        ("闪避冷却", format!("{:.2}s", game.player.dash_cd_max)),
-        ("护盾", format!("{}", game.player.shield_cap)),
-    ];
-    let sx = card_x + card_w + 22.0;
+    // The right column is the character: passive, skill, price, and the four
+    // numbers the run would actually start with.
+    let sx = card_x + card_w + 20.0;
     let sw = x + w - 22.0 - sx;
-    for (i, (label, value)) in stats.iter().enumerate() {
-        widgets::stat_row(sx, y + 84.0 + i as f32 * 34.0, sw, label, value, TEXT);
-    }
+    text("被动", sx as i32, (y + 78.0) as i32, 12, tint(MUTED, 200));
     text(
-        "体型只影响外观，属性来自天赋与补给",
-        sx as i32,
-        (y + 232.0) as i32,
+        spec.passive,
+        (sx + 46.0) as i32,
+        (y + 78.0) as i32,
         12,
-        tint(MUTED, 175),
+        accent,
     );
+    text(spec.passive_desc, sx as i32, (y + 94.0) as i32, 12, tint(TEXT, 225));
+
+    text("技能", sx as i32, (y + 116.0) as i32, 12, tint(MUTED, 200));
+    text(
+        spec.skill,
+        (sx + 46.0) as i32,
+        (y + 116.0) as i32,
+        12,
+        accent,
+    );
+    widgets::text_right(
+        &format!("{:.0}s", spec.cd),
+        sx + sw,
+        y + 116.0,
+        12,
+        tint(MUTED, 215),
+    );
+    text(spec.skill_desc, sx as i32, (y + 132.0) as i32, 12, tint(TEXT, 225));
+
+    // Four numbers, in two columns, read off a real run build rather than the
+    // hero's row: permanents and base cells are already in them.
+    let preview = game.hero_preview(game.hero);
+    let stats = [
+        ("生命", format!("{}", preview.max_hp)),
+        ("护盾", format!("{}", preview.shield_cap)),
+        ("移速", format!("{:.0}%", spec.speed * 100.0)),
+        ("伤害", format!("{}", preview.damage + spec.power)),
+    ];
+    for (i, (label, value)) in stats.iter().enumerate() {
+        let col = sw * 0.5;
+        let cx = sx + (i % 2) as f32 * col;
+        let cy = y + 156.0 + (i / 2) as f32 * 24.0;
+        text(label, cx as i32, cy as i32, 12, tint(MUTED, 205));
+        widgets::text_right(value, cx + col - 22.0, cy, 12, tint(TEXT, 235));
+    }
+
+    fill_rect(sx, y + 204.0, sw, 1.0, tint(GRID, 190));
+    if open {
+        text(
+            if game.hero == game.save.hero {
+                "当前出战"
+            } else {
+                "A 选为出战"
+            },
+            sx as i32,
+            (y + 212.0) as i32,
+            12,
+            if game.hero == game.save.hero {
+                GREEN
+            } else {
+                tint(YELLOW, 230)
+            },
+        );
+    } else {
+        let cost = spec.unlock;
+        let afford = game.save.echoes >= cost;
+        text(
+            &format!("A 解锁 · {} 残响", cost),
+            sx as i32,
+            (y + 212.0) as i32,
+            12,
+            if afford { YELLOW } else { tint(RED, 220) },
+        );
+        widgets::text_right(
+            &format!("持有 {}", game.save.echoes),
+            sx + sw,
+            y + 212.0,
+            12,
+            if afford { tint(GREEN, 230) } else { tint(MUTED, 200) },
+        );
+    }
 
     // Seven name chips along the bottom.
     let chip_w = 64.0;
@@ -1001,12 +1075,15 @@ unsafe fn panel_roster(game: &Game, x: f32, y: f32, w: f32) {
     let first = x + (w - row_w) * 0.5;
     for (i, name) in HERO_NAMES.iter().enumerate() {
         let bx = first + i as f32 * (chip_w + chip_gap);
-        let by = y + 312.0;
+        let by = y + 300.0;
         let on = i == game.hero;
+        let unlocked = game.hero_unlocked(i);
+        let (cr, cg, cb) = game::hero_spec(i).accent;
+        let chip_accent = Color { r: cr, g: cg, b: cb, a: 255 };
         if on {
-            widgets::slab(bx, by, chip_w, 26.0, tint(CYAN, 32));
-            widgets::outline_slab(bx, by, chip_w, 26.0, CYAN);
-            fill_rect(bx, by, chip_w - widgets::CUT, 2.0, CYAN);
+            widgets::slab(bx, by, chip_w, 26.0, tint(chip_accent, 32));
+            widgets::outline_slab(bx, by, chip_w, 26.0, chip_accent);
+            fill_rect(bx, by, chip_w - widgets::CUT, 2.0, chip_accent);
         } else {
             widgets::slab(bx, by, chip_w, 26.0, tint(DARK, 160));
             widgets::outline_slab(bx, by, chip_w, 26.0, tint(GRID, 200));
@@ -1016,8 +1093,19 @@ unsafe fn panel_roster(game: &Game, x: f32, y: f32, w: f32) {
             bx + chip_w * 0.5,
             (by + 7.0) as i32,
             12,
-            if on { YELLOW } else { tint(TEXT, 205) },
+            if on {
+                YELLOW
+            } else if unlocked {
+                tint(TEXT, 205)
+            } else {
+                tint(MUTED, 155)
+            },
         );
+        // A locked chip carries a red pip: the roster has to show the size of
+        // the drawer without a second screen.
+        if !unlocked {
+            fill_rect(bx + 3.0, by + 3.0, 4.0, 4.0, tint(RED, 220));
+        }
     }
 }
 

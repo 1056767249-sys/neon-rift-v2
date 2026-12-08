@@ -26,8 +26,23 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   light — so a vendor reads as the same art as the hero standing across from them.  Each one idles while the hero is elsewhere, and bows once — hand to
   chest, weight forward, head down — when the hero walks up to their counter, then settles back into
   the idle loop; the footer names who you are talking to.
-- Seven character sheets, all usable from the roster terminal, each animated from its own pose track.
-  The pick is saved with the profile, so the shelter, the title and the run all show the same hero.
+- Seven characters, each with its own pose track, own passive and own X button.  The roster terminal
+  shows the passive, the skill, the cooldown and the four numbers the run would start with, so a
+  character can be judged before it is bought:
+
+  | Hero | Role | Passive | Skill (cooldown) |
+  |---|---|---|---|
+  | 凛 | 均衡 | 制式武装 — +1 gun damage | 电磁脉冲弹 18 s: clears the nearby barrage, stuns bodies inside 120 px |
+  | 苔原 | 资源 | 数据掠夺 — +40% coins, +30% drop luck | 碎片虹吸 22 s: pulls every loose coin and gun to the boots, 4 s sprint |
+  | 缄默 | 隐匿 | 数字虚化 — one killing blow per run becomes a shadow | 幽灵潜行 20 s: 3 s invisible and untouchable, +50% damage while it lasts |
+  | 锤骨 | 重装 | 义体重甲 — +4 shield cap, −1 damage taken, −12% speed | 壁垒冲击 25 s: a 240 px shoulder charge, invulnerable, shoves the lane clear |
+  | 紫萝 | 增幅 | 裂隙共鸣 — +1 damage per 8 points of build | 畸变爆发 24 s: 8 s of +50% damage and +40% fire rate, then −1 max health |
+  | 赤鸦 | 猎杀 | 轮回记忆 — +1 damage per 8 kills in the room, reset at the door | 亡者回响 21 s: one wave across the whole room, 3 damage a body |
+  | 夜刃 | 双轨 | 二元共存 — −2 max health, +5 shield cap, −28% dash cooldown | 裂隙折跃 16 s: 180 px blink through fire, then 4 s of +30% damage |
+
+  Two are open from the first boot; the other five are bought at the roster terminal for 90 to 240
+  echoes, which is what a run's payout is for after the first clear.  The pick is saved with the
+  profile, so the shelter, the title and the run all show the same hero.
 - Sixty-three named rooms: seven painted themes crossed with nine platform skeletons (单层台地,
   双层回廊, 阶梯井, 断口坑, 双塔台, 长桥, 高层天棚, 三段台, 环巢).  Each backdrop is pixelised onto
   the same 3x3 grid as the actors.  A variant keeps its theme's weather, material, bestiary and

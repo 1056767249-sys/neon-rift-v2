@@ -127,7 +127,7 @@ impl Panel {
         match self {
             Panel::None => "",
             Panel::Map => "二段路线 · 七格 · 三次分叉",
-            Panel::Roster => "选择本轮的涂装与体型",
+            Panel::Roster => "七人七套被动与技能",
             Panel::Talents => "残响换来的永久强化",
             Panel::Market => "只对下一轮生效",
             Panel::Save => "自动保存在每次结算后",
@@ -2707,14 +2707,233 @@ impl Default for Player {
 }
 
 impl Player {
-    fn from_save(save: &SaveData) -> Self {
+    /// Build the run's hero.  The three permanent upgrades land first, then the
+    /// character's own row, so a hero's weakness cannot be bought away and a
+    /// hero's strength always reads on the roster card.
+    fn from_save(save: &SaveData, hero: usize) -> Self {
+        let spec = hero_spec(hero);
         let mut p = Player::default();
-        p.max_hp = 5 + save.vitality as i32;
+        p.max_hp = (5 + save.vitality as i32 + spec.hp).max(2);
         p.hp = p.max_hp;
+        p.shield_cap = (6 + spec.shield).max(1);
+        p.shield = (2 + spec.shield).min(p.shield_cap);
         p.damage = 1 + save.damage as i32;
-        p.dash_cd_max = (0.9 * 0.92_f32.powi(save.dash as i32)).max(0.5);
+        p.dash_cd_max = (0.9 * 0.92_f32.powi(save.dash as i32) * spec.dash).max(0.4);
         p
     }
+}
+
+/// What the X button does.  Each hero owns exactly one of these, and the
+/// cooldown that gates it lives in `HeroSpec` — no skill reads a constant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkillKind {
+    /// 电磁脉冲弹: clears the nearby barrage and stuns the bodies inside it.
+    Emp,
+    /// 碎片虹吸: drags every loose coin and drop in, then a short sprint.
+    Siphon,
+    /// 幽灵潜行: goes untouchable and unseen for a few seconds.
+    Cloak,
+    /// 壁垒冲击: a shoulder charge that is invulnerable on the way through.
+    Charge,
+    /// 畸变爆发: doubles the build for eight seconds, then takes a heart.
+    Surge,
+    /// 亡者回响: one damage wave across the whole room.
+    Echo,
+    /// 裂隙折跃: a short blink through fire, then a window of extra damage.
+    Blink,
+}
+
+/// One of the seven.  Everything that makes a hero feel different is in this
+/// row: the passive is a set of named numbers read at their own point of use,
+/// and the skill is one dispatched verb.
+///
+/// The old build put every hero on the same stat block and handed all seven
+/// the same EMP, which is why the roster board used to say "外形只影响外观".
+/// That sentence is gone and so is the design it described.
+pub struct HeroSpec {
+    /// Sheet index, and the key every passive reads to find its owner.
+    pub id: usize,
+    /// 定位, one line, drawn under the name on the roster card.
+    pub role: &'static str,
+    pub passive: &'static str,
+    pub passive_desc: &'static str,
+    pub skill: &'static str,
+    pub skill_desc: &'static str,
+    pub kind: SkillKind,
+    pub cd: f32,
+    /// Echoes needed to open the character.  Zero for the two starters.
+    pub unlock: u32,
+    /// Extra health and shield cells on top of the base five and two.
+    pub hp: i32,
+    pub shield: i32,
+    /// Walk multiplier, applied with the weather and the Sprint boons.
+    pub speed: f32,
+    /// Flat damage on every shot.
+    pub power: i32,
+    /// Damage removed from every hit that lands.
+    pub armor: i32,
+    /// Multiplies the drop roll and the coin purse.
+    pub luck: f32,
+    pub pay: f32,
+    /// Dash cooldown multiplier.
+    pub dash: f32,
+    /// Accent for the roster card, the HUD skill block and the toast.
+    pub accent: (u8, u8, u8),
+}
+
+/// Sheet order, so index 0 is also the CH-001 sprite the game boots into.
+pub static HEROES: [HeroSpec; HERO_COUNT] = [
+    HeroSpec {
+        id: 0,
+        role: "均衡",
+        passive: "制式武装",
+        passive_desc: "枪械基础伤害 +1，射击加成收益更高",
+        skill: "电磁脉冲弹",
+        skill_desc: "清空近身弹幕，震停 120 内的敌人",
+        kind: SkillKind::Emp,
+        cd: 18.0,
+        unlock: 0,
+        hp: 0,
+        shield: 0,
+        speed: 1.0,
+        power: 1,
+        armor: 0,
+        luck: 1.0,
+        pay: 1.0,
+        dash: 1.0,
+        accent: (0, 229, 255),
+    },
+    HeroSpec {
+        id: 1,
+        role: "资源",
+        passive: "数据掠夺",
+        passive_desc: "数据币 +40%，掉落与枪的运气 +30%",
+        skill: "碎片虹吸",
+        skill_desc: "把全场的币与掉落吸到脚下，4 秒提速",
+        kind: SkillKind::Siphon,
+        cd: 22.0,
+        unlock: 0,
+        hp: 0,
+        shield: 1,
+        speed: 1.0,
+        power: 0,
+        armor: 0,
+        luck: 1.3,
+        pay: 1.4,
+        dash: 1.0,
+        accent: (0, 255, 153),
+    },
+    HeroSpec {
+        id: 2,
+        role: "隐匿",
+        passive: "数字虚化",
+        passive_desc: "每局一次：致命伤害化作虚影，原地脱身",
+        skill: "幽灵潜行",
+        skill_desc: "3 秒隐身免伤，结束前一刻伤害翻倍",
+        kind: SkillKind::Cloak,
+        cd: 20.0,
+        unlock: 90,
+        hp: 0,
+        shield: 0,
+        speed: 1.06,
+        power: 0,
+        armor: 0,
+        luck: 1.0,
+        pay: 1.0,
+        dash: 0.88,
+        accent: (255, 92, 220),
+    },
+    HeroSpec {
+        id: 3,
+        role: "重装",
+        passive: "义体重甲",
+        passive_desc: "护盾上限 +4，每次受伤 -1，移速 -12%",
+        skill: "壁垒冲击",
+        skill_desc: "前冲 340，途中无敌并把撞到的敌人推开",
+        kind: SkillKind::Charge,
+        cd: 25.0,
+        unlock: 120,
+        hp: 2,
+        shield: 4,
+        speed: 0.88,
+        power: 1,
+        armor: 1,
+        luck: 1.0,
+        pay: 1.0,
+        dash: 1.0,
+        accent: (255, 156, 48),
+    },
+    HeroSpec {
+        id: 4,
+        role: "增幅",
+        passive: "裂隙共鸣",
+        passive_desc: "每 8 点增幅伤害 +1",
+        skill: "畸变爆发",
+        skill_desc: "8 秒内伤害 +50%、射速 +40%，结束扣 1 点生命上限",
+        kind: SkillKind::Surge,
+        cd: 24.0,
+        unlock: 150,
+        hp: 0,
+        shield: 1,
+        speed: 1.0,
+        power: 0,
+        armor: 0,
+        luck: 1.1,
+        pay: 1.0,
+        dash: 1.0,
+        accent: (168, 120, 255),
+    },
+    HeroSpec {
+        id: 5,
+        role: "猎杀",
+        passive: "轮回记忆",
+        passive_desc: "本房每 8 次击杀伤害 +1，离房清零",
+        skill: "亡者回响",
+        skill_desc: "全屏攻击波，对每个敌人造成 3 点伤害",
+        kind: SkillKind::Echo,
+        cd: 21.0,
+        unlock: 180,
+        hp: 0,
+        shield: 0,
+        speed: 1.0,
+        power: 0,
+        armor: 0,
+        luck: 1.05,
+        pay: 1.1,
+        dash: 1.0,
+        accent: (255, 72, 88),
+    },
+    HeroSpec {
+        id: 6,
+        role: "双轨",
+        passive: "二元共存",
+        passive_desc: "生命上限 -2，护盾上限 +5，冲刺冷却 -28%",
+        skill: "裂隙折跃",
+        skill_desc: "瞬移 180 穿过弹幕，随后 4 秒伤害 +30%",
+        kind: SkillKind::Blink,
+        cd: 16.0,
+        unlock: 240,
+        hp: -2,
+        shield: 5,
+        speed: 1.08,
+        power: 0,
+        armor: 0,
+        luck: 1.0,
+        pay: 1.0,
+        dash: 0.72,
+        accent: (255, 215, 0),
+    },
+];
+
+/// Named indices for the passives that hook into the damage path, so a call
+/// site says which hero it means instead of carrying a bare number.
+pub const HERO_GHOST: usize = 2;
+pub const HERO_WARP: usize = 4;
+pub const HERO_HUNTER: usize = 5;
+
+/// The spec for a hero index, clamped so a hand-edited save cannot panic.
+pub fn hero_spec(index: usize) -> &'static HeroSpec {
+    &HEROES[index.min(HERO_COUNT - 1)]
 }
 
 /// Encounter shape: every room rolls 2-5 waves of 10 monsters, and the final
@@ -3250,6 +3469,23 @@ pub struct Game {
     pub kills_since_heal: u32,
     /// Seconds toward the next 自愈镀层 shield cell.
     pub shield_regen: f32,
+    // ---- hero state -------------------------------------------------------
+    // Each of these belongs to one hero's passive or skill.  They live on the
+    // run, not on `Player`, because a room change must not refund them.
+    /// 轮回记忆: kills inside the current room.  Cleared on every load.
+    pub kill_streak: u32,
+    /// 数字虚化: the single cheat-death a run gets.
+    pub phantom_used: bool,
+    /// 幽灵潜行: seconds left of untouchable shadow.
+    pub cloak_t: f32,
+    /// 碎片虹吸: seconds left of the pick-up sprint.
+    pub haste_t: f32,
+    /// 畸变爆发: seconds left of the doubled build.
+    pub surge_t: f32,
+    /// 裂隙折跃: seconds left of the post-blink damage window.
+    pub empower_t: f32,
+    /// 壁垒冲击: seconds left of the invulnerable shoulder charge.
+    pub charge_t: f32,
     pub save: SaveData,
     dust_cd: f32,
     fx_tick: f32,
@@ -3270,6 +3506,12 @@ impl Game {
             save.fps.clamp(30, 240)
         };
         save.hero = save.hero.min(HERO_COUNT - 1);
+        // A save written before the roster had locks could point at a hero the
+        // player has not bought.  Fall back to the first open slot instead of
+        // handing out a character for free.
+        if save.unlocked & (1 << save.hero) == 0 {
+            save.hero = 0;
+        }
         let mut game = Self {
             scene: Scene::Boot,
             paused_from: Scene::Combat,
@@ -3287,7 +3529,7 @@ impl Game {
             rooms_cleared: 0,
             room_cleared: false,
             gate_open: false,
-            player: Player::from_save(&save),
+            player: Player::from_save(&save, save.hero),
             enemies: Vec::new(),
             bullets: Vec::new(),
             particles: {
@@ -3348,6 +3590,13 @@ impl Game {
             shop_cursor: 0,
             kills_since_heal: 0,
             shield_regen: 0.0,
+            kill_streak: 0,
+            phantom_used: false,
+            cloak_t: 0.0,
+            haste_t: 0.0,
+            surge_t: 0.0,
+            empower_t: 0.0,
+            charge_t: 0.0,
             dust_cd: 0.0,
             fx_tick: 0.0,
             save,
@@ -3502,6 +3751,8 @@ impl Game {
         let kind = self.route[index];
         self.node_index = index;
         self.node_kind = kind;
+        // 轮回记忆 is a room-long promise, so it breaks at the door.
+        self.kill_streak = 0;
         let variant = self.room_variants[index];
         let room = slot.room + variant * BG_COUNT;
         self.load_room(room, kind.is_combat());
@@ -3726,6 +3977,13 @@ impl Game {
 
     pub fn boon_total(&self) -> u32 {
         self.boons.iter().sum()
+    }
+
+    /// The row behind the hero in the roster, read by everything from the HUD
+    /// skill block to the shot maths.  One accessor, so a hero swap cannot
+    /// leave half the game on the old character.
+    pub fn hero_spec(&self) -> &'static HeroSpec {
+        hero_spec(self.hero)
     }
 
     /// How many milestones in this family are already paid for: 0, 1 or 2.
@@ -4011,7 +4269,10 @@ impl Game {
 
     pub fn start_run(&mut self) {
         self.cleared = false;
-        self.player = Player::from_save(&self.save);
+        // The run always wears the saved pick, even if the roster cursor was
+        // left on a character that was never confirmed.
+        self.hero = self.save.hero;
+        self.player = Player::from_save(&self.save, self.hero);
         self.weapon = WeaponKind::Pulse;
         self.kills = 0;
         self.echoes_gained = 0;
@@ -4030,6 +4291,15 @@ impl Game {
         self.apply_kit();
         self.boons = [0; BOON_COUNT];
         self.kills_since_heal = 0;
+        // The hero's own bookkeeping resets with the build: a cheat-death is
+        // once per run, and no skill buff survives the gate.
+        self.kill_streak = 0;
+        self.phantom_used = false;
+        self.cloak_t = 0.0;
+        self.haste_t = 0.0;
+        self.surge_t = 0.0;
+        self.empower_t = 0.0;
+        self.charge_t = 0.0;
         self.toast.clear();
         self.toast_timer = 0.0;
         // The plan is spent the moment the run takes it, so the next visit to
@@ -4147,6 +4417,12 @@ impl Game {
     }
 
     pub fn close_panel(&mut self) {
+        // Browsing the roster moves the preview cursor without moving the
+        // pick.  Closing snaps it back, so the hub and the next run always
+        // wear the character that was actually chosen.
+        if self.panel == Panel::Roster {
+            self.hero = self.save.hero;
+        }
         self.panel = Panel::None;
         self.panel_armed = false;
         self.panel_cursor = 0;
@@ -4198,20 +4474,27 @@ impl Game {
             Panel::Roster => {
                 if input.left_pressed {
                     self.hero = (self.hero + HERO_COUNT - 1) % HERO_COUNT;
-                    self.save.hero = self.hero;
-                    self.save_dirty = true;
+                    self.remember_hero_pick();
                     self.fx_burst(Fx::Sweep, 320.0, 300.0, 6);
                 }
                 if input.right_pressed {
                     self.hero = (self.hero + 1) % HERO_COUNT;
-                    self.save.hero = self.hero;
-                    self.save_dirty = true;
+                    self.remember_hero_pick();
                     self.fx_burst(Fx::Sweep, 320.0, 300.0, 6);
                 }
                 if input.confirm {
-                    self.toast = format!("已选定 {}", HERO_NAMES[self.hero]);
-                    self.toast_timer = 2.0;
-                    self.close_panel();
+                    if self.hero_unlocked(self.hero) {
+                        self.save.hero = self.hero;
+                        self.save_dirty = true;
+                        self.toast = format!("已选定 {}", HERO_NAMES[self.hero]);
+                        self.toast_timer = 2.0;
+                        self.close_panel();
+                    } else {
+                        // The confirm on a locked slot is the purchase, so the
+                        // card never needs a second button for it.
+                        self.unlock_hero(self.hero);
+                        self.remember_hero_pick();
+                    }
                 }
             }
             Panel::Talents => {
@@ -4353,7 +4636,7 @@ impl Game {
     /// Rebuild the player from the save file.  The shelter shows the run's
     /// real numbers, so a purchase (or a wipe) must be visible before 出发.
     pub fn refresh_player(&mut self) {
-        self.player = Player::from_save(&self.save);
+        self.player = Player::from_save(&self.save, self.hero);
     }
 
     pub fn toggle_shake(&mut self) {
@@ -4388,6 +4671,51 @@ impl Game {
         self.save_dirty = true;
         self.toast = format!("目标帧率 · {}", self.save.fps);
         self.toast_timer = 1.6;
+    }
+
+    /// Whether the roster terminal has this slot open.
+    pub fn hero_unlocked(&self, index: usize) -> bool {
+        index < HERO_COUNT && self.save.unlocked & (1 << index) != 0
+    }
+
+    /// The run's opening build if this hero were picked.  The roster card
+    /// shows a locked character's real numbers, so the price can be judged
+    /// before it is paid.
+    pub fn hero_preview(&self, index: usize) -> Player {
+        Player::from_save(&self.save, index)
+    }
+
+    /// Persist the browse cursor only when it landed on an open slot.  A locked
+    /// preview stays a preview, so backing out never costs the run its hero.
+    fn remember_hero_pick(&mut self) {        if self.hero_unlocked(self.hero) && self.save.hero != self.hero {
+            self.save.hero = self.hero;
+            self.save_dirty = true;
+        }
+    }
+
+    /// Buy a character with echoes.  Refunds nothing and toasts either way, so
+    /// a mis-press on a locked slot never looks like a broken button.
+    pub fn unlock_hero(&mut self, index: usize) {
+        if index >= HERO_COUNT || self.hero_unlocked(index) {
+            return;
+        }
+        let cost = hero_spec(index).unlock;
+        if cost == 0 {
+            self.save.unlocked |= 1 << index;
+            self.save_dirty = true;
+            return;
+        }
+        if self.save.echoes < cost {
+            self.toast = format!("残响不足 · 还差 {} 点", cost - self.save.echoes);
+            self.toast_timer = 2.2;
+            return;
+        }
+        self.save.echoes -= cost;
+        self.save.unlocked |= 1 << index;
+        self.save_dirty = true;
+        self.toast = format!("已解锁 {} · {}", HERO_NAMES[index], hero_spec(index).role);
+        self.toast_timer = 2.6;
+        self.fx_burst(Fx::PickupLine, 320.0, 220.0, 16);
     }
 
     /// Total installed talent tiers, shown on the save board.
@@ -4594,6 +4922,27 @@ impl Game {
         p.skill_cd = (p.skill_cd - dt).max(0.0);
         p.fire_cd = (p.fire_cd - dt).max(0.0);
 
+        // Hero windows.  Each one is a countdown that ends on its own; only
+        // 畸变爆发 has a bill to settle when it closes.
+        self.cloak_t = (self.cloak_t - dt).max(0.0);
+        self.haste_t = (self.haste_t - dt).max(0.0);
+        self.empower_t = (self.empower_t - dt).max(0.0);
+        self.charge_t = (self.charge_t - dt).max(0.0);
+        if self.surge_t > 0.0 {
+            self.surge_t -= dt;
+            if self.surge_t <= 0.0 {
+                self.surge_t = 0.0;
+                // 畸变爆发 pays in maximum health: the overclock was borrowed.
+                if p.max_hp > 2 {
+                    p.max_hp -= 1;
+                    p.hp = p.hp.min(p.max_hp);
+                }
+                self.toast = "畸变爆发结束 · 生命上限 -1".into();
+                self.toast_timer = 2.2;
+                self.fx_burst(Fx::Glitch, 320.0, 200.0, 10);
+            }
+        }
+
         if input.left {
             p.facing = -1.0;
         } else if input.right {
@@ -4639,12 +4988,16 @@ impl Game {
             );
         }
 
-        if p.dash_time <= 0.0 {
+        if p.dash_time <= 0.0 && self.charge_t <= 0.0 {
             let move_x = (input.right as i32 - input.left as i32) as f32;
             // Sprint stacks on top of the base speed, so the build is felt in
-            // the feet and not only in the damage numbers.
+            // the feet and not only in the damage numbers.  The hero's own row
+            // and the siphon's sprint ride on the same multiplier.
+            let spec = self.hero_spec();
             let sprint = (1.0 + 0.15 * self.boon_family(BoonFamily::Sprint))
-                * WeatherField::speed_scale(self.room_index);
+                * WeatherField::speed_scale(self.room_index)
+                * spec.speed
+                * if self.haste_t > 0.0 { 1.40 } else { 1.0 };
             p.vx = move_x * 240.0 * sprint;
         }
 
@@ -4904,7 +5257,16 @@ impl Game {
         // points the family total already carries, never a second stack.
         let power = self.boon_family(BoonFamily::Power).round() as i32;
         let power_tier = self.family_tier(BoonFamily::Power);
-        let mut base_damage = p.damage + weapon.damage_bonus() + power;
+        let spec = self.hero_spec();
+        let mut base_damage = p.damage + weapon.damage_bonus() + power + spec.power;
+        // 裂隙共鸣 and 轮回记忆 both turn something the run already counts into
+        // damage: the build for one, the room's body count for the other.
+        if spec.id == HERO_WARP {
+            base_damage += (self.boon_total() / 8) as i32;
+        }
+        if spec.id == HERO_HUNTER {
+            base_damage += (self.kill_streak / 8) as i32;
+        }
         if power_tier >= 1 {
             base_damage = (base_damage as f32 * 1.15).round() as i32;
         }
@@ -4913,11 +5275,24 @@ impl Game {
         let crit_chance = 0.12 * crit_points + if crit_tier >= 1 { 0.08 } else { 0.0 };
         let crit = crit_points > 0.0 && self.next_rand() < crit_chance;
         let crit_mult = if crit_tier >= 2 { 2.5 } else { 2.0 };
-        let damage = if crit {
-            (base_damage as f32 * crit_mult).round() as i32
+        // The three hero windows all read as a multiplier on the shot, so a
+        // buffed round and a normal round share every other rule.
+        let mut window = 1.0;
+        if self.cloak_t > 0.0 {
+            window += 0.5;
+        }
+        if self.surge_t > 0.0 {
+            window += 0.5;
+        }
+        if self.empower_t > 0.0 {
+            window += 0.3;
+        }
+        let damage = (if crit {
+            (base_damage as f32 * crit_mult).round()
         } else {
-            base_damage
-        };
+            base_damage as f32
+        } * window)
+            .round() as i32;
         let pierce_tier = self.family_tier(BoonFamily::Pierce);
         let pierce = self.boon_family(BoonFamily::Pierce).round() as u8
             + if pierce_tier >= 1 { 1 } else { 0 };
@@ -4961,10 +5336,12 @@ impl Game {
         // 循环中断：one shot in eight costs nothing, so a maxed Rapid build
         // reads as a stutter of free rounds rather than a flat cooldown cut.
         let free = rapid_tier >= 2 && self.next_rand() < 0.12;
+        // 畸变爆发 also runs the action faster, not just hotter.
+        let overclock = if self.surge_t > 0.0 { 0.60 } else { 1.0 };
         self.player.fire_cd = if free {
             0.0
         } else {
-            (weapon.cooldown() * rapid).max(0.05)
+            (weapon.cooldown() * rapid * overclock).max(0.05)
         };
         self.player.recoil = 1.0;
         self.player.attack_time = 0.22;
@@ -4976,26 +5353,151 @@ impl Game {
         );
     }
 
+    /// The X button.  Each hero owns exactly one verb, dispatched here, and the
+    /// cooldown comes from the same row the HUD skill block reads — the meter
+    /// and the gate can never disagree about how long is left.
     fn use_skill(&mut self, input: InputState) {
         if !input.skill || self.player.skill_cd > 0.0 {
             return;
         }
+        let spec = self.hero_spec();
         self.trial_used_skill = true;
-        self.player.skill_cd = 12.0;
+        self.player.skill_cd = spec.cd;
         self.player.skill_time = 0.40;
         let cx = self.player.rect.x + self.player.rect.w / 2.0;
         let cy = self.player.rect.y + self.player.rect.h * 0.46;
-        for bullet in self.bullets.iter_mut() {
-            if bullet.active && !bullet.friendly {
-                let dx = bullet.x - cx;
-                let dy = bullet.y - cy;
-                if dx * dx + dy * dy < 160.0 * 160.0 {
-                    bullet.active = false;
+        self.shake = self.shake.max(5.0);
+        self.fx_burst(Fx::Chain, cx, cy, 28);
+
+        match spec.kind {
+            SkillKind::Emp => {
+                // 电磁脉冲弹: the front of the barrage goes down first, then the
+                // bodies behind it stall.  A defensive button, not a nuke.
+                for bullet in self.bullets.iter_mut() {
+                    if !bullet.active || bullet.friendly {
+                        continue;
+                    }
+                    let dx = bullet.x - cx;
+                    let dy = bullet.y - cy;
+                    if dx * dx + dy * dy < 160.0 * 160.0 {
+                        bullet.active = false;
+                    }
                 }
+                self.hit_ring(cx, cy, 120.0, 1, 0.6);
+            }
+            SkillKind::Siphon => {
+                // 碎片虹吸: every loose coin and gun in the world arrives at the
+                // boots, so the pick-up pass collects them on the next frame.
+                for drop in self.drops.iter_mut() {
+                    if drop.active {
+                        drop.rect.x = cx - drop.rect.w * 0.5;
+                        drop.rect.y = cy;
+                    }
+                }
+                for pickup in self.pickups.iter_mut() {
+                    if pickup.active {
+                        pickup.rect.x = cx - pickup.rect.w * 0.5;
+                        pickup.rect.y = cy;
+                    }
+                }
+                self.haste_t = 4.0;
+                self.coins += 3;
+                self.coins_earned += 3;
+                self.toast = "碎片虹吸 · 全场掉落归位，4 秒提速".into();
+                self.toast_timer = 2.0;
+            }
+            SkillKind::Cloak => {
+                // 幽灵潜行: nothing aims at what it cannot see.  `cloak_t` is read
+                // by the damage path and by the shot maths (damage +50%).
+                self.cloak_t = 3.0;
+                self.player.invuln = self.player.invuln.max(3.0);
+                for enemy in self.enemies.iter_mut() {
+                    enemy.fire_timer = enemy.fire_timer.max(1.2);
+                }
+                self.toast = "幽灵潜行 · 3 秒不被看见".into();
+                self.toast_timer = 2.0;
+            }
+            SkillKind::Charge => {
+                // 壁垒冲击: a straight line with the shoulder down.  The sweep
+                // lands once, at the press — a per-frame trample would delete
+                // anything the charge passed through.
+                self.charge_t = 0.35;
+                self.player.vx = self.player.facing * 620.0;
+                self.player.invuln = self.player.invuln.max(0.35);
+                let mut defeated: Vec<Enemy> = Vec::new();
+                for enemy in self.enemies.iter_mut() {
+                    if enemy.hp <= 0 {
+                        continue;
+                    }
+                    let ex = enemy.rect.x + enemy.rect.w * 0.5;
+                    let ey = enemy.rect.y + enemy.rect.h * 0.5;
+                    let ahead = (ex - cx) * self.player.facing;
+                    if !(-24.0..=240.0).contains(&ahead) || (ey - cy).abs() > 74.0 {
+                        continue;
+                    }
+                    enemy.take_hit(2);
+                    enemy.hit_flash = 0.12;
+                    enemy.fire_timer = enemy.fire_timer.max(0.8);
+                    if !enemy.is_boss() {
+                        enemy.rect.x = (enemy.rect.x + self.player.facing * 58.0)
+                            .clamp(6.0, WORLD_W - enemy.rect.w - 6.0);
+                    }
+                    if enemy.hp <= 0 {
+                        if enemy.is_boss() {
+                            enemy.death_t = BOSS_DEATH_TIME;
+                        }
+                        defeated.push(enemy.clone());
+                    }
+                }
+                for fallen in defeated {
+                    self.resolve_kill(&fallen);
+                }
+                self.toast = "壁垒冲击 · 撞开一条路".into();
+                self.toast_timer = 2.0;
+            }
+            SkillKind::Surge => {
+                // 畸变爆发: the build runs hot, and the price is a heart, paid on
+                // the frame the window closes (see `update_combat`).
+                self.surge_t = 8.0;
+                self.toast = "畸变爆发 · 8 秒超载".into();
+                self.toast_timer = 2.0;
+            }
+            SkillKind::Echo => {
+                // 亡者回响: the room's dead answer at once, everywhere.
+                self.hit_ring(cx, cy, WORLD_W, 3, 0.0);
+                for _ in 0..10 {
+                    let x = self.camera_x + 32.0 + self.next_rand() * (SCREEN_W as f32 - 64.0);
+                    let y = 150.0 + self.next_rand() * 240.0;
+                    self.particles.emit(Fx::Echo, x, y, 6);
+                }
+                self.toast = "亡者回响 · 全屏攻击波".into();
+                self.toast_timer = 2.0;
+            }
+            SkillKind::Blink => {
+                // 裂隙折跃: a short step through the barrage, then a window
+                // where the gun hits harder.
+                let step = 180.0 * self.player.facing;
+                self.player.rect.x =
+                    (self.player.rect.x + step).clamp(0.0, WORLD_W - self.player.rect.w);
+                self.player.invuln = self.player.invuln.max(1.4);
+                self.empower_t = 4.0;
+                self.fx_burst(Fx::Blade, cx, cy, 16);
+                self.toast = "裂隙折跃 · 4 秒输出窗口".into();
+                self.toast_timer = 2.0;
             }
         }
-        // EMP now also interrupts and chips nearby enemies, making it a real
-        // defensive panic button instead of a bullet-only cleaner.
+
+        if self.room_index % 7 == 3 {
+            // 静谧墓园：技能击中雾里的目标会炸开一团紫雾。
+            self.fx_burst(Fx::VioletFog, cx, cy, 16);
+        }
+    }
+
+    /// Chip every living body inside `radius` of a point, with an optional
+    /// hold on their trigger, and run the kills through the one path that pays
+    /// them out.  Shared by the EMP, the echo wave and the shoulder charge, so
+    /// none of them can invent its own kill accounting.
+    fn hit_ring(&mut self, cx: f32, cy: f32, radius: f32, damage: i32, stun: f32) {
         let mut defeated: Vec<Enemy> = Vec::new();
         for enemy in &mut self.enemies {
             if enemy.hp <= 0 {
@@ -5005,12 +5507,14 @@ impl Game {
             let ey = enemy.rect.y + enemy.rect.h / 2.0;
             let dx = ex - cx;
             let dy = ey - cy;
-            if dx * dx + dy * dy >= 120.0 * 120.0 {
+            if dx * dx + dy * dy >= radius * radius {
                 continue;
             }
-            enemy.take_hit(1);
+            enemy.take_hit(damage);
             enemy.hit_flash = 0.12;
-            enemy.fire_timer = (enemy.fire_timer + 0.6).max(0.6);
+            if stun > 0.0 {
+                enemy.fire_timer = (enemy.fire_timer + stun).max(stun);
+            }
             if enemy.hp <= 0 {
                 if enemy.is_boss() {
                     enemy.death_t = BOSS_DEATH_TIME;
@@ -5020,12 +5524,6 @@ impl Game {
         }
         for fallen in defeated {
             self.resolve_kill(&fallen);
-        }
-        self.shake = self.shake.max(5.0);
-        self.fx_burst(Fx::Chain, cx, cy, 28);
-        if self.room_index % 7 == 3 {
-            // 静谧墓园：技能击中雾里的目标会炸开一团紫雾。
-            self.fx_burst(Fx::VioletFog, cx, cy, 16);
         }
     }
 
@@ -5055,11 +5553,22 @@ impl Game {
             self.bonus_echoes += (self.combo / 5).min(4);
         }
         // An affixed elite is the most dangerous body in the room, so it is
-        // also the best paid one: the purse scales with the puzzle.
+        // also the best paid one: the purse scales with the puzzle.  数据掠夺
+        // multiplies whatever the body was worth.
         let coins = if elite { ELITE_COINS } else { KILL_COINS }
             + if affix.is_some() { AFFIX_COINS } else { 0 };
+        // 数据掠夺 pays a fraction of a coin per body, so a 40% bonus has to
+        // land as an extra coin now and then rather than rounding away on the
+        // one-coin kills that make up most of a room.
+        let paid = coins as f32 * self.hero_spec().pay;
+        let mut coins = paid.floor() as u32;
+        if self.next_rand() < paid - coins as f32 {
+            coins += 1;
+        }
         self.coins += coins;
         self.coins_earned += coins;
+        // 轮回记忆 reads this, and the room change clears it.
+        self.kill_streak += 1;
 
         // Leech: kills trickle health back, more often at higher levels.
         let leech = self.boon_family(BoonFamily::Leech);
@@ -5596,7 +6105,8 @@ impl Game {
         if live >= MAX_DROPS {
             return;
         }
-        let chance = if elite { 1.0 } else { DROP_CHANCE };
+        let luck = self.hero_spec().luck;
+        let chance = if elite { 1.0 } else { DROP_CHANCE * luck };
         if self.next_rand() > chance {
             return;
         }
@@ -5623,7 +6133,8 @@ impl Game {
         if live >= MAX_PICKUPS || self.gun_pool.is_empty() {
             return;
         }
-        let chance = if elite { 1.0 } else { GUN_DROP_CHANCE };
+        let luck = self.hero_spec().luck;
+        let chance = if elite { 1.0 } else { GUN_DROP_CHANCE * luck };
         if self.next_rand() > chance {
             return;
         }
@@ -5682,7 +6193,16 @@ impl Game {
         if self.scene != Scene::Combat || self.player.invuln > 0.0 {
             return;
         }
+        // 幽灵潜行: nothing lands on someone the room cannot see.
+        if self.cloak_t > 0.0 {
+            return;
+        }
+        let spec = self.hero_spec();
+        // 义体重甲 shaves a point off every hit, shield chip included.  The
+        // floor of one keeps a wall of 1-damage shots from being free.
+        let amount = (amount - spec.armor).max(1);
         let had_shield = self.player.shield;
+        let mut phantom = false;
         if self.player.shield > 0 {
             self.player.shield = (self.player.shield - amount).max(0);
             self.shake = self.shake.max(6.0);
@@ -5691,6 +6211,28 @@ impl Game {
             self.no_hit = false;
             self.trial_hit_taken = true;
             self.shake = self.shake.max(9.0);
+            // 数字虚化: the one death that does not count.  It leaves the hero on
+            // a single cell with a long window to get out.
+            if self.player.hp <= 0 && spec.id == HERO_GHOST && !self.phantom_used {
+                self.phantom_used = true;
+                phantom = true;
+                self.player.hp = 1;
+                let cx = self.player.rect.x + self.player.rect.w / 2.0;
+                let cy = self.player.rect.y + self.player.rect.h / 2.0;
+                for bullet in self.bullets.iter_mut() {
+                    if !bullet.active || bullet.friendly {
+                        continue;
+                    }
+                    let dx = bullet.x - cx;
+                    let dy = bullet.y - cy;
+                    if dx * dx + dy * dy < 190.0 * 190.0 {
+                        bullet.active = false;
+                    }
+                }
+                self.toast = "数字虚化 · 这一下没有落地".into();
+                self.toast_timer = 2.6;
+                self.fx_burst(Fx::Glitch, cx, cy, 26);
+            }
         }
         // 应激立场: the moment the last cell goes, the burst throws the incoming
         // fire away.  It only fires on a break, never on a hit that lands on
@@ -5717,7 +6259,7 @@ impl Game {
         // A little more breathing room after a hit: on a 640 px screen with a
         // pack crowding in, 0.75 s could expire while the hero was still inside
         // the same three bodies.
-        self.player.invuln = 0.95;
+        self.player.invuln = if phantom { 2.2 } else { 0.95 };
         self.player.hurt_time = 0.30;
         self.player.vx = -self.player.facing * 120.0;
         self.player.vy = -140.0;
@@ -7986,4 +8528,187 @@ mod tests {
         assert!(game.toast.contains("淬火弹芯"));
     }
 
+    /// Boot a run as a specific character.  Every character is open here: the
+    /// shop gate is a meta rule, not something a mechanic test should fight.
+    fn run_as(hero: usize) -> Game {
+        let mut game = Game::new(SaveData::default());
+        game.save.unlocked = u32::MAX;
+        game.save.hero = hero;
+        game.hero = hero;
+        game.start_run();
+        game
+    }
+
+    #[test]
+    fn the_seven_heroes_do_not_share_a_sheet() {
+        let mut kinds: Vec<SkillKind> = Vec::new();
+        for (i, spec) in HEROES.iter().enumerate() {
+            assert_eq!(spec.id, i, "sheet order is the index");
+            assert!(spec.cd >= 10.0, "{} has a real cooldown", spec.skill);
+            assert!(!spec.passive.is_empty() && !spec.passive_desc.is_empty());
+            assert!(!spec.skill.is_empty() && !spec.skill_desc.is_empty());
+            assert!(
+                !kinds.contains(&spec.kind),
+                "{} reuses another hero's skill",
+                spec.skill
+            );
+            kinds.push(spec.kind);
+        }
+        let free = HEROES.iter().filter(|spec| spec.unlock == 0).count();
+        assert_eq!(free, 2, "two characters are open from the first boot");
+    }
+
+    #[test]
+    fn a_character_is_bought_once_and_only_with_echoes() {
+        let mut game = Game::new(SaveData::default());
+        assert!(game.hero_unlocked(0) && game.hero_unlocked(1));
+        assert!(!game.hero_unlocked(2));
+
+        game.save.echoes = 10;
+        game.unlock_hero(2);
+        assert!(!game.hero_unlocked(2), "10 echoes cannot buy a 90 echo slot");
+        assert_eq!(game.save.echoes, 10);
+
+        game.save.echoes = 200;
+        game.unlock_hero(2);
+        assert!(game.hero_unlocked(2));
+        assert_eq!(game.save.echoes, 110);
+    }
+
+    #[test]
+    fn the_roster_keeps_the_pick_that_was_confirmed() {
+        let mut game = Game::new(SaveData::default());
+        game.save.unlocked = u32::MAX;
+        game.panel = Panel::Roster;
+        game.hero = 5;
+        game.close_panel();
+        assert_eq!(game.hero, game.save.hero, "browsing is not picking");
+    }
+
+    #[test]
+    fn the_bulwark_shaves_a_point_off_every_hit() {
+        let mut game = run_as(3);
+        game.player.shield = 0;
+        game.player.hp = 5;
+        game.player.invuln = 0.0;
+        game.damage_player(3);
+        assert_eq!(game.player.hp, 3, "义体重甲 turns three into two");
+    }
+
+    #[test]
+    fn the_ghost_survives_the_first_killing_blow_once() {
+        let mut game = run_as(2);
+        game.player.shield = 0;
+        game.player.hp = 2;
+        game.player.invuln = 0.0;
+        game.damage_player(9);
+        assert_eq!(game.player.hp, 1, "数字虚化 leaves one cell");
+        assert!(game.phantom_used);
+        assert_eq!(game.scene, Scene::Combat);
+
+        game.player.invuln = 0.0;
+        game.damage_player(9);
+        assert_eq!(game.scene, Scene::Settlement, "it only pays once");
+    }
+
+    #[test]
+    fn the_siphon_brings_the_loot_home() {
+        let mut game = run_as(1);
+        game.drops.clear();
+        game.drops.push(Drop::new(DropKind::Shard, 900.0, 300.0));
+        game.update(
+            1.0 / 60.0,
+            InputState { skill: true, ..InputState::default() },
+        );
+        assert!(game.haste_t > 0.0, "碎片虹吸 buys a sprint");
+        assert!(
+            game.drops.iter().all(|drop| !drop.active || drop.rect.x < 300.0),
+            "a drop 900 px away must not still be out there"
+        );
+    }
+
+    #[test]
+    fn the_blink_carries_the_hero_and_opens_a_window() {
+        let mut game = run_as(6);
+        let before = game.player.rect.x;
+        game.update(
+            1.0 / 60.0,
+            InputState { skill: true, right: true, ..InputState::default() },
+        );
+        assert!(
+            game.player.rect.x > before + 100.0,
+            "裂隙折跃 should clear a screen third"
+        );
+        assert!(game.empower_t > 0.0);
+    }
+
+    #[test]
+    fn the_surge_pays_its_bill_on_the_way_out() {
+        let mut game = run_as(4);
+        let max_before = game.player.max_hp;
+        game.player.invuln = 90.0;
+        game.update(
+            1.0 / 60.0,
+            InputState { skill: true, ..InputState::default() },
+        );
+        assert!(game.surge_t > 7.0);
+        for _ in 0..600 {
+            game.enemies.clear();
+            game.update(1.0 / 30.0, InputState::default());
+        }
+        assert_eq!(game.surge_t, 0.0);
+        assert_eq!(game.player.max_hp, max_before - 1);
+    }
+
+    #[test]
+    fn the_hunter_grows_with_the_room_and_loses_it_at_the_door() {
+        let shoot = |streak: u32| {
+            let mut game = run_as(5);
+            game.enemies.clear();
+            game.bullets.clear();
+            game.kill_streak = streak;
+            game.player.fire_cd = 0.0;
+            game.fire_weapon(InputState {
+                fire: true,
+                right: true,
+                ..InputState::default()
+            });
+            game.bullets
+                .iter()
+                .find(|bullet| bullet.active)
+                .map(|bullet| bullet.damage)
+                .unwrap_or(0)
+        };
+        let cold = shoot(0);
+        let hot = shoot(16);
+        assert!(cold > 0);
+        assert_eq!(hot, cold + 2, "每 8 次击杀 is one point of damage");
+
+        let mut game = run_as(5);
+        game.kill_streak = 9;
+        game.load_node(1);
+        assert_eq!(game.kill_streak, 0, "轮回记忆 resets at the gate");
+    }
+
+    #[test]
+    fn the_scavenger_is_paid_better_for_the_same_body() {
+        // The bonus lands as an extra coin on roughly two bodies in five, so
+        // the check has to look at a room's worth of kills, not one.
+        let haul = |hero: usize| {
+            let mut game = run_as(hero);
+            for _ in 0..200 {
+                game.register_kill(200.0, 300.0, false, None);
+            }
+            game.coins
+        };
+        let plain = haul(0);
+        let rich = haul(1);
+        assert_eq!(plain, 200, "one coin a body before the bonus");
+        assert!(
+            rich > plain + 40,
+            "数据掠夺 pays {} against {}",
+            rich,
+            plain
+        );
+    }
 }

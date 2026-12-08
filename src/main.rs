@@ -21,6 +21,7 @@ use game::{
     FAMILY_STEPS, MAX_ROOMS_PER_RUN, NODE_COUNT, ROOM_COUNT, SCREEN_H, SCREEN_W, WAVE_SIZE,
     WORLD_W,
 };
+use actor_frames::HERO_NAMES;
 use particles::{Fx, LAYER_BACK, LAYER_FRONT, LAYER_UI};
 use gizlet_device_input::{Button, Input};
 use platforms::Material;
@@ -661,34 +662,37 @@ unsafe fn draw_hud(game: &Game) {
     widgets::plate(hud_x(1), BAR_Y, HUD_W, BAR_H, CYAN, 246);
     widgets::plate(hud_x(2), BAR_Y, HUD_W, BAR_H, ORANGE, 246);
 
-    // 技能
-    let emp_ready = game.player.skill_cd <= 0.0;
+    // 技能：名字与冷却都来自角色的那一行，所以换人之后这块面板不用改代码。
+    let spec = game.hero_spec();
+    let (sr, sg, sb) = spec.accent;
+    let hero_accent = Color { r: sr, g: sg, b: sb, a: 255 };
+    let skill_ready = game.player.skill_cd <= 0.0;
     widgets::key_hint(
         16.0,
         438.0,
         "X",
-        "电磁脉冲",
-        if emp_ready { CYAN } else { tint(CYAN, 150) },
+        spec.skill,
+        if skill_ready { hero_accent } else { tint(hero_accent, 150) },
     );
-    let emp_state = if emp_ready {
+    let skill_state = if skill_ready {
         "就绪".to_string()
     } else {
         format!("{:.1}s", game.player.skill_cd)
     };
     widgets::text_right(
-        &emp_state,
+        &skill_state,
         8.0 + HUD_W - 9.0,
         438.0,
         12,
-        if emp_ready { GREEN } else { tint(MUTED, 215) },
+        if skill_ready { GREEN } else { tint(MUTED, 215) },
     );
     widgets::meter(
         16.0,
         461.0,
         HUD_W - 16.0,
         5.0,
-        1.0 - (game.player.skill_cd / 12.0).clamp(0.0, 1.0),
-        if emp_ready { CYAN } else { tint(CYAN, 90) },
+        1.0 - (game.player.skill_cd / spec.cd).clamp(0.0, 1.0),
+        if skill_ready { hero_accent } else { tint(hero_accent, 90) },
         tint(DARK, 248),
     );
 
@@ -1722,6 +1726,8 @@ unsafe fn draw_paused(game: &Game) {
     let (px, py, pw, ph) = (148.0, 72.0, 344.0, 336.0);
     widgets::plate(px, py, pw, ph, CYAN, 252);
     text_centered("已暂停", 320.0, (py + 14.0) as i32, 24, CYAN);
+    // Who is holding the controller, in that character's own colour.  The
+    // pause board is where a run is judged, so it should say whose run it is.
     fill_rect(px + 24.0, py + 62.0, pw - 48.0, 1.0, tint(CYAN, 70));
     fill_rect(px + 24.0, py + 62.0, 88.0, 1.0, tint(CYAN, 210));
 
@@ -1750,8 +1756,21 @@ unsafe fn draw_paused(game: &Game) {
     let lx = px + 22.0;
     let lw = pw - 44.0;
     for (i, (label, value)) in rows.iter().enumerate() {
-        widgets::stat_row(lx, py + 76.0 + i as f32 * 21.0, lw, label, value, TEXT);
+        widgets::stat_row(lx, py + 74.0 + i as f32 * 20.0, lw, label, value, TEXT);
     }
+    // Whose run this is, in that character's own colour.  The board is where a
+    // run gets judged, so it should name the build behind it.
+    let spec = game.hero_spec();
+    let (hr, hg, hb) = spec.accent;
+    let hero_color = Color { r: hr, g: hg, b: hb, a: 255 };
+    widgets::stat_row(
+        lx,
+        py + 74.0 + rows.len() as f32 * 20.0,
+        lw,
+        "角色",
+        &format!("{} · {}", HERO_NAMES[game.hero], spec.role),
+        hero_color,
+    );
 
     // 套装进度：八族各两格，亮起来的那格就是已经生效的门槛。放在暂停面板
     // 是因为它是"我现在是一套什么构筑"，不是战斗中要一直盯着的东西。
@@ -2046,6 +2065,10 @@ fn demo_shelter(game: &mut Game) {
     game.save.kit_shield = 1;
     game.save.kit_coins = 2;
     game.save.kit_health = 1;
+    // The shelter demo shows an open drawer: the roster's locked state has
+    // its own capture scene.
+    game.save.unlocked = u32::MAX;
+    game.save.hero = 3;
     game.hero = 3;
     game.refresh_player();
     // A still must not show the "第 1 波" toast left over from preloading.
@@ -2151,12 +2174,20 @@ fn main() {
                 game.toast_timer = 0.0;
                 game.scene = Scene::Station;
             }
-            "hubmap" | "hubroster" | "hubtalents" | "hubmarket" | "hubsave" | "huboptions" => {
+            "hubmap" | "hubroster" | "hubroster2" | "hubtalents" | "hubmarket" | "hubsave"
+            | "huboptions" => {
                 demo_shelter(&mut game);
                 game.scene = Scene::Station;
+                if scene == "hubroster2" {
+                    // A locked card: echoes short of the price, and a roster
+                    // that only has the two starters open.
+                    game.save.unlocked = 0b000_0011;
+                    game.hero = 5;
+                    game.save.echoes = 148;
+                }
                 let panel = match scene {
                     "hubmap" => Panel::Map,
-                    "hubroster" => Panel::Roster,
+                    "hubroster" | "hubroster2" => Panel::Roster,
                     "hubtalents" => Panel::Talents,
                     "hubmarket" => Panel::Market,
                     "hubsave" => Panel::Save,
@@ -2244,6 +2275,15 @@ fn main() {
                         pierce: 0,
                     });
                 }
+            }
+            "hud" => {
+                // A run as 锤骨, so the skill block, the accent and the shot
+                // maths are all the second character's rather than 凛's.
+                game.save.unlocked = u32::MAX;
+                game.save.hero = 3;
+                game.hero = 3;
+                game.start_run();
+                game.scene = Scene::Combat;
             }
             "wave" => {
                 // A full ten-monster wave plus the elite escort, for checking

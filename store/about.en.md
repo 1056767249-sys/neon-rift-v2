@@ -6,14 +6,27 @@ It opens on a skippable boot cut-scene, hands over to a three-row title, and dro
 
 - The boot cut-scene skips on A; the title offers 开始游戏, 存档 and 设置.
 - You start in 灾民临时聚集地, the shelter: walk left/right and press A at one of six stalls - map, roster, talents, shop, save, settings.
+- The roster stall is seven dossiers: the character on the left, and on the right its passive, its skill with the cooldown, and the four numbers the run would actually start with. 凛 and 苔原 are open from the first boot; the other five are bought with echoes (90 to 240), and the confirm button is the purchase.
 - The map stall is the two-tier route board: seven slots, three forks, the final boss and the supplies waiting for you. Its button is what walks you into the rift.
 - Talents spend echoes on vitality, damage and dash cooldown, five tiers each. The shop sells one-run supplies: shield battery, spare magazine and field ration.
 - In combat, use the D-pad to move and aim, A to jump, B to fire, and Down+B to slide.
-- Press X for an EMP burst that clears nearby bullets and deals 1 damage to nearby enemies, briefly interrupting their fire.
+- Press X for the character's own skill: 凛 fires an EMP burst, 苔原 siphons every loose pickup, 缄默 goes unseen for three seconds, 锤骨 shoulder-charges, 紫萝 overclocks the build for eight seconds, 赤鸦 sends a whole-room echo wave, and 夜刃 blinks through fire.
 - Each room is two viewports wide and the camera follows the hero. Clear every enemy to unlock the exit gate at the far right, then walk to it and press A to advance; a full-width bar above the action row shows your visible window, the hero, the gate, and one red mark per hostile still off screen.
-- Pick up weapon icons along the way to switch between any of the thirty-six guns.
+- Guns and loot are no longer laid out in the room; they come off bodies.  A trash monster drops a gun about one time in eleven, every elite drops one, and the gun is drawn from the room's own pool, so a theme keeps its own arsenal.  Walk over one and press A to swap.
 - Route forks are chosen at the gate: take a safe 增幅, or trade your shield for a risk payout.
 - Die or beat the boss to bank echoes and return to the shelter; the save is written after every settlement.
+
+## The seven
+
+Seven characters share one skeleton and one draw path, and then play nothing alike: a passive that is four numbers read at their own point of use, and one verb on the X button with its own cooldown.
+
+- **凛 - balanced**: 制式武装, +1 gun damage. 电磁脉冲弹, 18 s.
+- **苔原 - resources**: 数据掠夺, +40% coins and +30% drop luck. 碎片虹吸, 22 s.
+- **缄默 - stealth**: 数字虚化, the first killing blow of a run becomes a shadow. 幽灵潜行, 20 s, +50% damage while unseen.
+- **锤骨 - armour**: 义体重甲, +4 shield cap, -1 damage taken, -12% speed. 壁垒冲击, 25 s.
+- **紫萝 - build**: 裂隙共鸣, +1 damage per 8 points of 增幅. 畸变爆发, 24 s, -1 max health when it ends.
+- **赤鸦 - hunter**: 轮回记忆, +1 damage per 8 kills in the room, reset at the door. 亡者回响, 21 s.
+- **夜刃 - dual track**: 二元共存, -2 max health, +5 shield cap, -28% dash cooldown. 裂隙折跃, 16 s.
 
 ## Features
 

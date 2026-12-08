@@ -1,6 +1,6 @@
 id = "dev.workbuddy.neon-rift-v2"
 name = "Neon Rift V2"
-version = "0.3.3"
+version = "0.3.4"
 kind = "app"
 category = "game"
 subcategories = ["action", "platformer", "shooter", "rpg"]

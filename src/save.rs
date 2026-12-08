@@ -32,6 +32,11 @@ pub struct SaveData {
     /// Last character the player picked in the shelter, so the run keeps it.
     #[serde(default)]
     pub hero: usize,
+    /// Bit per character slot.  Two starters are open from the first boot;
+    /// the rest are bought with echoes at the roster terminal, which is what
+    /// makes a run's payout mean something after the first clear.
+    #[serde(default = "default_unlocked")]
+    pub unlocked: u32,
     /// Supplies bought in the shelter for the next run only.  Applied and
     /// cleared the moment the run starts.
     #[serde(default)]
@@ -50,6 +55,11 @@ fn default_fps() -> u32 {
     60
 }
 
+/// Slots 0 and 1 are open out of the box (see `HEROES` unlock costs).
+fn default_unlocked() -> u32 {
+    0b000_0011
+}
+
 impl Default for SaveData {
     fn default() -> Self {
         Self {
@@ -65,6 +75,7 @@ impl Default for SaveData {
             weather: true,
             fps: 60,
             hero: 0,
+            unlocked: default_unlocked(),
             kit_shield: 0,
             kit_coins: 0,
             kit_health: 0,
@@ -149,6 +160,7 @@ mod tests {
             weather: false,
             fps: 144,
             hero: 3,
+            unlocked: 0b001_1011,
             kit_shield: 2,
             kit_coins: 1,
             kit_health: 0,
