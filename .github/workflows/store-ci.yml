@@ -106,7 +106,12 @@ jobs:
 
   package-macos:
     name: Test and package (macOS)
-    runs-on: macos-26
+    # macos-26 sat in the queue for fifteen minutes and was cancelled without
+    # ever being assigned a runner, three runs in a row on 2026-12-09, while the
+    # same label had worked minutes earlier.  macos-15 is the label with a
+    # runner pool this repository is actually getting, so both architectures
+    # cross-compile from it instead of waiting on a queue that never drains.
+    runs-on: macos-15
     timeout-minutes: 60
     permissions:
       contents: read
