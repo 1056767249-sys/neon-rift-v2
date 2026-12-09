@@ -378,9 +378,9 @@ applies a saved value on the next frame.
 
 ## Platforms
 
-Gizlet OS is the primary target. Windows is the only desktop package declared for this release: the hosted macOS runner stayed queued indefinitely during the first publication attempts, so macOS targets were removed to keep Store releases unblocked. They can be re-enabled once a macOS runner is available. Desktop packages are not built locally on this Windows host because the MSVC C++ tools were unavailable during setup; CI builds Windows on a hosted runner.
+Gizlet OS is the primary target. Three packages ship from CI: the handheld `lite` build on `ubuntu-24.04-arm`, Windows x64 `full` on `windows-2025`, and both macOS targets (`aarch64-apple-darwin` and `x86_64-apple-darwin`, `full`) on `macos-26`. The macOS job was missing for a while because the hosted runner appeared to stay queued during the first publication attempts; it runs and packages both architectures now, so the macOS targets are declared again. Desktop packages are not built on this Windows host (no MSVC C++ tools, no Mac), so every desktop build comes from CI.
 
-No web package is declared. The Gizlet OS build links `raylib-sys` against the runtime's stub library and reads the pad through `device-input`, and this tree has no Emscripten raylib target, so there is nothing that runs under `wasm32-unknown-emscripten` today; `Play online` is therefore unavailable and the Store links straight to the installable packages.
+No web package is declared. The Gizlet OS build links `raylib-sys` against the runtime's stub library and reads the pad through `device-input`, and this tree has no Emscripten build of raylib or of the browser input bridge yet, so there is nothing that runs under `wasm32-unknown-emscripten` today; `Play online` is therefore unavailable and the Store links straight to the installable packages.
 
 ## License and assets
 
