@@ -448,68 +448,211 @@ fn synth(sfx: Sfx) -> Vec<i16> {
     }
 }
 
-/// A four-bar background loop.  Three moods share one sequencer so a floor
-/// change is a tempo and a scale, not a second music system.
+const TAU: f32 = 6.283_185;
+
+/// Four bars, whatever the tempo.  Deriving the length from the beat rather
+/// than pinning it to eight seconds means the phrase always ends on a bar line,
+/// so a faster mood is a faster four bars and not a truncated one.
 fn music_loop(mood: Mood, floor: usize) -> Vec<i16> {
     // Every floor lifts the key by a semitone and tightens the tempo a little,
-    // so the same four-bar loop wears the floor it belongs to.
+    // so the same loop wears the floor it belongs to.  Combat sits at 148 BPM
+    // and the boss at 172: fast enough to push, slow enough to stay legible
+    // under the gunfire.
     let lift = floor.min(7) as f32;
-    let (bpm, root, minor) = match mood {
-        Mood::Combat => (104.0 + lift * 2.0, -12.0 + lift, true),
-        Mood::Boss => (128.0 + lift * 2.0, -17.0 + lift, true),
-        _ => (78.0, -5.0, false),
-    };
-    // The loop length is fixed at eight seconds and the step grid is derived
-    // from it, so a tempo change never turns a bar into half a minute.
-    let len: f32 = 8.0;
-    let step = 60.0 / bpm / 2.0; // eighth notes
-    let steps = (len / step).round().max(16.0) as usize;
-    // A minor i–VI–III–VII, or the camp's relative major.
-    let prog: [f32; 4] = if minor {
-        [0.0, -4.0, 3.0, -2.0]
-    } else {
-        [3.0, -1.0, 5.0, 0.0]
-    };
-    let arp: [f32; 4] = if minor { [0.0, 3.0, 7.0, 10.0] } else { [0.0, 4.0, 7.0, 11.0] };
-    let mut rng = Rng::new(if minor { 0x33AA } else { 0x1200 });
-    let noise = (0..steps)
-        .map(|_| rng.next())
-        .collect::<Vec<f32>>();
+    match mood {
+        Mood::Combat => drive_loop(148.0 + lift * 3.0, -12.0 + lift, false),
+        Mood::Boss => drive_loop(172.0 + lift * 3.0, -17.0 + lift, true),
+        _ => shelter_loop(),
+    }
+}
 
-    norm(
-        wave(len, |t| {
-            let idx = ((t / step) as usize).min(steps - 1);
-            let local = t - (idx as f32 * step);
-            let bar = idx * 4 / steps;
-            let chord = prog[bar % 4] + root;
-            let mut sum = 0.0;
+/// The combat groove: four-on-the-floor kick, snare on two and four, sixteenth
+/// hats, and a filtered saw bass.  That is the spine of every shooter track;
+/// the cyberpunk part is the detuned stab and the pad ducking under the kick.
+fn drive_loop(bpm: f32, root: f32, boss: bool) -> Vec<i16> {
+    let beat = 60.0 / bpm;
+    let step = beat / 4.0;
+    let len = beat * 16.0;
+    let steps = 64usize;
+    let dt = 1.0 / RATE as f32;
+    // i – VI – III – VII, the standard minor driver.
+    let prog: [f32; 4] = [0.0, -4.0, 3.0, -2.0];
+    // Rests matter as much as notes: this line never holds the same figure for
+    // two beats, which is what stops the bass reading as a drone.
+    let acid: [bool; 16] = [
+        true, false, true, false, true, true, false, true, true, false, true, false, true, true,
+        false, true,
+    ];
+    let mut rng = Rng::new(if boss { 0x9B0B } else { 0xC0DE });
+    let mut lp = 0.0f32;
+    let mut low = 0.0f32;
+    let mut high = 0.0f32;
+    let mut high2 = 0.0f32;
+    let mut phase = 0.0f32;
+    // One-pole coefficients for a 900 Hz / 3.5 kHz band.  White noise straight
+    // to Nyquist reads as hiss; a band is what a hat and a snare actually are.
+    let a_low = 1.0 - (-TAU * 900.0 / RATE as f32).exp();
+    let a_high = 1.0 - (-TAU * 3500.0 / RATE as f32).exp();
+    // Two swells per loop, so the modulation closes exactly on the seam.
+    let swell = TAU / len * 2.0;
 
-            // Bass: a pulse on the beat, plus an off-beat fifth.
-            let beat = idx % 8;
-            if beat == 0 || beat == 5 {
-                let f = hz(chord);
-                sum += (t * f * 6.28).sin() * env(local, step * 1.6, 0.006, 1.6) * 0.65;
+    let out = wave(len, |t| {
+        let s = ((t / step) as usize).min(steps - 1);
+        let local = t - s as f32 * step;
+        let p = s % 16;
+        let bar = s / 16;
+        let chord = prog[bar % 4] + root;
+        let noise = rng.next();
+        low += (noise - low) * a_low;
+        high += (noise - high) * a_high;
+        high2 += (high - high2) * a_high;
+        // The difference of two low passes is a band pass: everything between
+        // 900 Hz and 3.5 kHz, which is where a stick hits a metal disc.  The
+        // second pole on the top edge is what keeps it from turning into hiss.
+        let band = high2 - low;
+        // Duck the sustained layers under every kick, the way a side-chain
+        // compressor would.  This is the pump that makes the loop move.
+        let beat_pos = t - (t / beat).floor() * beat;
+        let duck = 1.0 - 0.62 * (-15.0 * beat_pos).exp();
+        let mut sum = 0.0;
+
+        // Kick.  The pitch collapses in twenty milliseconds so the body sits
+        // at 50 Hz rather than hanging around 180, and the oscillator keeps its
+        // phase so the next hit is not a coin flip.
+        let kick_on = p % 4 == 0 || (boss && p == 6) || (bar == 3 && p == 14);
+        let kf = if kick_on { 50.0 + 132.0 * (-45.0 * local).exp() } else { 0.0 };
+        phase += kf * TAU * dt;
+        if kick_on {
+            sum += phase.sin() * env(local, 0.24, 0.0015, 2.4) * 0.85;
+            // The click needs its own ramp: it is the one layer that reaches
+            // the first sample of the loop, and an unramped step there is an
+            // audible tick every time the music wraps.
+            sum += band * env(local, 0.02, 0.0004, 1.0) * 0.55;
+        }
+
+        // Snare on two and four.
+        if p == 4 || p == 12 || (boss && p == 15) {
+            let body = (t * 196.0 * TAU).sin() * 0.35;
+            sum += (band * 1.5 + body) * env(local, 0.15, 0.001, 2.0) * 0.55;
+        }
+
+        // Hats: sixteenths with the accent on the off quarters, plus an open hat
+        // on the last beat that lets the bar breathe.
+        if p == 6 || p == 14 {
+            sum += band * env(local, step * 2.2, 0.0008, 1.7) * 0.26;
+        } else {
+            let accent = if p % 4 == 2 { 0.22 } else { 0.10 };
+            sum += band * env(local, step * 0.6, 0.0006, 2.4) * accent;
+        }
+
+        // Bass: a saw through a one-pole filter that snaps shut on every note.
+        // The moving cutoff is the whole acid trick.
+        if acid[p] {
+            let octave = if p >= 8 { 12.0 } else { 0.0 };
+            let f = hz(chord + octave);
+            let saw = (t * f).fract() * 2.0 - 1.0;
+            let k = (0.03 + 0.46 * (-26.0 * local).exp()).min(0.9);
+            lp += (saw - lp) * k;
+            sum += lp * env(local, step * 1.05, 0.003, 1.3) * 0.62;
+        }
+        if p % 4 == 0 {
+            let f = hz(chord - 12.0);
+            sum += (t * f * TAU).sin() * env(local, step * 3.0, 0.008, 1.4) * 0.26;
+        }
+
+        // Stab: a detuned power chord on the "and".  Quiet, because it is there
+        // for width, not for melody.
+        if p == 3 || p == 7 || p == 11 {
+            let mut stab = 0.0;
+            for iv in [12.0, 19.0, 24.0] {
+                let f = hz(chord + iv);
+                stab += (t * f).fract() * 2.0 - 1.0;
+                stab += ((t * f * 1.006).fract() * 2.0 - 1.0) * 0.6;
             }
-            // Lead: a slow arpeggio, quieter and detuned, so it sits behind.
-            if idx % 4 == 2 {
-                let f = hz(chord + 12.0 + arp[(idx / 4) % 4]);
-                sum += (t * f * 6.28).sin() * env(local, step * 2.0, 0.008, 2.0) * 0.22;
-                sum += (t * f * 1.005 * 6.28).sin() * env(local, step * 2.0, 0.008, 2.0) * 0.12;
-            }
-            // Hat: every step, very short, and only in the faster moods.
-            if minor && idx % 2 == 0 {
-                sum += noise[idx] * env(local, step * 0.4, 0.001, 3.0) * 0.10;
-            }
-            // Camp pad: a wide fifth that swells across the bar.
-            if !minor {
-                let f = hz(chord + 12.0);
-                sum += (t * f * 6.28).sin() * 0.08;
-                sum += (t * f * 1.5 * 6.28).sin() * 0.05;
-            }
-            sum * 0.75
-        }),
-        0.62,
-    )
+            sum += stab * env(local, step * 1.6, 0.004, 2.6) * 0.06 * duck;
+        }
+
+        // Pad: a wide fifth that swells and dips with the kick.
+        let f = hz(chord + 12.0);
+        let pad = (t * f * TAU).sin()
+            + 0.6 * (t * f * 1.5 * TAU).sin()
+            + 0.35 * (t * f * 2.0 * TAU).sin();
+        sum += pad * 0.065 * duck * (0.78 + 0.22 * (t * swell).sin());
+
+        // Fill: a snare roll and a noise riser over the last three sixteenths,
+        // so the loop hands itself back to the downbeat instead of restarting
+        // on a dime.  A fill has to be a rhythm too, not just a sweep.
+        if bar == 3 && p >= 13 {
+            let rise = (p - 13) as f32 / 3.0;
+            let crack = (t * 240.0 * TAU).sin() * 0.3;
+            sum += (band * 1.2 + crack) * env(local, step * 0.7, 0.001, 2.0) * (0.30 + 0.18 * rise);
+            sum += band * env(local, step, 0.002, 1.0) * (0.30 + 0.5 * rise);
+        }
+        sum * 0.9
+    });
+    finish_loop(out, 0.80)
+}
+
+/// The hub: the same rig with the drums pulled out.  A sub pulse like a heart,
+/// a slow arp, and a pad that never fully settles — somewhere to stand still,
+/// not somewhere to fall asleep.
+fn shelter_loop() -> Vec<i16> {
+    let bpm = 96.0;
+    let beat = 60.0 / bpm;
+    let step = beat / 4.0;
+    let len = beat * 16.0;
+    let steps = 64usize;
+    let dt = 1.0 / RATE as f32;
+    let prog: [f32; 4] = [3.0, -1.0, 5.0, 0.0];
+    let arp: [f32; 4] = [0.0, 4.0, 7.0, 11.0];
+    let mut phase = 0.0f32;
+    let swell = TAU / len * 2.0;
+
+    let out = wave(len, |t| {
+        let s = ((t / step) as usize).min(steps - 1);
+        let local = t - s as f32 * step;
+        let p = s % 16;
+        let bar = s / 16;
+        let chord = prog[bar % 4] - 5.0;
+        let mut sum = 0.0;
+
+        // Heartbeat: a soft sub hit on the bar, then a second one a sixteenth
+        // later.  Two hits per bar is enough to keep the room alive.
+        if p == 0 || p == 2 {
+            let kf = 40.0 + 70.0 * (-18.0 * local).exp();
+            phase += kf * TAU * dt;
+            sum += phase.sin() * env(local, 0.34, 0.004, 2.0) * 0.50;
+            sum += (t * hz(chord) * TAU).sin() * env(local, step * 5.0, 0.01, 1.2) * 0.20;
+        }
+
+        let f = hz(chord + 12.0);
+        let pad = (t * f * TAU).sin() * 0.5
+            + (t * f * 1.5 * TAU).sin() * 0.3
+            + (t * f * 2.0 * TAU).sin() * 0.18;
+        sum += pad * 0.24 * (0.8 + 0.2 * (t * swell).sin());
+
+        // Arp on the eighth, high and short: neon flicker rather than a lead.
+        if p % 2 == 0 {
+            let f = hz(chord + 24.0 + arp[(s / 2 + bar) % 4]);
+            sum += (t * f * TAU).sin() * env(local, step * 2.6, 0.006, 2.6) * 0.09;
+        }
+        sum * 0.9
+    });
+    finish_loop(out, 0.52)
+}
+
+/// Ramp the tail to zero and scale to `peak`.  The mixer restarts the loop a
+/// hair before the buffer ends, so the seam lands inside this ramp instead of
+/// on a hard cut — a plain `Sound` has no loop point of its own.
+fn finish_loop(mut samples: Vec<i16>, peak: f32) -> Vec<i16> {
+    let fade = (0.02 * RATE as f32) as usize;
+    let tail = fade.min(samples.len());
+    for i in 0..tail {
+        let k = i as f32 / fade as f32;
+        let j = samples.len() - 1 - i;
+        samples[j] = (samples[j] as f32 * k) as i16;
+    }
+    norm(samples, peak)
 }
 
 fn to_wave(samples: &[i16]) -> Wave {
@@ -548,6 +691,10 @@ struct Engine {
     music_gen: u32,
     /// Which floor the combat loop should be wearing.
     floor: usize,
+    /// Length of the loaded loop in seconds, and how far into it we are.  A
+    /// plain `Sound` has no loop point, so the restart is timed from here.
+    music_len: f32,
+    music_clock: f32,
 }
 
 impl Engine {
@@ -590,6 +737,8 @@ impl Engine {
             volume: 1.0,
             music_gen: 0,
             floor: 0,
+            music_len: 0.0,
+            music_clock: 0.0,
         })
     }
 
@@ -641,6 +790,8 @@ impl Engine {
             return;
         }
         let samples = music_loop(self.mood, self.floor);
+        self.music_len = samples.len() as f32 / RATE as f32;
+        self.music_clock = 0.0;
         let sound = load(&samples);
         unsafe {
             raylib_sys::SetSoundVolume(sound, 0.42 * self.volume);
@@ -664,21 +815,24 @@ impl Engine {
         if !self.enabled {
             return;
         }
-        // The loop is a plain Sound, so when the tail ends the next bar starts
-        // on the next frame.  One frame of gap is inaudible at 60 fps and it
-        // keeps the whole music system inside the same mixer as the effects.
-        let restart = match self.music {
-            Some(sound) => unsafe { !raylib_sys::IsSoundPlaying(sound) },
-            None => self.mood != Mood::None,
-        };
-        if restart {
-            self.music_gen += 1;
-            if let Some(old) = self.music.take() {
+        if self.music.is_none() {
+            if self.mood != Mood::None {
+                self.music_gen += 1;
+                self.rebuild_music();
+            }
+            return;
+        }
+        // Restart inside the tail ramp instead of waiting for the buffer to run
+        // out.  Waiting costs a frame of silence on every seam, which is enough
+        // to stumble a four-on-the-floor beat.
+        self.music_clock += dt;
+        if self.music_clock >= self.music_len - 0.02 {
+            self.music_clock = 0.0;
+            if let Some(sound) = self.music {
                 unsafe {
-                    raylib_sys::UnloadSound(old);
+                    raylib_sys::PlaySound(sound);
                 }
             }
-            self.rebuild_music();
         }
     }
 
@@ -847,30 +1001,95 @@ mod tests {
         }
     }
 
+    /// Root-mean-square of a buffer, in the same units as the samples.
+    fn rms(samples: &[i16]) -> f32 {
+        let sum: f64 = samples.iter().map(|s| (*s as f64) * (*s as f64)).sum();
+        (sum / samples.len() as f64).sqrt() as f32
+    }
+
+    /// Peak amplitude in the first 30 ms of every beat, as a share of full
+    /// scale.  A four-on-the-floor loop lights up nearly every entry; a pad
+    /// with the odd kick does not.
+    fn beat_peaks(samples: &[i16], bpm: f32) -> Vec<f32> {
+        let beat = (60.0 / bpm * RATE as f32) as usize;
+        let window = (0.03 * RATE as f32) as usize;
+        samples
+            .chunks(beat)
+            .filter(|c| c.len() >= window)
+            .map(|c| {
+                let w = &c[..window.min(c.len())];
+                w.iter().map(|s| s.abs()).max().unwrap_or(0) as f32 / 32000.0
+            })
+            .collect()
+    }
+
     #[test]
-    fn music_loops_are_eight_seconds_and_clip_free() {
+    fn music_loops_are_whole_bars_and_clip_free() {
         for mood in [Mood::Combat, Mood::Boss, Mood::Shelter] {
             let samples = music_loop(mood, 0);
             let seconds = samples.len() as f32 / RATE as f32;
-            assert!(
-                (7.0..=9.0).contains(&seconds),
-                "{:?} loop is {} s",
-                mood,
-                seconds
-            );
+            // Four bars: the shelter at 96 BPM is the slowest, the boss at
+            // 172 the fastest, so the pair of bounds covers every floor.
+            assert!(seconds >= 5.0 && seconds <= 10.2, "{:?} loop is {} s", mood, seconds);
             assert!(samples.iter().all(|s| *s < 32767 && *s > -32767));
+            // The tail must reach silence, or the timed restart clicks.
+            assert!(samples[samples.len() - 1].abs() < 400, "{:?} tail is not faded", mood);
         }
     }
 
     #[test]
-    fn a_floor_lifts_the_combat_key() {
+    fn a_floor_lifts_the_combat_key_and_the_tempo() {
         let base = music_loop(Mood::Combat, 0);
         let deep = music_loop(Mood::Combat, 5);
-        assert_eq!(base.len(), deep.len());
-        // Lifting the key and the tempo must actually rewrite the samples,
-        // not just be a field somewhere.
-        let changed = base.iter().zip(deep.iter()).filter(|(a, b)| a != b).count();
-        assert!(changed > base.len() / 2, "floor 5 sounds identical: {}", changed);
+        // A raised key is also a tighter tempo, so the same four bars are
+        // shorter on a deeper floor — that is the whole point of the lift.
+        assert!(deep.len() < base.len(), "floor 5 is not faster: {} vs {}", deep.len(), base.len());
+        let changed = base
+            .iter()
+            .zip(deep.iter())
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(changed > deep.len() / 2, "floor 5 sounds identical: {}", changed);
+    }
+
+
+    #[test]
+    fn combat_drives_harder_than_the_shelter() {
+        let combat = music_loop(Mood::Combat, 0);
+        let boss = music_loop(Mood::Boss, 0);
+        let shelter = music_loop(Mood::Shelter, 0);
+        let strong = |peaks: &[f32]| peaks.iter().filter(|p| **p > 0.45).count();
+        let c = beat_peaks(&combat, 148.0);
+        let b = beat_peaks(&boss, 172.0);
+        let s = beat_peaks(&shelter, 96.0);
+        // Four on the floor: nearly every beat has to open on a kick, not just
+        // the first beat of the bar.  That is the difference between a pulse
+        // and a pad.
+        assert!(
+            strong(&c) * 10 >= c.len() * 9,
+            "combat: {}/{} beats land",
+            strong(&c),
+            c.len()
+        );
+        assert!(
+            strong(&b) * 10 >= b.len() * 9,
+            "boss: {}/{} beats land",
+            strong(&b),
+            b.len()
+        );
+        assert!(
+            strong(&c) > strong(&s) * 3,
+            "shelter is as busy as combat: {} vs {}",
+            strong(&s),
+            strong(&c)
+        );
+        // And it has to carry more weight, not just more hits.
+        assert!(
+            rms(&combat) > rms(&shelter) * 1.15,
+            "combat rms {:.0} vs shelter {:.0}",
+            rms(&combat),
+            rms(&shelter)
+        );
     }
 
     #[test]

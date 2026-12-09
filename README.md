@@ -354,8 +354,9 @@ applies a saved value on the next frame.
   the burn / chill / freeze clocks.  Pure maths, no drawing.
 - `src/talents.rs` — The generated 天赋 board: five branches x forty layers x five candidates,
   a thousand nodes from one integer hash, and the save-side picks that reconstruct it.
-- `src/audio.rs` — The whole sound layer, synthesised at boot: twenty-four effects (three voices
-  each), three eight-second music loops from one sequencer, and a no-device silent fallback.
+- `src/audio.rs` — The whole sound layer, synthesised at boot: twenty-two effects (three voices
+  each), three four-bar music loops from one sequencer — 148 BPM drive, 172 BPM boss, 96 BPM hub —
+  and a no-device silent fallback.
 - `src/bullets.rs` — The projectile renderer: one silhouette per weapon.
 - `src/palette.rs` — The colours the whole game draws with.
 - `src/platforms.rs` — Room materials, platform shapes and the ground drawn under each room.

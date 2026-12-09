@@ -15,3 +15,6 @@ Thumbs.db
 # only ships the sprites and backdrops cut from them under assets/sprites
 # and assets/backgrounds.
 /assets/ref/
+
+# 音频导出（--dump-audio 与试听用的 wav/raw），不进仓库。
+/dump/
