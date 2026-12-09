@@ -7,6 +7,7 @@ mod dungeon;
 mod elements;
 mod game;
 mod loadout;
+mod paint;
 mod palette;
 mod particles;
 mod platforms;
@@ -19,6 +20,7 @@ mod ui;
 mod ui_atlas;
 mod ui_hud_atlas;
 mod vendor_frames;
+mod view;
 mod widgets;
 
 use game::{
@@ -32,9 +34,15 @@ use particles::{Fx, LAYER_BACK, LAYER_FRONT, LAYER_UI};
 use gizlet_device_input::{Button, Input};
 use loadout::{Rarity, Roll};
 use platforms::Material;
-use raylib_sys::{Color, DrawEllipse, Vector2 as Vec2};
+use raylib_sys::{
+    Color,
+    Vector2 as Vec2,
+};
+use crate::paint::{
+    ellipse as DrawEllipse,
+};
 use sprites::SpriteBank;
-use std::ffi::{c_float, c_int, CString};
+use std::ffi::{c_int, CString};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use ui::UiFont;
@@ -50,6 +58,8 @@ struct Assets {
     ui_hud: UiFont,
     sprites: SpriteBank,
     backgrounds: backgrounds::BackgroundBank,
+    /// 整屏的扫描线，开局烘一次。见 `bake_scanlines`。
+    scanlines: raylib_sys::Texture2D,
 }
 
 // GPU handles are only touched from the main/raylib thread. Keeping the
@@ -58,6 +68,18 @@ unsafe impl Send for Assets {}
 unsafe impl Sync for Assets {}
 
 static ASSETS: OnceLock<Assets> = OnceLock::new();
+
+/// 关窗前统一释放。三个出口（正常退出、基准、截图）共用这一份——之前
+/// 这几处各写一遍，其中两处把 `ui_hud` 释放了两次、`ui` 一次都没释放。
+unsafe fn unload_assets() {
+    if let Some(assets) = ASSETS.get() {
+        assets.ui.unload();
+        assets.ui_hud.unload();
+        assets.sprites.unload();
+        assets.backgrounds.unload();
+        raylib_sys::UnloadTexture(assets.scanlines);
+    }
+}
 
 pub(crate) unsafe fn assets() -> &'static Assets {
     ASSETS.get().expect("assets not initialized")
@@ -85,19 +107,24 @@ fn text_scale(size: i32) -> f32 {
 }
 
 pub(crate) unsafe fn fill_rect(x: f32, y: f32, w: f32, h: f32, c: Color) {
-    raylib_sys::DrawRectangle(x as c_int, y as c_int, w as c_int, h as c_int, c);
+    paint::rect_f(x, y, w, h, c);
 }
 
 pub(crate) unsafe fn outline_rect(x: f32, y: f32, w: f32, h: f32, c: Color) {
-    raylib_sys::DrawRectangleLines(x as c_int, y as c_int, w as c_int, h as c_int, c);
+    paint::rectangle_lines(x as c_int, y as c_int, w as c_int, h as c_int, c);
 }
 
 pub(crate) unsafe fn fill_circle(x: f32, y: f32, radius: f32, c: Color) {
-    raylib_sys::DrawCircle(x as c_int, y as c_int, radius as c_float, c);
+    paint::circle_f(x, y, radius, c);
 }
 
 pub(crate) unsafe fn line(x1: f32, y1: f32, x2: f32, y2: f32, c: Color) {
-    raylib_sys::DrawLine(x1 as c_int, y1 as c_int, x2 as c_int, y2 as c_int, c);
+    paint::line_ex(
+        Vec2 { x: x1, y: y1 },
+        Vec2 { x: x2, y: y2 },
+        1.0,
+        c,
+    );
 }
 
 pub(crate) unsafe fn text(value: &str, x: i32, y: i32, size: i32, c: Color) {
@@ -171,8 +198,8 @@ pub(crate) unsafe fn vignette(strength: u8) {
         b: 14,
         a: strength,
     };
-    raylib_sys::DrawRectangleGradientV(0, 0, SCREEN_W as c_int, 92, dark, clear);
-    raylib_sys::DrawRectangleGradientV(
+    paint::rectangle_gradient_v(0, 0, SCREEN_W as c_int, 92, dark, clear);
+    paint::rectangle_gradient_v(
         0,
         SCREEN_H as c_int - 92,
         SCREEN_W as c_int,
@@ -180,8 +207,8 @@ pub(crate) unsafe fn vignette(strength: u8) {
         clear,
         dark,
     );
-    raylib_sys::DrawRectangleGradientH(0, 0, 104, SCREEN_H as c_int, dark, clear);
-    raylib_sys::DrawRectangleGradientH(
+    paint::rectangle_gradient_h(0, 0, 104, SCREEN_H as c_int, dark, clear);
+    paint::rectangle_gradient_h(
         SCREEN_W as c_int - 104,
         0,
         104,
@@ -191,10 +218,57 @@ pub(crate) unsafe fn vignette(strength: u8) {
     );
 }
 
-pub(crate) unsafe fn draw_screen_fx() {
+/// 扫描线是每 4 行一条的 1 px 黑线，整屏下来 120 条。以前每帧都画 120 个
+/// 矩形——一帧两千次提交里它独占一百多次，而这一层从头到尾没变过。开局把
+/// 它烘成一张 640×480 的贴图，整帧只剩一次贴图绘制，画面逐像素不变。
+///
+/// 四边那 4 个暗角矩形没有一起烘：它们压在扫描线之上，烘焙时无法重现
+/// "先叠线再叠边框" 的两次混合，留着现画更忠实，反正只有 4 次。
+unsafe fn bake_scanlines() -> raylib_sys::Texture2D {
+    let blank = Color {
+        r: 0,
+        g: 0,
+        b: 0,
+        a: 0,
+    };
+    let mut image = raylib_sys::GenImageColor(SCREEN_W, SCREEN_H, blank);
     for y in (0..SCREEN_H).step_by(4) {
-        fill_rect(0.0, y as f32, SCREEN_W as f32, 1.0, SCANLINE);
+        raylib_sys::ImageDrawRectangle(&mut image, 0, y, SCREEN_W, 1, SCANLINE);
     }
+    let texture = raylib_sys::LoadTextureFromImage(image);
+    raylib_sys::SetTextureFilter(
+        texture,
+        raylib_sys::TextureFilter::TEXTURE_FILTER_POINT as c_int,
+    );
+    raylib_sys::UnloadImage(image);
+    texture
+}
+
+pub(crate) unsafe fn draw_screen_fx() {
+    let scanlines = assets().scanlines;
+    paint::texture_pro(
+        scanlines,
+        raylib_sys::Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: SCREEN_W as f32,
+            height: SCREEN_H as f32,
+        },
+        raylib_sys::Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: SCREEN_W as f32,
+            height: SCREEN_H as f32,
+        },
+        Vec2 { x: 0.0, y: 0.0 },
+        0.0,
+        Color {
+            r: 255,
+            g: 255,
+            b: 255,
+            a: 255,
+        },
+    );
     fill_rect(0.0, 0.0, SCREEN_W as f32, 4.0, tint(DARK, 150));
     fill_rect(
         0.0,
@@ -1153,6 +1227,7 @@ unsafe fn draw_world(game: &Game) {
         rotation: 0.0,
         zoom: 1.0,
     };
+    paint::flush();
     raylib_sys::BeginMode2D(camera);
     let accent = room_accent(game);
     let material = Material::of_room(game.room_index);
@@ -1181,10 +1256,19 @@ unsafe fn draw_world(game: &Game) {
         }
     }
     draw_player(&game.player, game.hero);
+    // 房间有 1280 px 宽，视口只有 640：一场打下来接近一半的子弹在镜头外。
+    // 每颗子弹六七个图元，剔掉屏外的省的是实打实的提交次数。留 32 px 余量，
+    // 正好盖住最长的拖尾（30 px）和命中抖动。
+    let left = game.camera_x - 32.0;
+    let right = game.camera_x + SCREEN_W as f32 + 32.0;
     for bullet in &game.bullets {
+        if bullet.x < left || bullet.x > right {
+            continue;
+        }
         draw_bullet(bullet, game.time);
     }
     game.particles.draw_layer(LAYER_FRONT);
+    paint::flush();
     raylib_sys::EndMode2D();
     draw_screen_fx();
 }
@@ -1243,8 +1327,8 @@ unsafe fn boon_sigil(cx: f32, cy: f32, kind: BoonKind, color: Color) {
     // text tell them apart.  Eight glyphs stay readable at 152 px wide.
     match kind.family() {
         BoonFamily::Power => {
-            raylib_sys::DrawPoly(c, 3, 11.0, 90.0, color);
-            raylib_sys::DrawPoly(c, 3, 5.0, 90.0, tint(DARK, 210));
+            paint::poly(c, 3, 11.0, 90.0, color);
+            paint::poly(c, 3, 5.0, 90.0, tint(DARK, 210));
         }
         BoonFamily::Rapid => {
             line(cx + 4.0, cy - 12.0, cx - 5.0, cy + 1.0, color);
@@ -1259,7 +1343,7 @@ unsafe fn boon_sigil(cx: f32, cy: f32, kind: BoonKind, color: Color) {
         }
         BoonFamily::Pierce => {
             fill_rect(cx - 12.0, cy - 2.0, 24.0, 2.0, color);
-            raylib_sys::DrawTriangle(
+            paint::triangle(
                 Vec2 { x: cx + 15.0, y: cy - 1.0 },
                 Vec2 { x: cx + 5.0, y: cy - 7.0 },
                 Vec2 { x: cx + 5.0, y: cy + 7.0 },
@@ -1268,7 +1352,7 @@ unsafe fn boon_sigil(cx: f32, cy: f32, kind: BoonKind, color: Color) {
             fill_rect(cx - 2.0, cy - 10.0, 2.0, 20.0, tint(color, 120));
         }
         BoonFamily::Crit => {
-            raylib_sys::DrawRing(c, 8.0, 10.0, 0.0, 360.0, 20, color);
+            paint::ring(c, 8.0, 10.0, 0.0, 360.0, 20, color);
             fill_rect(cx - 1.0, cy - 14.0, 2.0, 6.0, color);
             fill_rect(cx - 1.0, cy + 8.0, 2.0, 6.0, color);
             fill_rect(cx - 14.0, cy - 1.0, 6.0, 2.0, color);
@@ -1276,8 +1360,8 @@ unsafe fn boon_sigil(cx: f32, cy: f32, kind: BoonKind, color: Color) {
             fill_circle(cx, cy, 2.0, color);
         }
         BoonFamily::Leech => {
-            raylib_sys::DrawRing(c, 7.0, 9.5, 30.0, 330.0, 22, color);
-            raylib_sys::DrawPoly(
+            paint::ring(c, 7.0, 9.5, 30.0, 330.0, 22, color);
+            paint::poly(
                 Vec2 { x: cx, y: cy - 12.0 },
                 3,
                 5.0,
@@ -1287,8 +1371,8 @@ unsafe fn boon_sigil(cx: f32, cy: f32, kind: BoonKind, color: Color) {
             fill_circle(cx, cy, 2.0, color);
         }
         BoonFamily::Aegis => {
-            raylib_sys::DrawPoly(c, 6, 11.0, 90.0, color);
-            raylib_sys::DrawPoly(c, 6, 6.5, 90.0, tint(DARK, 210));
+            paint::poly(c, 6, 11.0, 90.0, color);
+            paint::poly(c, 6, 6.5, 90.0, tint(DARK, 210));
         }
         BoonFamily::Sprint => {
             for k in 0..2 {
@@ -1592,12 +1676,12 @@ unsafe fn shop_icon(cx: f32, cy: f32, item: game::ShopItem, color: Color) {
             fill_rect(cx - 9.0, cy - 2.0, 18.0, 4.0, color);
         }
         game::ShopItem::Shield => {
-            raylib_sys::DrawPoly(c, 6, 9.0, 90.0, color);
-            raylib_sys::DrawPoly(c, 6, 5.0, 90.0, tint(DARK, 220));
+            paint::poly(c, 6, 9.0, 90.0, color);
+            paint::poly(c, 6, 5.0, 90.0, tint(DARK, 220));
         }
         game::ShopItem::Power => {
             fill_rect(cx - 1.5, cy - 8.0, 3.0, 13.0, color);
-            raylib_sys::DrawTriangle(
+            paint::triangle(
                 Vec2 { x: cx, y: cy - 11.0 },
                 Vec2 { x: cx - 6.0, y: cy - 3.0 },
                 Vec2 { x: cx + 6.0, y: cy - 3.0 },
@@ -1613,25 +1697,25 @@ unsafe fn shop_icon(cx: f32, cy: f32, item: game::ShopItem, color: Color) {
         game::ShopItem::Reforge => {
             // 螺丝刀：粗柄、细杆、斜刃。28 px 里比扳手更好认，也不会和
             // 上方的六角护盾撞形。
-            raylib_sys::DrawLineEx(
+            paint::line_ex(
                 Vec2 { x: cx - 9.0, y: cy + 9.0 },
                 Vec2 { x: cx - 5.0, y: cy + 5.0 },
                 5.0,
                 color,
             );
-            raylib_sys::DrawLineEx(
+            paint::line_ex(
                 Vec2 { x: cx - 5.0, y: cy + 5.0 },
                 Vec2 { x: cx + 3.0, y: cy - 3.0 },
                 2.5,
                 color,
             );
-            raylib_sys::DrawTriangle(
+            paint::triangle(
                 Vec2 { x: cx + 7.0, y: cy - 7.0 },
                 Vec2 { x: cx + 2.0, y: cy - 2.0 },
                 Vec2 { x: cx + 2.0, y: cy - 6.0 },
                 color,
             );
-            raylib_sys::DrawTriangle(
+            paint::triangle(
                 Vec2 { x: cx + 7.0, y: cy - 7.0 },
                 Vec2 { x: cx + 2.0, y: cy - 2.0 },
                 Vec2 { x: cx + 6.0, y: cy - 2.0 },
@@ -1865,8 +1949,8 @@ unsafe fn event_icon(cx: f32, cy: f32, kind: game::EventKind, index: usize, colo
             fill_rect(cx + 6.0, cy - 6.0, 3.0, 4.0, color);
         }
         (game::EventKind::Merchant, _) => {
-            raylib_sys::DrawPoly(c, 4, 8.0, 45.0, color);
-            raylib_sys::DrawPoly(c, 4, 4.0, 45.0, tint(DARK, 235));
+            paint::poly(c, 4, 8.0, 45.0, color);
+            paint::poly(c, 4, 4.0, 45.0, tint(DARK, 235));
         }
         (game::EventKind::Agent, 0) => {
             // 补给箱：盖子上一个十字。
@@ -1884,8 +1968,8 @@ unsafe fn event_icon(cx: f32, cy: f32, kind: game::EventKind, index: usize, colo
         }
         (game::EventKind::Altar, 0) => {
             // 一滴血：尖朝上的菱形。
-            raylib_sys::DrawPoly(c, 4, 9.0, 0.0, color);
-            raylib_sys::DrawPoly(c, 4, 4.0, 0.0, tint(DARK, 235));
+            paint::poly(c, 4, 9.0, 0.0, color);
+            paint::poly(c, 4, 4.0, 0.0, tint(DARK, 235));
         }
         (game::EventKind::Altar, _) => {
             // 护盾电池：一节电芯，顶上一个正极帽。画成盾牌在这个尺寸下
@@ -2047,7 +2131,7 @@ unsafe fn draw_epilogue(game: &Game) {
     widgets::outline_slab(bx, badge_y, bw, 26.0, ink(color, 190.0));
     fill_rect(bx, badge_y, bw - widgets::CUT, 2.0, ink(color, 255.0));
     // 一颗菱形灯在左端，给牌子一个"亮着"的实物感。
-    raylib_sys::DrawPoly(
+    paint::poly(
         Vec2 { x: bx + 16.0, y: badge_y + 13.0 },
         4,
         4.5,
@@ -2356,6 +2440,7 @@ pub(crate) unsafe fn draw_current(game: &Game) {
         Scene::Paused => draw_paused(game),
     }
     draw_ui_fx(game);
+    paint::flush();
 }
 
 /// A late-run loadout: high rate of fire plus every stacking boon maxed, so
@@ -2583,15 +2668,30 @@ fn demo_shelter(game: &mut Game) {
 fn main() {
     let title = CString::new("霓虹裂隙 V2").unwrap();
     unsafe {
+        // 可缩放窗口：画面按 640×480 画进一张渲染纹理，再由 view 层等比
+        // 放大贴到窗口里，所以窗口多大都不影响游戏内的坐标。掌机的屏就是
+        // 640×480，没有窗口可拖，这两个开关也就没有必要。
+        if !view::HANDHELD {
+            raylib_sys::SetConfigFlags(
+                raylib_sys::ConfigFlags::FLAG_WINDOW_RESIZABLE as std::ffi::c_uint,
+            );
+        }
         raylib_sys::InitWindow(SCREEN_W, SCREEN_H, title.as_ptr());
+        if !view::HANDHELD {
+            raylib_sys::SetWindowMinSize(320, 240);
+        }
         raylib_sys::SetTargetFPS(60);
         let _ = ASSETS.set(Assets {
             ui: UiFont::load(),
             ui_hud: UiFont::load_hud(),
             sprites: SpriteBank::load(),
             backgrounds: backgrounds::BackgroundBank::load(),
+            scanlines: bake_scanlines(),
         });
     }
+    // 截图和基准测试要的是可复现的 640×480 原始像素，所以窗口尺寸只在
+    // 真正进入游戏后由存档里的显示方式决定。
+    let mut view = unsafe { view::View::new(false) };
 
     let mut game = Game::new(save::load());
     // Reseed the room cosmetics from the wall clock, so a fresh launch
@@ -2633,13 +2733,7 @@ fn main() {
         unsafe {
             println!("raylib GetFPS() during the last pass: {}", raylib_sys::GetFPS());
             raylib_sys::CloseWindow();
-            if let Some(assets) = ASSETS.get() {
-                assets.ui.unload();
-            assets.ui_hud.unload();
-                assets.ui_hud.unload();
-                assets.sprites.unload();
-                assets.backgrounds.unload();
-            }
+            unload_assets();
         }
         return;
     }
@@ -3681,8 +3775,18 @@ fn main() {
             }
         }
         unsafe {
+            // 截图默认走 640×480 的原始像素，商店图要的是一倍图。把
+            // NR_CAPTURE_SCALE 设成任意值就会按存档里的窗口逻辑放大后再截，
+            // 拍的正是玩家看到的那个缩放路径，省得拿放大镜比像素。
+            let scaled = std::env::var_os("NR_CAPTURE_SCALE").is_some();
+            if scaled {
+                view.apply(false);
+            }
             for _ in 0..4 {
                 raylib_sys::BeginDrawing();
+                if scaled {
+                    view.begin();
+                }
                 if scene.starts_with("anim") {
                     let offset = scene
                         .split_once(':')
@@ -3696,18 +3800,15 @@ fn main() {
                 } else {
                     draw_current(&game);
                 }
+                if scaled {
+                    view.end();
+                }
                 raylib_sys::EndDrawing();
             }
             let file = CString::new(path).unwrap();
             raylib_sys::TakeScreenshot(file.as_ptr());
             raylib_sys::CloseWindow();
-            if let Some(assets) = ASSETS.get() {
-                assets.ui.unload();
-            assets.ui_hud.unload();
-                assets.ui_hud.unload();
-                assets.sprites.unload();
-                assets.backgrounds.unload();
-            }
+            unload_assets();
         }
         return;
     }
@@ -3721,6 +3822,9 @@ fn main() {
     let mut last = started;
     // 0 forces the first frame to apply whatever the save file asks for.
     let mut applied_fps = 0u32;
+    // 窗口尺寸也照这个规矩来：开机第一帧才照存档摆窗口，否则截图和基准
+    // 测试就拿不到 640×480 的原始像素。
+    let mut applied_window = u8::MAX;
 
     while !unsafe { raylib_sys::WindowShouldClose() } {
         let now = Instant::now();
@@ -3746,21 +3850,28 @@ fn main() {
             unsafe { raylib_sys::SetTargetFPS(applied_fps.clamp(30, 240) as i32) };
         }
 
+        // F11 顺手切一次：设置面板离得远，想看大画面的人不该先翻两层菜单。
+        if unsafe { raylib_sys::IsKeyPressed(raylib_sys::KeyboardKey::KEY_F11 as i32) } {
+            game.cycle_window();
+        }
+        if game.save.window != applied_window {
+            applied_window = game.save.window;
+            unsafe { view.apply(applied_window == 1) };
+        }
+
         unsafe {
             raylib_sys::BeginDrawing();
+            view.begin();
             draw_current(&game);
+            view.end();
             raylib_sys::EndDrawing();
         }
     }
 
     audio::shutdown();
     unsafe {
+        view.unload();
         raylib_sys::CloseWindow();
-        if let Some(assets) = ASSETS.get() {
-            assets.ui.unload();
-            assets.ui_hud.unload();
-            assets.sprites.unload();
-            assets.backgrounds.unload();
-        }
+        unload_assets();
     }
 }

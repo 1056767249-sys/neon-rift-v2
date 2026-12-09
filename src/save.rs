@@ -29,6 +29,10 @@ pub struct SaveData {
     /// Target frame rate the host applies every time it changes.
     #[serde(default = "default_fps")]
     pub fps: u32,
+    /// 显示方式：0 窗口、1 全屏。画面本身按窗口尺寸等比缩放，这里只记
+    /// 玩家挑的那一种，省得每次开机都要重挑。
+    #[serde(default)]
+    pub window: u8,
     /// Sound on/off.  Kept in the save because a player who plays after dark
     /// should not have to re-mute the game every launch.
     #[serde(default = "default_true")]
@@ -96,6 +100,7 @@ impl Default for SaveData {
             shake: true,
             weather: true,
             fps: 60,
+            window: 0,
             sound: true,
             hero: 0,
             unlocked: default_unlocked(),
@@ -195,6 +200,7 @@ mod tests {
             shake: false,
             weather: false,
             fps: 144,
+            window: 1,
             sound: false,
             hero: 3,
             unlocked: 0b001_1011,
@@ -243,6 +249,13 @@ mod tests {
         let text = r#"{"version":2,"echoes":8,"runs":2,"best_room":1,"vitality":0,"damage":0,"dash":0}"#;
         let data: SaveData = serde_json::from_str(text).unwrap();
         assert!(!data.fx_lite);
+    }
+
+    #[test]
+    fn saves_without_a_window_setting_open_windowed() {
+        let text = r#"{"version":3,"echoes":0,"runs":0,"best_room":0,"vitality":0,"damage":0,"dash":0}"#;
+        let data: SaveData = serde_json::from_str(text).unwrap();
+        assert_eq!(data.window, 0);
     }
 
     #[test]

@@ -1,8 +1,18 @@
 use crate::ui_atlas::{UI_ADVANCE, UI_ATLAS_COLS, UI_CELL, UI_CHARS};
 use crate::ui_hud_atlas::{HUD_ADVANCE, HUD_ATLAS_COLS, HUD_CELL, HUD_CHARS};
 use raylib_sys::{
-    Color, DrawTexturePro, LoadImageFromMemory, LoadTextureFromImage, Rectangle, SetTextureFilter,
-    Texture2D, TextureFilter, UnloadImage, Vector2,
+    Color,
+    LoadImageFromMemory,
+    LoadTextureFromImage,
+    Rectangle,
+    SetTextureFilter,
+    Texture2D,
+    TextureFilter,
+    UnloadImage,
+    Vector2,
+};
+use crate::paint::{
+    texture_pro as DrawTexturePro,
 };
 use std::ffi::{c_int, c_uchar, CString};
 
@@ -18,8 +28,27 @@ pub struct UiFont {
     texture: Texture2D,
     cell: usize,
     cols: usize,
-    chars: &'static str,
     advance: &'static [u8],
+    /// 码点 → 格子序号。字表有 1300 多个字形，原来每个字都 `position()`
+    /// 线性扫一遍，一屏 HUD 几百个字就是几十万次比较——这是上一轮
+    /// 剖出来 800 µs 的来源。开一张 64K 的直接表，查表就是一次寻址。
+    lookup: Vec<u16>,
+}
+
+/// 表里没有这个字。
+const MISSING: u16 = u16::MAX;
+
+fn build_lookup(chars: &str) -> Vec<u16> {
+    let mut lookup = vec![MISSING; 0x1_0000];
+    for (index, ch) in chars.chars().enumerate() {
+        let code = ch as usize;
+        // 重复字以第一次出现为准——原来 `position()` 也是这么取的，改
+        // 成查表后要保证结果逐像素一致。
+        if code < lookup.len() && index < MISSING as usize && lookup[code] == MISSING {
+            lookup[code] = index as u16;
+        }
+    }
+    lookup
 }
 
 impl UiFont {
@@ -57,8 +86,22 @@ impl UiFont {
             texture,
             cell,
             cols,
-            chars,
             advance,
+            lookup: build_lookup(chars),
+        }
+    }
+
+    /// 字形在字表里的序号。表外字符（表情、生僻字）返回 `None`，绘制时
+    /// 直接跳过，和原来的线性扫描行为一致。
+    #[inline]
+    fn index_of(&self, ch: char) -> Option<usize> {
+        let code = ch as usize;
+        if code >= self.lookup.len() {
+            return None;
+        }
+        match self.lookup[code] {
+            MISSING => None,
+            index => Some(index as usize),
         }
     }
 
@@ -77,7 +120,7 @@ impl UiFont {
                 cy += line_h;
                 continue;
             }
-            let Some(index) = self.chars.chars().position(|value| value == ch) else {
+            let Some(index) = self.index_of(ch) else {
                 continue;
             };
             let advance = self.advance[index] as f32;
@@ -108,9 +151,7 @@ impl UiFont {
     pub fn width(&self, text: &str, scale: f32) -> f32 {
         text.chars()
             .filter_map(|ch| {
-                self.chars
-                    .chars()
-                    .position(|value| value == ch)
+                self.index_of(ch)
                     .map(|index| self.advance[index] as f32 * scale)
             })
             .sum()

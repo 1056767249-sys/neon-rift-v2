@@ -208,6 +208,22 @@ pub fn kit_cost(index: usize) -> u32 {
     }
 }
 
+/// 设置面板里那一行显示方式的值。存的是一个 u8，读出来的是玩家看得懂
+/// 的两个字；写死成两档是因为再多一档就要解释"为什么窗口比屏幕小"。
+pub fn window_label(mode: u8) -> &'static str {
+    if mode == 1 {
+        "全屏"
+    } else {
+        "窗口"
+    }
+}
+
+/// 设置面板要不要「显示方式」那一行。
+///
+/// 掌机的屏固定 640×480，窗口和全屏是同一件事，摆一个按下去没有反应的
+/// 开关只会让人以为是坏了。桌面构建里这行照旧存在。
+pub const HAS_DISPLAY_TOGGLE: bool = !cfg!(feature = "gizlet-os");
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum WeaponKind {
@@ -5419,7 +5435,8 @@ pub fn start_wave(&mut self) {
                 1 => LAMP_COUNT,
                 _ => 2,
             },
-            Panel::Options => 5,
+            // 设置五行，桌面多一行显示方式。
+            Panel::Options => 5 + HAS_DISPLAY_TOGGLE as usize,
         }
     }
 
@@ -5541,7 +5558,9 @@ pub fn start_wave(&mut self) {
             1 => self.toggle_shake(),
             2 => self.toggle_weather(),
             3 => self.toggle_sound(),
-            _ => self.cycle_fps(),
+            4 => self.cycle_fps(),
+            5 if HAS_DISPLAY_TOGGLE => self.cycle_window(),
+            _ => {}
         }
     }
 
@@ -5728,6 +5747,19 @@ pub fn start_wave(&mut self) {
         };
         self.save_dirty = true;
         self.toast = format!("目标帧率 · {}", self.save.fps);
+        self.toast_timer = 1.6;
+    }
+
+    /// 窗口 / 全屏两档。倍数不在设置里挑：画面本来就按窗口尺寸等比缩放，
+    /// 多一个倍数选项只会和"拖窗口"打架。掌机上没有窗口可言，这一项不显示，
+    /// 存档里的值也原样留着不用。
+    pub fn cycle_window(&mut self) {
+        if !HAS_DISPLAY_TOGGLE {
+            return;
+        }
+        self.save.window = (self.save.window + 1) % 2;
+        self.save_dirty = true;
+        self.toast = format!("显示 · {}", window_label(self.save.window));
         self.toast_timer = 1.6;
     }
 

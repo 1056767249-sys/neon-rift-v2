@@ -18,8 +18,17 @@
 
 use crate::game::{Rect, SCREEN_H, WORLD_W};
 use raylib_sys::{
-    Color, DrawCircle, DrawEllipse, DrawLine, DrawRectangle, DrawRectangleGradientV,
-    DrawRectangleLines, DrawTriangle, Vector2,
+    Color,
+    Vector2,
+};
+use crate::paint::{
+    circle as DrawCircle,
+    ellipse as DrawEllipse,
+    line as DrawLine,
+    rectangle as DrawRectangle,
+    rectangle_gradient_v as DrawRectangleGradientV,
+    rectangle_lines as DrawRectangleLines,
+    triangle as DrawTriangle,
 };
 
 /// What a platform is made of.  One per painted room.

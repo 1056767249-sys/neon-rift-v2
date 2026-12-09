@@ -14,7 +14,16 @@ use crate::palette::{
     tint, BOSS, CYAN, GREEN, MAGENTA, ORANGE, RED, TEXT, YELLOW,
 };
 use raylib_sys::{
-    Color, DrawCircle, DrawLineEx, DrawPoly, DrawRectangle, DrawRing, DrawTriangle, Vector2,
+    Color,
+    Vector2,
+};
+use crate::paint::{
+    circle as DrawCircle,
+    line_ex as DrawLineEx,
+    poly as DrawPoly,
+    rectangle as DrawRectangle,
+    ring as DrawRing,
+    triangle as DrawTriangle,
 };
 
 unsafe fn fill_rect(x: f32, y: f32, w: f32, h: f32, c: Color) {

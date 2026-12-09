@@ -11,8 +11,17 @@
 //! backdrop costs one draw call plus the weather overlay.
 
 use crate::game::{SCREEN_H, SCREEN_W};
+use crate::paint;
 use raylib_sys::{
-    Color, DrawRectangle, DrawRectangleGradientV, DrawTexturePro, Rectangle, Texture2D, Vector2,
+    Color,
+    Rectangle,
+    Texture2D,
+    Vector2,
+};
+use crate::paint::{
+    rectangle as DrawRectangle,
+    rectangle_gradient_v as DrawRectangleGradientV,
+    texture_pro as DrawTexturePro,
 };
 
 /// Number of painted rooms: one per theme.
@@ -293,7 +302,7 @@ unsafe fn weather_rain(time: f32, slant: f32, count: u32, alpha: u8) {
         let y = ((time * speed + phase) % 560.0) - 60.0;
         let len = 8.0 + ((seed >> 24) % 5) as f32 * 2.0;
         let x = x0 + y * slant;
-        raylib_sys::DrawLine(
+        paint::line(
             x as i32,
             y as i32,
             (x + slant * len) as i32,
@@ -319,7 +328,7 @@ unsafe fn weather_rain(time: f32, slant: f32, count: u32, alpha: u8) {
         let len = 16.0 + ((seed >> 24) % 7) as f32 * 3.0;
         let x = x0 + y * slant;
         let bright = ((alpha as f32) * 2.4).min(255.0) as u8;
-        raylib_sys::DrawLineEx(
+        paint::line_ex(
             Vector2 { x, y },
             Vector2 {
                 x: x + slant * len,
@@ -448,7 +457,7 @@ unsafe fn weather_fog(time: f32) {
         }, 62);
         let dim = tint(accent, 34);
         let clear = tint(accent, 0);
-        raylib_sys::DrawRectangleGradientEx(
+        paint::rectangle_gradient_ex(
             Rectangle {
                 x,
                 y,
@@ -501,7 +510,7 @@ unsafe fn weather_storm(time: f32) {
         let x = 352.0;
         for k in 0..7 {
             let wobble = ((k * 37) % 11) as f32 - 5.0;
-            raylib_sys::DrawLine(
+            paint::line(
                 (x + wobble) as i32,
                 (k as f32 * 22.0) as i32,
                 (x + wobble * 1.6) as i32,

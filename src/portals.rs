@@ -12,8 +12,18 @@
 use crate::game::{gate_rect, Rect};
 use crate::platforms::Material;
 use raylib_sys::{
-    Color, DrawCircle, DrawEllipse, DrawLine, DrawRectangle, DrawRectangleGradientV,
-    DrawRectangleLines, DrawRing, DrawTriangle, Vector2,
+    Color,
+    Vector2,
+};
+use crate::paint::{
+    circle as DrawCircle,
+    ellipse as DrawEllipse,
+    line as DrawLine,
+    rectangle as DrawRectangle,
+    rectangle_gradient_v as DrawRectangleGradientV,
+    rectangle_lines as DrawRectangleLines,
+    ring as DrawRing,
+    triangle as DrawTriangle,
 };
 
 fn tint(c: Color, a: u8) -> Color {

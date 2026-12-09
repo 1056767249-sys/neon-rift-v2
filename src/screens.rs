@@ -6,6 +6,7 @@
 //! same machine.
 
 use crate::actor_frames::HERO_NAMES;
+use crate::paint;
 use crate::backgrounds;
 use crate::game::{
     self, Game, Panel, Scene, BOOT_LEN, CHAPTERS, HUB_STATIONS, KIT_COUNT,
@@ -248,7 +249,7 @@ pub unsafe fn draw_title(game: &Game) {
         backgrounds::draw_weather(0, game.time);
     }
     // Left plate for the text, bottom haze for the footer.
-    raylib_sys::DrawRectangleGradientH(
+    paint::rectangle_gradient_h(
         0,
         0,
         470,
@@ -256,7 +257,7 @@ pub unsafe fn draw_title(game: &Game) {
         tint(DARK, 238),
         Color { a: 0, ..DARK },
     );
-    raylib_sys::DrawRectangleGradientV(
+    paint::rectangle_gradient_v(
         0,
         320,
         640,
@@ -292,7 +293,7 @@ pub unsafe fn draw_title(game: &Game) {
             widgets::outline_slab(56.0, y as f32 - 8.0, 216.0, 32.0, tint(CYAN, 190));
             fill_rect(56.0, y as f32 - 8.0, 216.0 - widgets::CUT, 2.0, CYAN);
             fill_rect(56.0, y as f32 - 8.0, 2.0, 32.0, tint(CYAN, 130));
-            raylib_sys::DrawTriangle(
+            paint::triangle(
                 Vector2 { x: 40.0, y: y as f32 + 8.0 },
                 Vector2 { x: 40.0, y: y as f32 - 2.0 },
                 Vector2 { x: 50.0, y: y as f32 + 3.0 },
@@ -360,7 +361,7 @@ unsafe fn draw_title_hero(game: &Game) {
     // Pool lamp: a soft cyan disc under the boots plus a cone of light.
     fill_circle(486.0, 404.0, 44.0, tint(CYAN, 20));
     fill_circle(486.0, 404.0, 26.0, tint(CYAN, 26));
-    raylib_sys::DrawTriangle(
+    paint::triangle(
         Vector2 { x: 486.0, y: 236.0 },
         Vector2 { x: 430.0, y: 404.0 },
         Vector2 { x: 542.0, y: 404.0 },
@@ -386,7 +387,7 @@ pub unsafe fn draw_hub(game: &Game) {
     // Shelter grade: warmer and darker than the combat room, so the hub never
     // reads as a fight that has not started yet.
     fill_rect(0.0, 0.0, 640.0, 480.0, tint(DARK, 120));
-    raylib_sys::DrawRectangleGradientV(0, 200, 640, 280, Color { a: 0, ..DARK }, tint(DARK, 200));
+    paint::rectangle_gradient_v(0, 200, 640, 280, Color { a: 0, ..DARK }, tint(DARK, 200));
     vignette(150);
 
     draw_shelter_props(game.time);
@@ -482,7 +483,7 @@ unsafe fn draw_shelter_props(time: f32) {
     for k in 0..5 {
         let h = 6.0 + hash01((time * 7.0) as u32 * 5 + k) * 12.0;
         let dx = (k as f32 - 2.0) * 2.2;
-        raylib_sys::DrawTriangle(
+        paint::triangle(
             Vector2 { x: cx + dx, y: cy - h },
             Vector2 { x: cx + dx - 3.0, y: cy + 2.0 },
             Vector2 { x: cx + dx + 3.0, y: cy + 2.0 },
@@ -531,7 +532,7 @@ unsafe fn draw_canopy() {
         } else {
             tint(DARK, 235)
         };
-        raylib_sys::DrawTriangle(
+        paint::triangle(
             Vector2 { x: x as f32, y: 191.0 },
             Vector2 { x: x as f32 + 32.0, y: 191.0 },
             Vector2 { x: x as f32 + 16.0, y: 206.0 },
@@ -637,7 +638,7 @@ unsafe fn draw_stall_back(
         fill_circle(cx, sign_y - 9.0, 9.0, tint(accent, 22));
         let bob = ((time * 4.0).sin() * 2.0).round();
         let ay = sign_y - 20.0 + bob;
-        raylib_sys::DrawTriangle(
+        paint::triangle(
             Vector2 { x: cx, y: ay + 7.0 },
             Vector2 { x: cx - 5.0, y: ay },
             Vector2 { x: cx + 5.0, y: ay },
@@ -884,7 +885,7 @@ unsafe fn panel_map(game: &Game, x: f32, y: f32, w: f32) {
         // 每层一间首领房，画成方块：圆点是过路，方块是这一层的尽头。
         fill_rect(cx - 4.0, top - 4.0, 8.0, 8.0, c);
         fill_rect(cx - 5.0, top - 0.5, 10.0, 1.5, tint(DARK, 240));
-        raylib_sys::DrawCircleLines(cx as i32, top as i32, 9.0, tint(c, 220));
+        paint::circle_lines(cx as i32, top as i32, 9.0, tint(c, 220));
         text_centered(
             &format!("{} 间", crate::dungeon::rooms_for_floor(i)),
             cx,
@@ -1521,7 +1522,7 @@ unsafe fn save_lamps(game: &Game, x: f32, y: f32, w: f32) {
             fill_circle(lx, ly, 5.0, YELLOW);
             fill_circle(lx, ly, 11.0, tint(YELLOW, 26));
         } else {
-            raylib_sys::DrawCircleLines(lx as i32, ly as i32, 5.0, tint(MUTED, 150));
+            paint::circle_lines(lx as i32, ly as i32, 5.0, tint(MUTED, 150));
         }
         text(
             LAMPS[i].name,
@@ -1624,7 +1625,7 @@ unsafe fn save_stats(game: &Game, x: f32, y: f32, w: f32) {
 }
 
 unsafe fn panel_options(game: &Game, x: f32, y: f32, w: f32) {
-    let rows = [
+    let mut rows = vec![
         (
             "特效密度",
             if game.save.fx_lite { "精简" } else { "完整" }.to_string(),
@@ -1651,20 +1652,30 @@ unsafe fn panel_options(game: &Game, x: f32, y: f32, w: f32) {
             "跟随显示器刷新率",
         ),
     ];
+    if crate::game::HAS_DISPLAY_TOGGLE {
+        rows.push((
+            "显示方式",
+            crate::game::window_label(game.save.window).to_string(),
+            "窗口按整数倍放大 · F11 切换",
+        ));
+    }
+    // 六行要挤进原来五行的位置：行距压到 44、行高 38，最后一行正好停在
+    // 页脚分隔线之上。两行字都是 16 px，38 读起来不闷。掌机少一行，行距
+    // 不变，底下多留一段空白，比为了五行重新排一次版面稳。
     for (i, (label, value, desc)) in rows.iter().enumerate() {
-        let ry = y + 94.0 + i as f32 * 52.0;
+        let ry = y + 92.0 + i as f32 * 44.0;
         let on = game.panel_cursor == i;
         if on {
-            widgets::slab(x + 22.0, ry, w - 44.0, 44.0, tint(CYAN, 24));
-            widgets::outline_slab(x + 22.0, ry, w - 44.0, 44.0, tint(CYAN, 205));
+            widgets::slab(x + 22.0, ry, w - 44.0, 40.0, tint(CYAN, 24));
+            widgets::outline_slab(x + 22.0, ry, w - 44.0, 40.0, tint(CYAN, 205));
             fill_rect(x + 22.0, ry, w - 44.0 - widgets::CUT, 2.0, CYAN);
-            fill_rect(x + 22.0, ry + 2.0, 2.0, 40.0, tint(CYAN, 120));
+            fill_rect(x + 22.0, ry + 2.0, 2.0, 36.0, tint(CYAN, 120));
         } else {
-            widgets::slab(x + 22.0, ry, w - 44.0, 44.0, tint(DARK, 150));
-            widgets::outline_slab(x + 22.0, ry, w - 44.0, 44.0, tint(GRID, 195));
+            widgets::slab(x + 22.0, ry, w - 44.0, 40.0, tint(DARK, 150));
+            widgets::outline_slab(x + 22.0, ry, w - 44.0, 40.0, tint(GRID, 195));
         }
-        text(label, (x + 38.0) as i32, (ry + 6.0) as i32, 12, if on { YELLOW } else { TEXT });
-        text(desc, (x + 38.0) as i32, (ry + 25.0) as i32, 12, tint(MUTED, 195));
-        widgets::text_right(value, x + w - 40.0, ry + 6.0, 12, CYAN);
+        text(label, (x + 38.0) as i32, (ry + 4.0) as i32, 12, if on { YELLOW } else { TEXT });
+        text(desc, (x + 38.0) as i32, (ry + 21.0) as i32, 12, tint(MUTED, 195));
+        widgets::text_right(value, x + w - 40.0, ry + 4.0, 12, CYAN);
     }
 }

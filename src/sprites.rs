@@ -17,11 +17,30 @@ use crate::game::{
 };
 use crate::loadout::Rarity;
 use raylib_sys::{
-    Color, DrawCircle, DrawCircleLines, DrawEllipse, DrawEllipseLines, DrawLineEx, DrawPoly,
-    DrawRectangle, DrawRing,
-    DrawRectangleLines, DrawTexturePro, ImageFormat, LoadImageFromMemory, LoadTextureFromImage,
-    PixelFormat, Rectangle, SetTextureFilter, Texture2D, TextureFilter, UnloadImage,
-    UnloadTexture, Vector2,
+    Color,
+    ImageFormat,
+    LoadImageFromMemory,
+    LoadTextureFromImage,
+    PixelFormat,
+    Rectangle,
+    SetTextureFilter,
+    Texture2D,
+    TextureFilter,
+    UnloadImage,
+    UnloadTexture,
+    Vector2,
+};
+use crate::paint::{
+    circle as DrawCircle,
+    circle_lines as DrawCircleLines,
+    ellipse as DrawEllipse,
+    ellipse_lines as DrawEllipseLines,
+    line_ex as DrawLineEx,
+    poly as DrawPoly,
+    rectangle as DrawRectangle,
+    rectangle_lines as DrawRectangleLines,
+    ring as DrawRing,
+    texture_pro as DrawTexturePro,
 };
 use raylib_sys::{rlDrawRenderBatchActive, rlSetTexture};
 use std::cell::Cell;

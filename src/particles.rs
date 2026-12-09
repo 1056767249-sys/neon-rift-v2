@@ -13,7 +13,14 @@
 
 use crate::palette::{CYAN, GREEN, MAGENTA, ORANGE, RED, TEXT, YELLOW};
 use raylib_sys::{
-    Color, DrawCircleLines, DrawLineEx, DrawRectangle, DrawTriangle, Vector2,
+    Color,
+    Vector2,
+};
+use crate::paint::{
+    circle_lines as DrawCircleLines,
+    line_ex as DrawLineEx,
+    rectangle as DrawRectangle,
+    triangle as DrawTriangle,
 };
 use std::ffi::c_int;
 

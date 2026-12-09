@@ -2,3 +2,7 @@
 scripts/dev.sh text eol=lf
 scripts/package.sh text eol=lf
 scripts/zig-cc text eol=lf
+
+# Store art sources are single-line base64 of a binary.  Any newline rewriting
+# would still decode, but it makes every diff unreadable.
+*.b64 -text

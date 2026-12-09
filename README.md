@@ -276,12 +276,33 @@ python scripts/card-install.py --disk 2          # then install
 
 It unmounts the FAT boot volume, takes partition 3's offset, and drives [gizlet-card](https://github.com/gizlet/card-tool) through `check`, `install` and `close` — the same libext2fs path the desktop Launcher uses. Put the card back and the handheld's own startup service finishes the install. `GIZLET_CARD` points at the binary if it is not in `../tools/`.
 
-On Windows with MinGW, `raylib-sys` needs `libclang.dll` and the MinGW headers. This project's local verification used a NuGet `libclang.runtime.win-x64` DLL and these variables, with `MINGW` pointing at the MinGW root:
+On Windows without a C toolchain, the local recipe used on this machine: `raylib-sys` is built with
+`nobindgen` here, so there is no libclang step at all — the FFI binding is read from
+`vendor/raylib_bindings.rs`.  What is still needed is a C compiler for raylib itself (cc-rs plus
+CMake) and an archiver.  With no MinGW present, the `ziglang` wheel supplies one; `build/zcc.c` is a
+gcc-shaped driver that forwards to `zig cc`, rewrites the target triple (`x86_64-pc-windows-gnu` ->
+`x86_64-windows-gnu`, which Zig rejects otherwise) and drops the MSVC-only flags cc-rs passes:
 
 ```sh
-export LIBCLANG_PATH=/path/to/libclang/directory
-export BINDGEN_EXTRA_CLANG_ARGS="-isystem $MINGW/lib/gcc/x86_64-w64-mingw32/16.2.0/include -isystem $MINGW/lib/gcc/x86_64-w64-mingw32/16.2.0/include-fixed -isystem $MINGW/x86_64-w64-mingw32/include"
+python -m pip install ziglang
+cc -O2 -o build/zcc.exe build/zcc.c
+cp build/zcc.exe build/gcc.exe; cp build/zcc.exe build/g++.exe
+cp build/zcc.exe build/zcc-ar.exe; cp build/zcc.exe build/zcc-ranlib.exe
+python -m ziglang cc -c build/stat-shim.c -o build/stat-shim.o
+
+export CC="$PWD/build/gcc.exe" CXX="$PWD/build/g++.exe" \
+       CC_x86_64_pc_windows_gnu="$PWD/build/gcc.exe" \
+       CXX_x86_64_pc_windows_gnu="$PWD/build/g++.exe" \
+       AR_x86_64_pc_windows_gnu="$PWD/build/zcc-ar.exe"
+export CMAKE_GENERATOR=Ninja CARGO_INCREMENTAL=0
+cargo build --release --offline
 ```
+
+`build/stat-shim.c` exists because Zig's mingw-w64 headers map `stat()` to `stat64i32`, a UCRT
+symbol the Rust linker's msvcrt import library does not carry.  The game embeds every asset with
+`include_bytes!` and never calls raylib's file functions, so the stub is a safe empty implementation;
+`build.rs` links it only when the target is `windows` + `gnu`, which keeps CI, macOS and the
+handheld out of it.  Both files are host-side scaffolding and are not part of any package.
 
 ## Commands
 
@@ -307,6 +328,31 @@ Gizlet buttons are read through `gizlet-device-input`, which applies the player'
 | Down + B | Slide dash | Down + Backspace |
 | X | EMP burst: clears nearby bullets and chips nearby enemies | I |
 | Start | Pause; close a panel; leave the shelter for the title | P |
+| — | 设置 → 显示方式 switches 窗口 / 全屏, remembered in the save | F11 |
+
+## Displays
+
+The game only knows one coordinate system: 640x480. `src/view.rs` puts it on whatever window the
+player has, by rendering the frame into a 640x480 render texture and blitting it back with a
+point filter:
+
+- **Window size at launch** — the largest whole multiple of 640x480 that fits the monitor minus
+  96 px of chrome, at least 1x.  A 1080p screen opens 1280x960, a 4K screen 2560x1920.
+- **Scaling rule** — whole multiples whenever the window can hold 2x or more, because the art is
+  1 px wide in places (scanlines, vignette, glyph strokes) and a 2.25x nearest-neighbour blit makes
+  those lines appear and disappear row by row.  Below 2x there is nothing left to give up, so a
+  fractional fit fills the window instead of shrinking the picture into a corner.
+- **Letterbox** — the leftover space is filled with the darker background colour, so a 16:9 monitor
+  gets two side bars and a 4:3 monitor fills exactly.
+- **Resizing and fullscreen** — the window is created resizable; every frame compares the window
+  size and recomputes the destination rectangle, so dragging the edge or pressing F11 works mid-run
+  and the setting is saved.
+- **The 640x480 case is free** — when the window is exactly the canvas, `begin`/`end` return
+  immediately and the frame goes straight to the back buffer, which is what the handheld does.
+- **The handheld opts out** — under `gizlet-os` the whole layer is compiled out: no render texture is
+  allocated, the window is not made resizable, and 设置 drops the 显示方式 row.  The R36S screen is
+  640x480 with no window to drag, so there is nothing to adapt, and runtime 1's raylib is left with
+  one less off-screen target to deal with.
 
 ## Performance
 
@@ -322,24 +368,49 @@ Reference run — Ryzen 5 5600, Radeon RX 6750 GRE 10 GB, Windows 10, 640x480 wi
 
 | pass | result |
 | --- | --- |
-| 60 Hz locked | 59.7 fps, p99 17.6 ms, worst 17.6 ms, no missed frames |
-| 120 Hz locked | 121.5 fps, p99 9.1 ms, worst 9.1 ms |
-| 144 Hz locked | 144.2 fps, p99 7.5 ms, worst 7.7 ms |
-| 240 Hz locked | 238.9 fps, p99 5.0 ms, worst 5.1 ms |
-| unlocked, combat | 1.79 ms average frame (1.72 ms median) → ~560 fps |
-| unlocked, shelter | 0.28 ms → ~3 550 fps |
-| logic only | 4.8 us per update, 0.03% of a 60 Hz frame |
+| 60 Hz locked | 60.1 fps, p99 17.7 ms, worst 17.7 ms, no missed frames |
+| 120 Hz locked | 119.2 fps, p99 9.1 ms, worst 9.1 ms |
+| 144 Hz locked | 144.5 fps, p99 7.2 ms, worst 7.4 ms |
+| 240 Hz locked | 247.1 fps, p99 5.1 ms, worst 5.2 ms |
+| unlocked, combat | 3.10 ms average frame (3.03 ms median, p95 3.56 ms) → ~322 fps |
+| unlocked, shelter | 0.46 ms → ~2 165 fps |
+| logic only | 55 us per update in the stress fight, 0.3% of a 60 Hz frame |
 
-Rendering is the entire cost; the rules are nearly free.  The combat frame is about 1.5x the
-single-screen build — the backdrop is drawn twice for parallax and the weather pool covers the
-whole world — and still sits at roughly a tenth of a 60 Hz budget.  The cap starts at 60 Hz in
-`main.rs` (`SetTargetFPS(60)`) and the 设置 terminal can move it to 120 / 144 / 240; the host
-applies a saved value on the next frame.
+Run to run the combat frame moves by a few hundred microseconds on this machine (earlier runs of the
+same build measured 3.29 ms and 3.01 ms), so read the numbers as a band, not a value.
+
+Rendering is nearly the whole cost.  A frame at this load is about 1 500 draw submissions — 200
+projectiles at six to eight primitives each, 460 particles, the HUD glyphs and the weather — and
+each `Draw*` call costs roughly 2 us in raylib's batched path, so the frame is CPU-bound on
+submission rather than GPU-bound.  Three things carry the cost today:
+
+- **The screen-space overlays are baked.**  Scanlines are 120 one-pixel rectangles across the
+  frame; they never move, so `bake_scanlines` renders them into one texture at boot.  That alone
+  was 0.8 ms of the combat frame.
+- **Bullets are culled to the camera.**  The room is 1280 px wide and the viewport 640, so about
+  half of a long fight's projectiles are off-screen; each one still cost six or seven calls.
+- **Glyphs are looked up, not scanned.**  `UiFont` used to run `position()` over the 1 300-entry
+  character table once per character drawn; it now keeps a 64K code-point table, which is what the
+  HUD's few hundred glyphs per frame ask for.
+
+What is *not* here yet: merging the whole frame into one vertex stream.  A `rlBegin(RL_TRIANGLES)`
+passthrough was written and measured, and it never reached the screen on this driver — the same
+batch, shader and matrix drew raylib's own `DrawRectangle` but not hand-written triangles — so the
+merging was dropped rather than shipped blind.  `src/paint.rs` keeps the seam: every module draws
+through it, so a second attempt only has to change that one file.
+
+The cap starts at 60 Hz in `main.rs` (`SetTargetFPS(60)`) and the 设置 terminal can move it to
+120 / 144 / 240; the host applies a saved value on the next frame.
 
 ## Key files
 
 - `gizlet.toml` — Store metadata and package declarations.
 - `src/main.rs` — Application entry, render loop, input and the shared draw helpers.
+- `src/view.rs` — Display adaptation: the 640x480 render texture, whole-multiple scaling, letterbox,
+  window sizing at launch and the 窗口 / 全屏 switch.  The placement maths is unit tested.  Compiles
+  to no-ops under `gizlet-os`, where the screen is already the canvas.
+- `src/paint.rs` — The one seam every 2D primitive is drawn through.  Currently a pass-through to
+  `raylib_sys::Draw*`; it exists so a batching attempt only has to change one file.
 - `src/screens.rs` — Boot cut-scene, title screen, shelter hub and the six terminal panels.
 - `src/game.rs` — Pure game state and rules, with unit tests.  The room generator lives here too:
   `Layout` (the nine skeletons) crossed with the eight themes gives `ROOM_COUNT` rooms; each theme
@@ -373,7 +444,10 @@ applies a saved value on the next frame.
 - `scripts/dev.sh` — Common command entry point.
 - `scripts/package.sh` — Gizlet OS package assembly.
 - `scripts/pack.py` — `.gzl` writer with manifest and checksums.
-- `store/` — Store art and about pages.
+- `store/` — Store art and about pages.  `store/cover.png` is composed by
+  `store/compose_cover.py` from a real `--capture combat` frame at its native 1280x960, so the cover
+  is the game rather than a drawing of it; `store/generate_icon.py` draws the icon.  The PNGs are
+  mirrored as base64 in `store/art-sources/`, which is what CI decodes, so both copies move together.
 - `ASSETS.md` — Asset provenance.
 
 ## Platforms
