@@ -17,7 +17,7 @@ from __future__ import annotations
 import glob
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 SRC_DIR = Path(r"C:\Users\Administrator\Desktop\主角角色精灵_7名")
 ROOT = Path(__file__).resolve().parent.parent
@@ -31,6 +31,13 @@ CENTER = 112.0
 
 TRACKS = [("idle", 4, 7.0), ("run", 4, 14.0), ("attack", 4, 16.0),
           ("hit", 2, 10.0), ("skill", 4, 10.0)]
+
+# Frames the generator laid out mirrored.  Every hero sheet is authored facing
+# right and the game flips it on `facing`, so a frame drawn facing left reads as
+# the hero running or shooting backwards.  CH-005 (紫萝) had two: the movement
+# band, frames 4-7, and the second attack pose, frame 9.  They are mirrored back
+# onto the shared convention; nothing else about the character changes.
+MIRROR_FRAMES = {5: (4, 5, 6, 7, 9)}
 
 
 def bands(alpha: Image.Image) -> list[tuple[int, int]]:
@@ -118,6 +125,18 @@ def register(img: Image.Image, box: tuple[int, int, int, int]) -> Image.Image:
     return out
 
 
+def mirror_registered(frame: Image.Image) -> Image.Image:
+    """Flip a frame and put its feet back on the centre line.
+
+    `ImageOps.mirror` maps x to W-1-x, so a body registered on CENTER lands one
+    pixel to the left of it; the paste puts it back, otherwise idle and run
+    would be a pixel apart and the swap would show as a twitch.
+    """
+    out = Image.new("RGBA", (FRAME_W, FRAME_H), (0, 0, 0, 0))
+    out.alpha_composite(ImageOps.mirror(frame), (1, 0))
+    return out
+
+
 def load_frames(path: Path) -> list[Image.Image]:
     img = Image.open(path).convert("RGBA")
     a = img.getchannel("A")
@@ -141,6 +160,9 @@ def main() -> None:
         while len(frames) < expected:
             frames.append(Image.new("RGBA", (FRAME_W, FRAME_H), (0, 0, 0, 0)))
         frames = frames[:expected]
+
+        for k in MIRROR_FRAMES.get(i, ()):
+            frames[k] = mirror_registered(frames[k])
 
         sheet = Image.new("RGBA", (FRAME_W * len(frames), FRAME_H), (0, 0, 0, 0))
         for k, f in enumerate(frames):

@@ -3024,6 +3024,26 @@ fn main() {
                 game.start_run();
                 game.preview_room(6);
             }
+            // A hero mid-stride, facing right.  `player_track` picks the run
+            // band from `vx`, so a scene that never moves would only ever show
+            // idle; this one pins the pose so the run frames can be reviewed
+            // without a controller.  `herorun:<n>` picks the hero by index.
+            other if other.starts_with("herorun") => {
+                let hero = other
+                    .split_once(':')
+                    .and_then(|(_, value)| value.parse::<usize>().ok())
+                    .unwrap_or(4)
+                    .min(HERO_NAMES.len() - 1);
+                game.save.hero = hero;
+                game.start_run();
+                game.player.rect.x = WORLD_W * 0.5;
+                game.player.rect.y = 424.0 - game.player.rect.h;
+                game.player.vx = 160.0;
+                game.player.anim = 0.30;
+                game.camera_x = (game.player.rect.x + game.player.rect.w * 0.5
+                    - SCREEN_W as f32 * 0.5)
+                    .clamp(0.0, WORLD_W - SCREEN_W as f32);
+            }
             // Two stops along the doubled room, for checking that the camera
             // reveals real content and not an empty half-map.
             "mid" | "far" => {
