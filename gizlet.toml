@@ -71,13 +71,20 @@ target = "x86_64-pc-windows-msvc"
 tier = "full"
 entry = "bin/neon-rift-v2.exe"
 
-[[packages]]
-target = "aarch64-apple-darwin"
-tier = "full"
-entry = "bin/neon-rift-v2"
-
-[[packages]]
-target = "x86_64-apple-darwin"
-tier = "full"
-entry = "bin/neon-rift-v2"
+# The two macOS packages are not declared for 0.10.0.  The hosted macOS runner
+# queue cancelled five release attempts in a row without ever assigning a
+# runner, and the Store refuses a release whose declared packages are missing
+# from it ("...aarch64-apple-darwin-full.gzl is missing from the GitHub
+# release"), so declaring them would have blocked every platform.  Put these
+# back, and drop this comment, once a macOS job completes again:
+#
+# [[packages]]
+# target = "aarch64-apple-darwin"
+# tier = "full"
+# entry = "bin/neon-rift-v2"
+#
+# [[packages]]
+# target = "x86_64-apple-darwin"
+# tier = "full"
+# entry = "bin/neon-rift-v2"
 
