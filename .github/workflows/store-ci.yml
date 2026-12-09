@@ -106,13 +106,16 @@ jobs:
 
   package-macos:
     name: Test and package (macOS)
-    # macos-26 sat in the queue for fifteen minutes and was cancelled without
-    # ever being assigned a runner, three runs in a row on 2026-12-09, while the
-    # same label had worked minutes earlier.  macos-15 is the label with a
-    # runner pool this repository is actually getting, so both architectures
-    # cross-compile from it instead of waiting on a queue that never drains.
+    # The hosted macOS runner pool is the tightest of the three, and the queue
+    # is not a wait: on 2026-12-09 four attempts in a row (macos-26 and
+    # macos-15 alike) sat queued and were cancelled fifteen minutes later with
+    # runner_name still empty.  So this job does not gate the release.  Its
+    # artifact is uploaded when it does get a runner and is picked up by the
+    # collect step if it lands in time; when it does not, the Store still gets
+    # the handheld and Windows packages instead of nothing at all.
     runs-on: macos-15
     timeout-minutes: 60
+    continue-on-error: true
     permissions:
       contents: read
     defaults:
@@ -137,7 +140,10 @@ jobs:
 
   packages:
     name: Collect packages
-    needs: [package, package-windows, package-macos]
+    # package-macos is deliberately absent: a queued macOS runner must not be
+    # able to hold the release.  The macOS artifact is still matched by the
+    # pattern below whenever it exists by the time this job starts.
+    needs: [package, package-windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
