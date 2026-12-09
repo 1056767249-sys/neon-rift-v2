@@ -275,7 +275,7 @@ unsafe fn draw_gate(game: &Game) {
         let label = if !game.gate_open {
             "竖井 · 封锁"
         } else if game.door_near() == Some(door) {
-            if south { "按 A 下行" } else { "按 A 上行" }
+            if south { "按 R1 下行" } else { "按 R1 上行" }
         } else if south {
             "竖井 · 向下"
         } else {
@@ -937,7 +937,9 @@ unsafe fn draw_hud(game: &Game) {
         tint(TEXT, 235),
     );
     widgets::key_hint(wx, 456.0, "B", "射击", HUD_TEXT, tint(CYAN, 215));
-    widgets::key_hint(wx + 62.0, 456.0, "A", "跳跃", HUD_TEXT, tint(CYAN, 215));
+    widgets::key_hint(wx + 60.0, 456.0, "A", "跳跃", HUD_TEXT, tint(CYAN, 215));
+    // 拾取与进出门改成 R1 以后，键位得在 HUD 上写一次，否则没人猜得到。
+    widgets::key_hint(wx + 118.0, 456.0, "R1", "拾取", HUD_TEXT, tint(CYAN, 215));
 
     if game.gate_open {
         let cell = game.map.at(game.cell);
@@ -946,9 +948,9 @@ unsafe fn draw_hud(game: &Game) {
             // 上下门自己带提示，横幅只管左右两个口。
             if door != dungeon::DOOR_S && door != dungeon::DOOR_N {
                 let label = if game.node_kind == NodeKind::Boss {
-                    "按 A 下行"
+                    "按 R1 下行"
                 } else {
-                    "按 A 进入下一间"
+                    "按 R1 进入下一间"
                 };
                 widgets::banner(320.0, 396.0, label, YELLOW);
             }
@@ -989,7 +991,7 @@ unsafe fn draw_hud(game: &Game) {
             widgets::banner(
                 320.0,
                 368.0,
-                &format!("按 A 拾取 · {}", roll.name()),
+                &format!("按 R1 拾取 · {}", roll.name()),
                 Color { r, g, b, a: 255 },
             );
         }
@@ -2309,6 +2311,8 @@ fn read_input(input: &mut Input, time: f64) -> InputState {
     let frame = input.read(time, false);
     let held = |button: Button| frame.mapped.down(button);
     let pressed = |button: Button| frame.presses[button as usize];
+    // 左摇杆已经出过死区，直接用；键盘和十字键那条路不受影响。
+    let stick = frame.mapped.sticks[0];
     InputState {
         left: held(Button::Left),
         right: held(Button::Right),
@@ -2323,6 +2327,12 @@ fn read_input(input: &mut Input, time: f64) -> InputState {
         dash: held(Button::Down) && pressed(Button::B),
         skill: pressed(Button::X),
         confirm: pressed(Button::A),
+        // 拾枪与进出门走 R1：A 已经拿去跳了，两个动作同键会在门口按一下
+        // 就先起跳。键盘的 E 直接读一次按键，和 F 键同一个道理——桌面端
+        // 拿不到手柄那套「按下」边沿，只有按住状态。
+        interact: pressed(Button::R1)
+            || unsafe { raylib_sys::IsKeyPressed(raylib_sys::KeyboardKey::KEY_E as i32) },
+        stick,
         pause: pressed(Button::Start),
         fx_toggle: pressed(Button::Y)
             || unsafe { raylib_sys::IsKeyPressed(raylib_sys::KeyboardKey::KEY_F as i32) },

@@ -84,6 +84,12 @@ pub struct InputState {
     pub dash: bool,
     pub skill: bool,
     pub confirm: bool,
+    /// 拾取与传送门。 A 已经在跳，同一个键既跳又开门会让贴着门时一按就
+    /// 起跳；这一条走 R1，菜单里的「确认」仍然是 A。
+    pub interact: bool,
+    /// 左摇杆，右正下正，出死区后 -1..1。 十字键给的是开关量，两条路都
+    /// 汇进 `move_x`，摇杆推一半就走一半。
+    pub stick: (f32, f32),
     pub pause: bool,
     /// Y on the pad / F on the keyboard toggles the reduced-effects mode.
     pub fx_toggle: bool,
@@ -3963,6 +3969,9 @@ pub struct Game {
     pub panel_cursor: usize,
     /// Which 天赋 branch the board is showing.
     pub talent_branch: usize,
+    /// 营地摊位的摇杆锁：推到 ±1 记一次，回中才能再推一次，免得从一头
+    /// 一路滑到另一头。
+    pub hub_stick: i32,
     /// 档案柜三页：0 = 七章档案，1 = 成就灯牌，2 = 统计与两个操作。
     pub panel_page: usize,
     /// Two-step confirmation for the destructive save action.
@@ -4154,6 +4163,7 @@ impl Game {
             panel_origin: Scene::Title,
             panel_cursor: 0,
             talent_branch: 0,
+            hub_stick: 0,
             panel_page: 0,
             panel_armed: false,
             hub_focus: 0,
@@ -5985,6 +5995,22 @@ pub fn start_wave(&mut self) {
     /// places in the camp rather than menu rows.
     fn update_station(&mut self, input: InputState) {
         let count = HUB_STATIONS.len();
+        // 左摇杆横推也换摊位，和十字键等价；过 0.7 才算一次，回中才解锁。
+        let push = if input.stick.0 > 0.7 {
+            1
+        } else if input.stick.0 < -0.7 {
+            -1
+        } else {
+            0
+        };
+        let flicked = push != 0 && self.hub_stick == 0;
+        self.hub_stick = push;
+        if flicked {
+            self.hub_focus =
+                (self.hub_focus as i32 + push).rem_euclid(count as i32) as usize;
+            self.hub_greet_t = HUB_GREET_LEN;
+            self.fx_burst(Fx::Sweep, 320.0, 300.0, 6);
+        }
         if input.left_pressed {
             self.hub_focus = (self.hub_focus + count - 1) % count;
             self.hub_greet_t = HUB_GREET_LEN;
@@ -6061,13 +6087,29 @@ pub fn start_wave(&mut self) {
             }
         }
 
-        if input.left {
+        // 十字键是开关量，左摇杆是模拟量：两边相加再夹到 1，所以摇杆推
+        // 一半就走一半，推到底也不会比十字键更快。
+        let digital = (input.right as i32 - input.left as i32) as f32;
+        let move_x = (digital + input.stick.0).clamp(-1.0, 1.0);
+        // 摇杆出死区后仍有零点几的抖动，用一个小阈值挡住，免得站着不动
+        // 时角色左右翻面。十字键给的是 ±1，一定过阈值。
+        if move_x < -0.12 {
             p.facing = -1.0;
-        } else if input.right {
+        } else if move_x > 0.12 {
             p.facing = 1.0;
         }
-        p.aim_x = if input.up || input.down { 0.0 } else { p.facing };
-        p.aim_y = if input.up { -1.0 } else if input.down { 1.0 } else { 0.0 };
+        // 摇杆往下推同样是"朝下瞄"，和按住 ↓ 等价；两者都没有时才平射。
+        let aim_y = if input.up {
+            -1.0
+        } else if input.down {
+            1.0
+        } else if input.stick.1.abs() > 0.45 {
+            input.stick.1.signum()
+        } else {
+            0.0
+        };
+        p.aim_x = if aim_y != 0.0 { 0.0 } else { p.facing };
+        p.aim_y = aim_y;
 
         if input.dash && p.dash_cd <= 0.0 {
             p.dash_time = 0.18;
@@ -6108,7 +6150,6 @@ pub fn start_wave(&mut self) {
         }
 
         if p.dash_time <= 0.0 && self.charge_t <= 0.0 {
-            let move_x = (input.right as i32 - input.left as i32) as f32;
             // Sprint stacks on top of the base speed, so the build is felt in
             // the feet and not only in the damage numbers.  The hero's own row
             // and the siphon's sprint ride on the same multiplier.
@@ -6223,7 +6264,7 @@ pub fn start_wave(&mut self) {
             self.fx_burst(Fx::Acid, px, py, 8);
         }
 
-        if self.gate_open && input.confirm {
+        if self.gate_open && input.interact {
             if let Some(door) = self.door_near() {
                 self.walk(door);
                 return;
@@ -6266,7 +6307,7 @@ pub fn start_wave(&mut self) {
 
         self.update_enemies(dt);
         self.update_bullets(dt);
-        self.update_pickups(dt, input.confirm);
+        self.update_pickups(dt, input.interact);
         self.update_drops(dt);
 
         let player_rect = self.player.rect;
@@ -7829,7 +7870,7 @@ pub fn start_wave(&mut self) {
     /// Guns are lifted by a press, the same way the exit is used.  Walking over
     /// one used to swap the weapon by accident, which is the one decision in a
     /// run that should never be made for you.
-    fn update_pickups(&mut self, dt: f32, confirm: bool) {
+    fn update_pickups(&mut self, dt: f32, take: bool) {
         for pickup in &mut self.pickups {
             if pickup.active {
                 pickup.phase += dt * 3.0;
@@ -7869,7 +7910,7 @@ pub fn start_wave(&mut self) {
             return;
         };
         self.near_pickup = Some(index);
-        if !confirm {
+        if !take {
             return;
         }
 
@@ -8162,18 +8203,6 @@ mod tests {
         assert!(game.gate_open, "gate never opened after the last wave");
     }
 
-    fn use_the_gate(game: &mut Game) {
-        game.player.rect.x = gate_rect().x + 4.0;
-        game.player.rect.y = FLOOR_Y - game.player.rect.h;
-        game.update(
-            1.0 / 60.0,
-            InputState {
-                confirm: true,
-                ..InputState::default()
-            },
-        );
-    }
-
     /// Walk the whole route, resolving rest stops the way a player would.
     /// `pick` is the card taken at every fork: 0 is the left card.
     /// 走完整局：清房、穿门、答完核心。房间图里没有"选路口"这一步，
@@ -8191,6 +8220,7 @@ mod tests {
                         1.0 / 60.0,
                         InputState {
                             confirm: true,
+                            interact: true,
                             ..InputState::default()
                         },
                     );
@@ -8211,6 +8241,7 @@ mod tests {
                         1.0 / 60.0,
                         InputState {
                             confirm: true,
+                            interact: true,
                             ..InputState::default()
                         },
                     );
@@ -8225,6 +8256,7 @@ mod tests {
                         1.0 / 60.0,
                         InputState {
                             confirm: true,
+                            interact: true,
                             ..InputState::default()
                         },
                     );
@@ -8245,6 +8277,7 @@ mod tests {
                 1.0 / 60.0,
                 InputState {
                     confirm: true,
+                    interact: true,
                     ..InputState::default()
                 },
             );
@@ -8277,6 +8310,7 @@ mod tests {
             1.0 / 60.0,
             InputState {
                 confirm: true,
+                interact: true,
                 ..InputState::default()
             },
         );
@@ -8494,6 +8528,7 @@ mod tests {
             1.0 / 60.0,
             InputState {
                 confirm: true,
+                interact: true,
                 ..InputState::default()
             },
         );
@@ -8510,6 +8545,7 @@ mod tests {
             1.0 / 60.0,
             InputState {
                 confirm: true,
+                interact: true,
                 ..InputState::default()
             },
         );
@@ -8530,6 +8566,7 @@ mod tests {
             1.0 / 60.0,
             InputState {
                 confirm: true,
+                interact: true,
                 ..InputState::default()
             },
         );
@@ -8548,6 +8585,7 @@ mod tests {
             1.0 / 60.0,
             InputState {
                 confirm: true,
+                interact: true,
                 ..InputState::default()
             },
         );
@@ -8596,6 +8634,7 @@ mod tests {
             1.0 / 60.0,
             InputState {
                 confirm: true,
+                interact: true,
                 ..InputState::default()
             },
         );
@@ -8617,6 +8656,7 @@ mod tests {
             1.0 / 60.0,
             InputState {
                 confirm: true,
+                interact: true,
                 ..InputState::default()
             },
         );
@@ -9036,6 +9076,7 @@ mod tests {
             1.0 / 60.0,
             InputState {
                 confirm: true,
+                interact: true,
                 ..InputState::default()
             },
         );
@@ -9061,6 +9102,7 @@ mod tests {
             1.0 / 60.0,
             InputState {
                 confirm: true,
+                interact: true,
                 ..InputState::default()
             },
         );
@@ -9074,6 +9116,7 @@ mod tests {
             1.0 / 60.0,
             InputState {
                 confirm: true,
+                interact: true,
                 ..InputState::default()
             },
         );
@@ -9093,6 +9136,7 @@ mod tests {
             1.0 / 60.0,
             InputState {
                 confirm: true,
+                interact: true,
                 ..InputState::default()
             },
         );
@@ -9249,6 +9293,200 @@ mod tests {
     }
 
     #[test]
+    fn the_stick_steps_between_stalls_once_per_push() {
+        let mut game = Game::new(SaveData::default());
+        game.scene = Scene::Station;
+        let start = game.hub_focus;
+        let count = HUB_STATIONS.len();
+        // Holding the stick over for ten frames must move the focus once, not
+        // ten times: the lock only opens again when the stick comes back.
+        for _ in 0..10 {
+            game.update(
+                1.0 / 60.0,
+                InputState {
+                    stick: (0.9, 0.0),
+                    ..InputState::default()
+                },
+            );
+        }
+        assert_eq!(game.hub_focus, (start + 1) % count);
+        game.update(1.0 / 60.0, InputState::default());
+        for _ in 0..10 {
+            game.update(
+                1.0 / 60.0,
+                InputState {
+                    stick: (0.9, 0.0),
+                    ..InputState::default()
+                },
+            );
+        }
+        assert_eq!(game.hub_focus, (start + 2) % count);
+
+        // And the other way.
+        game.update(1.0 / 60.0, InputState::default());
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                stick: (-0.9, 0.0),
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.hub_focus, (start + 1) % count);
+    }
+
+    #[test]
+    fn a_release_takes_the_gun_but_a_jump_does_not() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        let kind = game.gun_pool[0];
+        let roll = Roll::generate(kind, 3, 1.0, 424242);
+        let cx = game.player.rect.x + game.player.rect.w * 0.5;
+        game.pickups
+            .push(Pickup::new(roll, cx - 15.0, FLOOR_Y - 34.0));
+        let kept = game.gun.kind;
+
+        // A is jump now, so standing on a gun and pressing it must not swap:
+        // the same press would lift the hero off the floor every time.
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                jump: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.gun.kind, kept, "A still took the gun");
+        assert!(game.pickups[0].active);
+        assert!(game.near_pickup.is_some());
+
+        // R1 is the take key.
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                interact: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.gun.kind, kind);
+        assert!(!game.pickups[0].active);
+    }
+
+    #[test]
+    fn the_gate_opens_on_r1_and_ignores_a() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.gate_open = true;
+        game.player.rect.x = gate_rect().x + 4.0;
+        game.player.rect.y = FLOOR_Y - game.player.rect.h;
+        let before = game.room_index;
+
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                jump: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.room_index, before, "A walked through the gate");
+
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                interact: true,
+                ..InputState::default()
+            },
+        );
+        assert_ne!(game.room_index, before, "R1 did not take the gate");
+    }
+
+    #[test]
+    fn the_left_stick_walks_and_turns_the_hero() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        // Hold the stick right for a few frames: the hero gathers speed to the
+        // right and turns to face it.
+        for _ in 0..12 {
+            game.update(
+                1.0 / 60.0,
+                InputState {
+                    stick: (0.6, 0.0),
+                    ..InputState::default()
+                },
+            );
+        }
+        assert!(game.player.vx > 40.0, "stick right never moved: {}", game.player.vx);
+        assert_eq!(game.player.facing, 1.0);
+        let x_right = game.player.rect.x;
+
+        // And back the other way.
+        for _ in 0..30 {
+            game.update(
+                1.0 / 60.0,
+                InputState {
+                    stick: (-1.0, 0.0),
+                    ..InputState::default()
+                },
+            );
+        }
+        assert!(game.player.rect.x < x_right);
+        assert_eq!(game.player.facing, -1.0);
+    }
+
+    #[test]
+    fn a_half_pushed_stick_walks_slower_than_a_full_one() {
+        let mut half = Game::new(SaveData::default());
+        half.start_run();
+        let mut full = Game::new(SaveData::default());
+        full.start_run();
+        for _ in 0..20 {
+            half.update(
+                1.0 / 60.0,
+                InputState {
+                    stick: (0.5, 0.0),
+                    ..InputState::default()
+                },
+            );
+            full.update(
+                1.0 / 60.0,
+                InputState {
+                    stick: (1.0, 0.0),
+                    ..InputState::default()
+                },
+            );
+        }
+        assert!(
+            full.player.vx > half.player.vx + 20.0,
+            "half {} vs full {}",
+            half.player.vx,
+            full.player.vx
+        );
+    }
+
+    #[test]
+    fn the_stick_aims_up_and_down_like_the_dpad() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                stick: (0.0, -0.9),
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.player.aim_y, -1.0);
+        assert_eq!(game.player.aim_x, 0.0);
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                stick: (0.0, 0.9),
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.player.aim_y, 1.0);
+    }
+
+    #[test]
     fn pickup_changes_weapon() {
         let mut game = Game::new(SaveData::default());
         game.start_run();
@@ -9270,7 +9508,7 @@ mod tests {
 
         game.update(
             1.0 / 60.0,
-            InputState { confirm: true, ..InputState::default() },
+            InputState { interact: true, ..InputState::default() },
         );
         assert_eq!(game.gun.kind, kind);
         assert_eq!(game.gun.rarity, roll.rarity, "the roll was lost on pickup");
@@ -9466,6 +9704,7 @@ mod tests {
             1.0 / 60.0,
             InputState {
                 confirm: true,
+                interact: true,
                 ..InputState::default()
             },
         );
@@ -10284,6 +10523,7 @@ mod tests {
             1.0 / 60.0,
             InputState {
                 confirm: true,
+                interact: true,
                 ..InputState::default()
             },
         );
@@ -10294,6 +10534,7 @@ mod tests {
     fn title_opens_the_shelter_and_the_save_board() {
         let confirm = InputState {
             confirm: true,
+            interact: true,
             ..InputState::default()
         };
         let mut game = Game::new(SaveData::default());
@@ -10325,6 +10566,7 @@ mod tests {
     fn shelter_stalls_open_their_own_terminals() {
         let confirm = InputState {
             confirm: true,
+            interact: true,
             ..InputState::default()
         };
         let mut game = Game::new(SaveData::default());
@@ -10362,6 +10604,7 @@ mod tests {
             1.0 / 60.0,
             InputState {
                 confirm: true,
+                interact: true,
                 ..InputState::default()
             },
         );
@@ -10398,6 +10641,7 @@ mod tests {
         game.hub_focus = 0;
         let confirm = InputState {
             confirm: true,
+            interact: true,
             ..InputState::default()
         };
         game.update(1.0 / 60.0, confirm); // opens 地图
@@ -10675,6 +10919,7 @@ mod tests {
             1.0 / 60.0,
             InputState {
                 confirm: true,
+                interact: true,
                 ..InputState::default()
             },
         );
@@ -10697,6 +10942,7 @@ mod tests {
             1.0 / 60.0,
             InputState {
                 confirm: true,
+                interact: true,
                 ..InputState::default()
             },
         );
@@ -10716,6 +10962,7 @@ mod tests {
             1.0 / 60.0,
             InputState {
                 confirm: true,
+                interact: true,
                 ..InputState::default()
             },
         );
@@ -10739,6 +10986,7 @@ mod tests {
             1.0 / 60.0,
             InputState {
                 confirm: true,
+                interact: true,
                 ..InputState::default()
             },
         );
