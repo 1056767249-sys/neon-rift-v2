@@ -380,6 +380,8 @@ applies a saved value on the next frame.
 
 Gizlet OS is the primary target. Windows is the only desktop package declared for this release: the hosted macOS runner stayed queued indefinitely during the first publication attempts, so macOS targets were removed to keep Store releases unblocked. They can be re-enabled once a macOS runner is available. Desktop packages are not built locally on this Windows host because the MSVC C++ tools were unavailable during setup; CI builds Windows on a hosted runner.
 
+No web package is declared. The Gizlet OS build links `raylib-sys` against the runtime's stub library and reads the pad through `device-input`, and this tree has no Emscripten raylib target, so there is nothing that runs under `wasm32-unknown-emscripten` today; `Play online` is therefore unavailable and the Store links straight to the installable packages.
+
 ## License and assets
 
 Code is MIT licensed. The sprites and the room backdrops come from the project owner's own concept
