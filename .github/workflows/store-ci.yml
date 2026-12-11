@@ -76,7 +76,10 @@ jobs:
           overwrite: true
 
   package-windows:
-    name: Test and package (Windows x64)
+    name: Test (Windows x64)
+    # No longer packages: Windows is not published.  The job stays because the
+    # Windows build is the one that catches a `windows`-only regression, and
+    # `cargo test` there is cheap next to a release that ships nothing from it.
     runs-on: windows-2025
     timeout-minutes: 60
     permissions:
@@ -92,29 +95,15 @@ jobs:
         with:
           lfs: true
           persist-credentials: false
-      # Writes this run's version, such as 0.2.1-dev.52, into the runner's gizlet.toml.
-      - uses: gizlet/.github/.github/actions/version@latest
-      - run: rustup target add x86_64-pc-windows-msvc
       - run: bash scripts/dev.sh test
-      - run: bash scripts/dev.sh package x86_64-pc-windows-msvc
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: gizlet-packages-windows
-          path: dist/*.gzl
-          if-no-files-found: error
-          overwrite: true
 
   package-macos:
-    name: Test and package (macOS)
-    # The hosted macOS runner pool is the tightest of the three, and the queue
-    # is not a wait: on 2026-12-09 five attempts in a row (macos-26 and macos-15
-    # alike) sat queued and were cancelled fifteen minutes later with
-    # runner_name still empty.  The macOS packages are therefore commented out
-    # in gizlet.toml, which makes this job fail at pack.py ("gizlet.toml
-    # declares no such package") for as long as that stays true - hence
-    # continue-on-error, and hence it is not in the release's needs.  When the
-    # job gets a runner again, uncomment both [[packages]] blocks in gizlet.toml
-    # and drop this note.
+    name: Test (macOS)
+    # Also test-only now.  It was test-and-package until 0.10.0, and its queue
+    # was the reason the macOS packages were dropped: five attempts in a row
+    # sat queued and were cancelled fifteen minutes later with runner_name
+    # still empty.  A test job that never gets a runner is harmless, so it is
+    # out of the release's needs and allowed to fail.
     runs-on: macos-15
     timeout-minutes: 60
     continue-on-error: true
@@ -128,24 +117,12 @@ jobs:
         with:
           lfs: true
           persist-credentials: false
-      # Writes this run's version, such as 0.2.1-dev.52, into the runner's gizlet.toml.
-      - uses: gizlet/.github/.github/actions/version@latest
-      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - run: bash scripts/dev.sh test
-      - run: bash scripts/dev.sh package aarch64-apple-darwin x86_64-apple-darwin
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: gizlet-packages-macos
-          path: dist/*.gzl
-          if-no-files-found: error
-          overwrite: true
 
   packages:
     name: Collect packages
-    # package-macos is deliberately absent: a queued macOS runner must not be
-    # able to hold the release.  The macOS artifact is still matched by the
-    # pattern below whenever it exists by the time this job starts.
-    needs: [package, package-windows]
+    # Only the handheld job produces a package, so this waits on nothing else.
+    needs: [package]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
