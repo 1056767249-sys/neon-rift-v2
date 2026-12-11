@@ -293,9 +293,10 @@ python -m ziglang cc -c build/stat-shim.c -o build/stat-shim.o
 export CC="$PWD/build/gcc.exe" CXX="$PWD/build/g++.exe" \
        CC_x86_64_pc_windows_gnu="$PWD/build/gcc.exe" \
        CXX_x86_64_pc_windows_gnu="$PWD/build/g++.exe" \
-       AR_x86_64_pc_windows_gnu="$PWD/build/zcc-ar.exe"
+       AR_x86_64_pc_windows_gnu="$PWD/build/zcc-ar.exe" \
+       CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$PWD/build/gcc.exe"
 export CMAKE_GENERATOR=Ninja CARGO_INCREMENTAL=0
-cargo build --release --offline
+cargo +stable-x86_64-pc-windows-gnu build --release --offline
 ```
 
 `build/stat-shim.c` exists because Zig's mingw-w64 headers map `stat()` to `stat64i32`, a UCRT

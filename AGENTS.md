@@ -22,12 +22,29 @@ full recipe; the short form is:
 export CC="$PWD/build/gcc.exe" CXX="$PWD/build/g++.exe" \
        CC_x86_64_pc_windows_gnu="$PWD/build/gcc.exe" \
        CXX_x86_64_pc_windows_gnu="$PWD/build/g++.exe" \
-       AR_x86_64_pc_windows_gnu="$PWD/build/zcc-ar.exe"
+       AR_x86_64_pc_windows_gnu="$PWD/build/zcc-ar.exe" \
+       CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$PWD/build/gcc.exe"
 export CMAKE_GENERATOR=Ninja CARGO_INCREMENTAL=0
+cargo +stable-x86_64-pc-windows-gnu test --release --offline
 ```
 
 `build/zcc.exe`, the `gcc`/`g++`/`ar` copies and `build/stat-shim.o` are host scaffolding: they are
 built once, never shipped, and `build.rs` links the shim only for `windows` + `gnu`.
+
+The toolchain on this box is not complete, so a local `test`/`build` may not run at all; when it does
+not, use CI (any push to `main` runs `scripts/dev.sh test` natively on `ubuntu-24.04-arm`) rather
+than spending the time here. What is missing, in the order it bites:
+
+- The default rustup toolchain is `stable-x86_64-pc-windows-msvc`, and no MSVC linker is installed.
+  `cargo` then resolves `link.exe` to coreutils' `link` and fails with `link: extra operand`. Use
+  `cargo +stable-x86_64-pc-windows-gnu` — the second toolchain is installed and links through Zig.
+- `build/gcc.exe` execs `zig.exe`, which is not on `PATH`; the pip wheel directory
+  (`site-packages/ziglang`) has to be on it, or the driver reports `zcc: cannot run zig`.
+- A gnu build also asks for `dlltool.exe` (libloading), and binutils is absent. `zig dlltool` is the
+  same llvm-dlltool, so a one-file shim that execs `zig dlltool "$@"` under any directory on `PATH`
+  unblocks it.
+- `raylib-sys` builds raylib with CMake, and neither `cmake` nor `ninja` is installed. This is the
+  one gap a shim cannot close; install them, or build in CI.
 
 ## Gizlet rules
 
