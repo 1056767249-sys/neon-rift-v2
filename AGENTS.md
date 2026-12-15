@@ -43,8 +43,10 @@ than spending the time here. What is missing, in the order it bites:
 - A gnu build also asks for `dlltool.exe` (libloading), and binutils is absent. `zig dlltool` is the
   same llvm-dlltool, so a one-file shim that execs `zig dlltool "$@"` under any directory on `PATH`
   unblocks it.
-- `raylib-sys` builds raylib with CMake, and neither `cmake` nor `ninja` is installed. This is the
-  one gap a shim cannot close; install them, or build in CI.
+- `raylib-sys` builds raylib with CMake. `cmake` (4.4.4) and `ninja` (1.13.2) were installed via
+  pip on 2026-12-15 and are on `PATH` now; this used to be the one gap a shim could not close.
+  With the `dlltool` shim above the local chain is complete in principle, though it has not been
+  run end to end here — CI (`ubuntu-24.04-arm`) remains the authoritative test.
 
 ## Gizlet rules
 
