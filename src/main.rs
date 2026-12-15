@@ -2668,16 +2668,18 @@ fn demo_shelter(game: &mut Game) {
 fn main() {
     let title = CString::new("霓虹裂隙 V2").unwrap();
     unsafe {
-        // 可缩放窗口：画面按 640×480 画进一张渲染纹理，再由 view 层等比
-        // 放大贴到窗口里，所以窗口多大都不影响游戏内的坐标。掌机的屏就是
-        // 640×480，没有窗口可拖，这两个开关也就没有必要。
-        if !view::HANDHELD {
+        // 掌机按显示器的原生尺寸开窗口：R36S 是 640×480，R36MAX2 是
+        // 1024×768，同一个包靠 view 层把 640×480 的画布铺进去。不能写死
+        // 640×480，否则大屏上只画左上角一块。
+        // 桌面仍从 640×480 起步并允许拖动；截图和基准测试借此拿到可复现
+        // 的原始像素，进入游戏后再由存档里的显示方式决定窗口尺寸。
+        if view::HANDHELD {
+            raylib_sys::InitWindow(0, 0, title.as_ptr());
+        } else {
             raylib_sys::SetConfigFlags(
                 raylib_sys::ConfigFlags::FLAG_WINDOW_RESIZABLE as std::ffi::c_uint,
             );
-        }
-        raylib_sys::InitWindow(SCREEN_W, SCREEN_H, title.as_ptr());
-        if !view::HANDHELD {
+            raylib_sys::InitWindow(SCREEN_W, SCREEN_H, title.as_ptr());
             raylib_sys::SetWindowMinSize(320, 240);
         }
         raylib_sys::SetTargetFPS(60);

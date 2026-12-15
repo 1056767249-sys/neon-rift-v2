@@ -348,12 +348,15 @@ point filter:
 - **Resizing and fullscreen** — the window is created resizable; every frame compares the window
   size and recomputes the destination rectangle, so dragging the edge or pressing F11 works mid-run
   and the setting is saved.
-- **The 640x480 case is free** — when the window is exactly the canvas, `begin`/`end` return
-  immediately and the frame goes straight to the back buffer, which is what the handheld does.
-- **The handheld opts out** — under `gizlet-os` the whole layer is compiled out: no render texture is
-  allocated, the window is not made resizable, and 设置 drops the 显示方式 row.  The R36S screen is
-  640x480 with no window to drag, so there is nothing to adapt, and runtime 1's raylib is left with
-  one less off-screen target to deal with.
+- **The 640x480 case is free** — when the screen is exactly the canvas, `begin`/`end` return
+  immediately and the frame goes straight to the back buffer.  No render texture is allocated at
+  all: the off-screen target is created lazily on the first frame that actually needs scaling.
+- **One handheld package, two handheld screens** — on `gizlet-os` the window is opened with
+  `InitWindow(0, 0, ...)`, so the display picks its own size.  The R36S reports 640x480 and takes
+  the free direct path; the R36MAX2 reports 1024x768 and gets the same 640x480 canvas scaled 1.6x
+  to fill it.  Both are 4:3, so neither gets a border.  Runtime 1's raylib is left with one less
+  off-screen target on the R36S, and settings still drops the 显示方式 row on handheld: there is
+  no window to switch there.
 
 ## Performance
 

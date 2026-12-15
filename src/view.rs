@@ -11,12 +11,13 @@
 //! 上时一律取整；窗口比 2 倍还小时没有可退的余地，让分数倍接手，至少把
 //! 画面撑满。
 //!
-//! 窗口本身就是 640×480（掌机、或玩家把窗口拖回原尺寸）时不再过一道纹
-//! 理：`direct` 让 begin/end 变成空操作，省掉一整屏的贴图和清屏。
+//! 屏幕本身就是 640×480（R36S、或玩家把窗口拖回原尺寸）时不再过一道纹
+//! 理：`direct` 让 begin/end 变成空操作，省掉一整屏的贴图和清屏，也不用
+//! 分配离屏纹理——掌机上只有基础 GL 路径，少一个 FBO 就少一个失败点。
 //!
-//! 掌机构建下（`gizlet-os`）整层是死的：R36S 的屏固定 640×480，没有窗口
-//! 可缩放，也就没有要适配的东西。而那里的 raylib 只保证最基本的 GL 路径，
-//! 多一个离屏纹理就多一分黑屏的可能，所以宁可留着代码不用。
+//! 更大的屏幕走同一条路：R36MAX2 是 1024×768，桌面窗口可以任意拖。离屏
+//! 纹理按需创建，第一次发现屏幕不是 640×480 才分配，所以 R36S 上这一层
+//! 既不分配也不执行。一个包覆盖两种掌机，正是 skill 的 Screen size 要求。
 
 use crate::game::{SCREEN_H, SCREEN_W};
 use crate::palette::{BG, DARK};
@@ -31,7 +32,9 @@ use raylib_sys::{
 use std::ffi::{c_int, c_uint};
 
 pub struct View {
-    target: RenderTexture2D,
+    /// 离屏画布按需创建：640×480 的屏幕直接画进后台缓冲，用不到它。
+    /// R36MAX2 与桌面上的非原尺寸窗口才在第一次需要时分配。
+    target: Option<RenderTexture2D>,
     /// 上一次算出来的落点，只在窗口尺寸真的变了时重算。
     dest: Rectangle,
     screen: (c_int, c_int),
@@ -45,25 +48,17 @@ pub struct View {
 /// 这是最不想要的结果。固定让 96 px 比按比例算更接近真实占用。
 const WINDOW_CHROME: c_int = 96;
 
-/// 掌机上没有第二个窗口尺寸可选，这一层整个不参与。`main` 也用它决定
-/// 要不要开可缩放窗口。
+/// 掌机上没有窗口可拖，`main` 用它决定要不要开可缩放窗口、以及要不要
+/// 提供窗口 / 全屏这一档设置。它不再短路缩放层：R36MAX2 的屏幕比画布大，
+/// 同一个包要能铺满它。
 pub const HANDHELD: bool = cfg!(feature = "gizlet-os");
 
 impl View {
-    /// 只创建渲染纹理，不改窗口。`size_window` 为假时窗口保持 640×480，
-    /// 截图与基准测试要的是可复现的原始像素。
+    /// 不改窗口；离屏纹理等第一帧确认屏幕尺寸后再决定要不要创建。
+    /// `size_window` 只在桌面有意义，掌机上没有可改的窗口。
     pub unsafe fn new(size_window: bool) -> Self {
-        // 掌机不分配离屏纹理：`begin`/`end` 什么都不做，`target` 不会被用到，
-        // 而多一个 FBO 只会在只有基础 GL 的设备上多一个失败点。
-        let target = if HANDHELD {
-            std::mem::zeroed()
-        } else {
-            let target = LoadRenderTexture(SCREEN_W, SCREEN_H);
-            SetTextureFilter(target.texture, TextureFilter::TEXTURE_FILTER_POINT as c_int);
-            target
-        };
         let mut view = Self {
-            target,
+            target: None,
             dest: Rectangle {
                 x: 0.0,
                 y: 0.0,
@@ -79,9 +74,10 @@ impl View {
         view
     }
 
-    /// 切到窗口或全屏。全屏走无边框铺满（`FLAG_FULLSCREEN_MODE`）而不是
-    /// 改显示器分辨率：换模式会让画面重新同步一次黑屏，而 640×480 的
-    /// 内容本来就要缩放，改分辨率一点好处也没有。
+    /// 切到窗口或全屏。掌机没有窗口，屏幕尺寸由显示器决定；`InitWindow(0, 0)`
+    /// 拿到的就是它的原生尺寸，这里绝不能再用 `SetWindowSize` 去改。
+    /// 桌面全屏走无边框铺满（`FLAG_FULLSCREEN_MODE`）而不是改显示器分辨率：
+    /// 换模式会让画面重新同步一次黑屏，而 640×480 的内容本来就要缩放。
     pub unsafe fn apply(&mut self, fullscreen: bool) {
         if HANDHELD {
             return;
@@ -106,52 +102,64 @@ impl View {
 
     /// 每一帧开头调用，已处在 `BeginDrawing()` 之内。
     pub unsafe fn begin(&mut self) {
-        if HANDHELD {
-            return;
-        }
         let size = (GetScreenWidth(), GetScreenHeight());
+        // 个别驱动在 InitWindow(0, 0) 后的第一帧还报不出尺寸；当作 R36S
+        // 处理，等下一帧拿到真实尺寸再重算，总比拿 0 算出负缩放好。
+        let size = if size.0 <= 0 || size.1 <= 0 {
+            (SCREEN_W, SCREEN_H)
+        } else {
+            size
+        };
         if size != self.screen || IsWindowResized() {
             self.screen = size;
             self.dest = place(size.0, size.1);
         }
-        // 窗口刚好就是虚拟分辨率时，这一层什么都不用做。
+        // 屏幕刚好就是虚拟分辨率时，这一层什么都不用做，也不分配纹理。
         self.direct = size.0 == SCREEN_W && size.1 == SCREEN_H;
         if self.direct {
             return;
         }
-        BeginTextureMode(self.target);
+        if self.target.is_none() {
+            let target = LoadRenderTexture(SCREEN_W, SCREEN_H);
+            SetTextureFilter(target.texture, TextureFilter::TEXTURE_FILTER_POINT as c_int);
+            self.target = Some(target);
+        }
+        BeginTextureMode(self.target.unwrap());
         ClearBackground(BG);
     }
 
     /// 每一帧结尾调用，仍在 `BeginDrawing()` 之内、`EndDrawing()` 之前。
     pub unsafe fn end(&mut self) {
-        if self.direct || HANDHELD {
+        if self.direct {
             return;
         }
         EndTextureMode();
         // 边条：比游戏本体的背景再深一档，让"画面边界"看得出来。
+        // R36MAX2 是同比例的 4:3，place() 算出来正好铺满，这条清屏不会
+        // 露出来；宽屏和异形屏上它才是可见的。
         ClearBackground(DARK);
-        DrawTexturePro(
-            self.target.texture,
-            Rectangle {
-                x: 0.0,
-                y: 0.0,
-                // 渲染纹理在 OpenGL 里是上下翻的，源矩形给负高度翻回来。
-                width: SCREEN_W as f32,
-                height: -(SCREEN_H as f32),
-            },
-            self.dest,
-            Vector2 { x: 0.0, y: 0.0 },
-            0.0,
-            Color::WHITE,
-        );
+        if let Some(target) = self.target {
+            DrawTexturePro(
+                target.texture,
+                Rectangle {
+                    x: 0.0,
+                    y: 0.0,
+                    // 渲染纹理在 OpenGL 里是上下翻的，源矩形给负高度翻回来。
+                    width: SCREEN_W as f32,
+                    height: -(SCREEN_H as f32),
+                },
+                self.dest,
+                Vector2 { x: 0.0, y: 0.0 },
+                0.0,
+                Color::WHITE,
+            );
+        }
     }
 
     pub unsafe fn unload(&self) {
-        if HANDHELD {
-            return;
+        if let Some(target) = self.target {
+            UnloadRenderTexture(target);
         }
-        UnloadRenderTexture(self.target);
     }
 }
 
@@ -199,6 +207,16 @@ mod tests {
         assert_eq!(dest.height, SCREEN_H as f32);
         assert_eq!(dest.x, 0.0);
         assert_eq!(dest.y, 0.0);
+    }
+
+    #[test]
+    fn r36max2_fills_its_native_1024x768_screen() {
+        // R36MAX2 与画布同为 4:3，1.6 倍正好铺满，不留边、不裁切。
+        let dest = place(1024, 768);
+        assert_eq!(dest.x, 0.0);
+        assert_eq!(dest.y, 0.0);
+        assert_eq!(dest.width, 1024.0);
+        assert_eq!(dest.height, 768.0);
     }
 
     #[test]
