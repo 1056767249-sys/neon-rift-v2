@@ -31,9 +31,18 @@ cargo +stable-x86_64-pc-windows-gnu test --release --offline
 `build/zcc.exe`, the `gcc`/`g++`/`ar` copies and `build/stat-shim.o` are host scaffolding: they are
 built once, never shipped, and `build.rs` links the shim only for `windows` + `gnu`.
 
-The toolchain on this box is not complete, so a local `test`/`build` may not run at all; when it does
-not, use CI (any push to `main` runs `scripts/dev.sh test` natively on `ubuntu-24.04-arm`) rather
-than spending the time here. What is missing, in the order it bites:
+A real MinGW toolchain is on `PATH` at `C:/Users/Administrator/.workbuddy/binaries/mingw/mingw64/bin`
+(gcc / g++ / ar / dlltool, all present).  That is the fastest local path for `test` and `build`: put
+it first on `PATH`, set `CC=gcc CXX=g++ AR=ar CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=gcc`,
+use `cargo +stable-x86_64-pc-windows-gnu`, and **temporarily move `build/stat-shim.o` aside** —
+`build.rs` links it whenever it exists, and real MinGW's CRT already defines `stat64i32`, so the
+shim causes a duplicate-symbol link error.  Restore it after the build.  If local still fails, use
+CI (any push to `main` runs `scripts/dev.sh test` natively on `ubuntu-24.04-arm`).
+
+The older zig-shim path (documented below) has known breakage: `build/zcc.c` rewrote `-pc-` in
+*every* argument, corrupting rustc's `-L .../stable-x86_64-pc-windows-gnu/...` search paths, and
+zig cc has no MinGW system-lib search paths for `-lmsvcrt` / `libpthread.a`.  Prefer real MinGW.
+The gaps, in the order they bite:
 
 - The default rustup toolchain is `stable-x86_64-pc-windows-msvc`, and no MSVC linker is installed.
   `cargo` then resolves `link.exe` to coreutils' `link` and fails with `link: extra operand`. Use
@@ -55,6 +64,7 @@ than spending the time here. What is missing, in the order it bites:
 - Every push to `main` publishes the development release `-dev.` through CI, to the Store's dev channel. The tag `v` on a commit in `main` publishes the stable release; after it, open a pull request that raises `version`. Keep `version` plain, without a `-` or `+` suffix, and change it only after a stable release or for an agreed release.
 - Design for both handheld screens: R36S at 640x480 and R36MAX2 at 1024x768. One package covers both, so open the Gizlet OS display at its native size (`InitWindow(0, 0, ...)`) and let `src/view.rs` fit the 640x480 canvas. Every screen must be usable with the D-pad, A and B, with keyboard equivalents on desktop. Confirm and back follow `GIZLET_SWAP_AB`.
 - Draw into the 640x480 canvas only. `src/view.rs` owns the render texture, the whole-multiple scaling and the letterbox, so no drawing code may read the window size, and no layout may assume the screen is 640x480. A screen at exactly 640x480 is the path that draws straight to the back buffer without allocating an off-screen target. Check 640x480, 1024x768 and a wide desktop window before every release.
+- Run-systems live for one run and reset in `Game::start_run`.  Pet eggs and companions (`src/pets.rs`) are the Neon Abyss-style layer: eggs hatch on a cleared room, pets have health and level from a shared kill-XP counter, and each pet's power keys off its matching 增幅 family.  Keep the caps (`MAX_PETS`, `MAX_EGGS`) so the HUD and draw loop stay bounded, and add unit tests in `pets.rs` for any new hatch/level/number rule.
 - Read the keyboard and controllers through gizlet/device-input (gizlet/skill's `references/desktop-input.md`), which applies the player's mapping everywhere. Do not add a key table of the app's own, and do not read keys in the browser build.
 - Keep saves and app state under `GIZLET_SAVE_DIR`. Choose localized text from `GIZLET_LANG`.
 - Ship only code and assets the project may redistribute. Record each third-party asset in `ASSETS.md` and keep the license notices of copied code.

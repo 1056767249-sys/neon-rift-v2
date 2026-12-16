@@ -229,8 +229,19 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
 - Two currencies: 数据币 (per-run, spent at 补给站) and 残响 (permanent, spent at the 天赋 terminal).
   The stall now carries five rows: 急救包, 护盾电池, 弹道校准, 增幅芯片 and 改装台 — the last one
   rerolls the affixes on the gun in hand, turning coins into a second chance at a good roll.
-- Floor loot: 能量垫, 晶核, 数据卡, 急救包, 护盾电池 and 熔核, all of it off a body, with a short
-  magnet radius.
+- Floor loot: seven kinds — 能量垫, 晶核, 数据卡, 急救包, 护盾电池, 熔核 and 宠物蛋 — all of it
+  off a body, with a short magnet radius.
+- **Pet eggs and companions** (the Neon Abyss loop): trash rarely and elites often drop an egg,
+  which floats behind the hero until a cleared room gives it a 45% hatch roll.  A failed hatch
+  keeps the egg and raises its odds by 20% each room, so no run ends with an egg that never tried.
+  Six kinds hatch — 追踪萤 (homing fire), 壁垒虫 (a wide body that eats bullets aimed at you),
+  拾荒蛾 (wider pickup magnet), 血蛭 (heals every few kills), 电弧精 (periodic chain zap) and
+  哨戒炮 (a straight shot along your facing).  Each has health, so incoming fire can kill it, and
+  all companions share a kill-XP counter: level two at 10 kills, evolution at 30 with a visible
+  ring and faster attacks.  Every pet has a matching 增幅 family — its power scales 1.15x / 1.3x
+  as that family reaches tier I / II, so a build changes how the whole squad behaves.  Up to four
+  pets and four eggs ride along, drawn from `scripts/gen_pets.py` pixel art and tracked in a small
+  HUD strip under the 增幅 bar.  Eggs and pets live for one run only.
 - Kill chains with a 1.8 s window, screen shake, room clear payouts and an S/A/B/C end rating.
 - Permanent upgrades at the 天赋 terminal: vitality, damage and dash cooldown, five tiers each.
   The 商店 stall sells one-run supplies for 残响 — shield battery, spare magazine (+15 coins on
@@ -411,8 +422,12 @@ The cap starts at 60 Hz in `main.rs` (`SetTargetFPS(60)`) and the 设置 termina
 - `gizlet.toml` — Store metadata and package declarations.
 - `src/main.rs` — Application entry, render loop, input and the shared draw helpers.
 - `src/view.rs` — Display adaptation: the 640x480 render texture, whole-multiple scaling, letterbox,
-  window sizing at launch and the 窗口 / 全屏 switch.  The placement maths is unit tested.  Compiles
-  to no-ops under `gizlet-os`, where the screen is already the canvas.
+  window sizing and the 窗口 / 全屏 switch.  The render texture is allocated on demand: a 640x480
+  screen draws straight to the back buffer (R36S), a larger one scales the canvas up (R36MAX2,
+  desktop).  The placement maths is unit tested.
+- `src/pets.rs` — Pet eggs and companions: the six kinds, hatch odds, level/XP thresholds, follower
+  positions and boon-family synergy.  Pure data and logic so the whole loop is unit tested;
+  `game.rs` wires the effects into combat and `sprites.rs` draws them.
 - `src/paint.rs` — The one seam every 2D primitive is drawn through.  Currently a pass-through to
   `raylib_sys::Draw*`; it exists so a batching attempt only has to change one file.
 - `src/screens.rs` — Boot cut-scene, title screen, shelter hub and the six terminal panels.

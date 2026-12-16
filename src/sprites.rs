@@ -150,13 +150,24 @@ static VENDOR_PNGS: [&[u8]; VENDOR_COUNT] = [
 
 /// Loot icons, in `DropKind::ALL` order.  Deliberately 80% of the weapon
 /// icons so the floor reads as guns first, clutter second.
-static DROP_PNGS: [&[u8]; 6] = [
+static DROP_PNGS: [&[u8]; 7] = [
     include_bytes!("../assets/sprites/item_drop01.png"),
     include_bytes!("../assets/sprites/item_drop02.png"),
     include_bytes!("../assets/sprites/item_drop03.png"),
     include_bytes!("../assets/sprites/item_drop04.png"),
     include_bytes!("../assets/sprites/item_drop05.png"),
     include_bytes!("../assets/sprites/item_drop06.png"),
+    include_bytes!("../assets/sprites/item_drop07.png"),
+];
+
+/// One 22 px companion per `PetKind`, in `PetKind::ALL` order.
+static PET_PNGS: [&[u8]; 6] = [
+    include_bytes!("../assets/sprites/pet_homing.png"),
+    include_bytes!("../assets/sprites/pet_bulwark.png"),
+    include_bytes!("../assets/sprites/pet_magnet.png"),
+    include_bytes!("../assets/sprites/pet_leech.png"),
+    include_bytes!("../assets/sprites/pet_spark.png"),
+    include_bytes!("../assets/sprites/pet_sentry.png"),
 ];
 
 /// One sheet per boss, in `BossKind::ALL` order.  These are never uploaded as
@@ -344,7 +355,8 @@ pub struct SpriteBank {
     pub vendors: [Texture2D; VENDOR_COUNT],
     enemies: [[Texture2D; ENEMY_COUNT]; THEME_COUNT],
     items: [Texture2D; 10],
-    drops: [Texture2D; 6],
+    drops: [Texture2D; 7],
+    pets: [Texture2D; 6],
     boss: BossArt,
 }
 
@@ -397,6 +409,15 @@ impl SpriteBank {
                 load_png(DROP_PNGS[3]),
                 load_png(DROP_PNGS[4]),
                 load_png(DROP_PNGS[5]),
+                load_png(DROP_PNGS[6]),
+            ],
+            pets: [
+                load_png(PET_PNGS[0]),
+                load_png(PET_PNGS[1]),
+                load_png(PET_PNGS[2]),
+                load_png(PET_PNGS[3]),
+                load_png(PET_PNGS[4]),
+                load_png(PET_PNGS[5]),
             ],
             boss: BossArt::new(),
         }
@@ -411,6 +432,7 @@ impl SpriteBank {
             .chain(self.enemies.iter().flatten().copied())
             .chain(self.items.iter().copied())
             .chain(self.drops.iter().copied())
+            .chain(self.pets.iter().copied())
         {
             UnloadTexture(texture);
         }
@@ -436,8 +458,111 @@ impl SpriteBank {
 
     /// Texture of a loot icon.
     pub fn drop_texture(&self, kind: DropKind) -> Texture2D {
-        self.drops[kind.index().min(5)]
+        self.drops[kind.index().min(self.drops.len() - 1)]
     }
+
+    /// Texture of a combat companion.
+    pub fn pet_texture(&self, kind: crate::pets::PetKind) -> Texture2D {
+        self.pets[kind.index().min(self.pets.len() - 1)]
+    }
+}
+
+/// Draw a companion: its sprite, a coloured ground glint and, once evolved,
+/// a low orbit ring so Lv3 reads at a glance without a HUD tooltip.
+pub unsafe fn draw_pet(bank: &SpriteBank, pet: &crate::pets::Pet, r: crate::game::Rect) {
+    let texture = bank.pet_texture(pet.kind);
+    let (cr, cg, cb) = pet.kind.color();
+    let cx = r.x + r.w * 0.5;
+    let cy = r.y + r.h * 0.5;
+    let scale = if pet.evolved() { 1.25 } else { 1.0 };
+    let w = texture.width as f32 * scale;
+    let h = texture.height as f32 * scale;
+    // A level shows as pips under the feet, one cell per level.
+    for i in 0..pet.level {
+        DrawRectangle(
+            (cx - (pet.level as f32 - 1.0) * 3.0 + i as f32 * 6.0 - 1.0) as c_int,
+            (r.y + r.h - 1.0) as c_int,
+            3,
+            2,
+            Color {
+                r: cr,
+                g: cg,
+                b: cb,
+                a: 230,
+            },
+        );
+    }
+    DrawTexturePro(
+        texture,
+        Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: texture.width as f32,
+            height: texture.height as f32,
+        },
+        Rectangle {
+            x: cx - w * 0.5,
+            y: cy - h * 0.5,
+            width: w,
+            height: h,
+        },
+        Vector2 { x: 0.0, y: 0.0 },
+        0.0,
+        WHITE,
+    );
+    if pet.evolved() {
+        DrawRing(
+            Vector2 { x: cx, y: cy },
+            w * 0.62,
+            w * 0.68,
+            0.0,
+            360.0,
+            32,
+            Color {
+                r: cr,
+                g: cg,
+                b: cb,
+                a: 150,
+            },
+        );
+    }
+}
+
+/// Draw an unhatched egg: the drop icon, a soft glow and a small crack pulse.
+pub unsafe fn draw_egg(bank: &SpriteBank, egg: &crate::pets::Egg, r: crate::game::Rect) {
+    let texture = bank.drop_texture(DropKind::Egg);
+    let cx = r.x + r.w * 0.5;
+    let cy = r.y + r.h * 0.5;
+    let bob = (egg.phase * 1.4).sin() * 1.5;
+    DrawCircle(
+        cx as c_int,
+        (cy + bob) as c_int,
+        12.0,
+        Color {
+            r: 255,
+            g: 232,
+            b: 148,
+            a: 26,
+        },
+    );
+    DrawTexturePro(
+        texture,
+        Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: texture.width as f32,
+            height: texture.height as f32,
+        },
+        Rectangle {
+            x: cx - texture.width as f32 * 0.5,
+            y: cy - texture.height as f32 * 0.5 + bob,
+            width: texture.width as f32,
+            height: texture.height as f32,
+        },
+        Vector2 { x: 0.0, y: 0.0 },
+        0.0,
+        WHITE,
+    );
 }
 
 /// Draw one frame of a track, anchored so the sheet's `anchor_y * scale` lands

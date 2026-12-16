@@ -9,6 +9,7 @@ mod game;
 mod loadout;
 mod paint;
 mod palette;
+mod pets;
 mod particles;
 mod platforms;
 mod portals;
@@ -567,6 +568,41 @@ unsafe fn boon_strip(game: &Game) {
     }
 }
 
+/// Companion strip: the left column under 增幅.  Eggs are shown as dim slots
+/// waiting to hatch, pets as coloured cells with their remaining health.
+/// Only drawn while something rides along, so an empty run keeps its clean HUD.
+unsafe fn pet_strip(game: &Game) {
+    if game.pets.is_empty() && game.eggs.is_empty() {
+        return;
+    }
+    let (x, y, w, h) = (8.0, 78.0, HUD_W, 24.0);
+    widgets::plate(x, y, w, h, YELLOW, 235);
+    text("伙伴", (x + 9.0) as i32, (y + 5.0) as i32, HUD_TEXT, tint(MUTED, 235));
+    fill_rect(x + 48.0, y + 5.0, 1.0, h - 10.0, tint(GRID, 220));
+    let mut slot = x + 56.0;
+    for pet in &game.pets {
+        let (r, g, b) = pet.kind.color();
+        let color = Color { r, g, b, a: 255 };
+        fill_rect(slot, y + 5.0, 15.0, 14.0, tint(DARK, 245));
+        // Health as a low bar, level as a bright top line.
+        let frac = (pet.hp.max(0) as f32 / pet.max_hp.max(1) as f32).min(1.0);
+        fill_rect(slot + 1.0, y + 18.0 - 9.0 * frac, 13.0, 9.0 * frac, tint(color, 225));
+        let top_a = if pet.evolved() { 235 } else { 70 };
+        fill_rect(slot + 1.0, y + 5.0, 13.0, 2.0, tint(color, top_a));
+        outline_rect(slot, y + 5.0, 15.0, 14.0, tint(color, 130));
+        slot += 18.0;
+    }
+    for egg in &game.eggs {
+        let (r, g, b) = egg.kind.color();
+        fill_rect(slot, y + 9.0, 9.0, 9.0, tint(DARK, 245));
+        outline_rect(slot, y + 9.0, 9.0, 9.0, Color { r, g, b, a: 120 });
+        // Progress toward the next hatch as a thin bottom line.
+        let ready = crate::pets::Egg::hatch_chance(egg.misses);
+        fill_rect(slot + 1.0, y + 17.0, 7.0 * ready, 1.0, Color { r, g, b, a: 200 });
+        slot += 12.0;
+    }
+}
+
 /// Boss gauge.  Sits in the strip under the three top panels and spans the
 /// middle and right columns as one banner — a boss is not a room detail, so
 /// it gets more than one panel's width.  Half-health is marked with a lit
@@ -868,6 +904,7 @@ unsafe fn draw_hud(game: &Game) {
     );
 
     boon_strip(game);
+    pet_strip(game);
 
     if boss_alive {
         draw_boss_gauge(game);
@@ -1256,6 +1293,20 @@ unsafe fn draw_world(game: &Game) {
         }
     }
     draw_player(&game.player, game.hero);
+    // 宠物和蛋跟在玩家身后，画在玩家之后、子弹之前：挡弹时它们盖住来弹，
+    // 读起来就是「伙伴替我挡了一下」。
+    let (ppx, ppy) = (
+        game.player.rect.x + game.player.rect.w * 0.5,
+        game.player.rect.y + game.player.rect.h * 0.5,
+    );
+    for (i, egg) in game.eggs.iter().enumerate() {
+        let r = crate::pets::egg_rect(egg, ppx, ppy, game.player.facing, i, game.time);
+        sprites::draw_egg(&assets().sprites, egg, r);
+    }
+    for pet in &game.pets {
+        let r = pet.follow_rect(ppx, ppy, game.player.facing, game.time);
+        sprites::draw_pet(&assets().sprites, pet, r);
+    }
     // 房间有 1280 px 宽，视口只有 640：一场打下来接近一半的子弹在镜头外。
     // 每颗子弹六七个图元，剔掉屏外的省的是实打实的提交次数。留 32 px 余量，
     // 正好盖住最长的拖尾（30 px）和命中抖动。
@@ -2863,6 +2914,32 @@ fn main() {
                 game.gun = Roll::stock(WeaponKind::Rail);
                 game.toast = "房间已清空".into();
                 game.toast_timer = 2.0;
+            }
+            "pets" => {
+                // A full companion row plus a waiting egg, so the sprite art,
+                // level pips, evolution rings and the HUD strip can be
+                // checked in one frame.
+                game.start_run();
+                for enemy in &mut game.enemies {
+                    enemy.hp = 0;
+                }
+                game.pets.clear();
+                for (i, kind) in crate::pets::PetKind::ALL.iter().enumerate() {
+                    let mut pet = crate::pets::Pet::new(*kind, i);
+                    if i < 2 {
+                        pet.set_level(3);
+                    } else {
+                        pet.set_level(2);
+                    }
+                    game.pets.push(pet);
+                }
+                game.pet_xp = 30;
+                game.eggs.push(crate::pets::Egg::new(crate::pets::PetKind::Spark));
+                game.player.rect.x = 320.0;
+                game.player.rect.y = 424.0 - game.player.rect.h;
+                game.player.facing = 1.0;
+                game.toast = "宠物小队".into();
+                game.toast_timer = 3.0;
             }
             "shots" => {
                 // The hostile bolt on its own, so it can be compared with the

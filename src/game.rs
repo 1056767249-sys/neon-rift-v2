@@ -758,8 +758,10 @@ impl StationChoice {
     }
 }
 
-/// Six floor drops.  Each one is a small, single-purpose reward: none of them
+/// Seven floor drops.  Each one is a small, single-purpose reward: none of them
 /// changes the weapon, so picking loot up never hides the gun you are holding.
+/// The egg is the exception in spirit — it does not pay immediately, it rides
+/// behind you until a cleared room hatches it into a combat pet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DropKind {
     /// Blue pad: skill and dash come back instantly.
@@ -774,17 +776,20 @@ pub enum DropKind {
     Cell,
     /// Meltdown disc: a room-wide shock that damages everything on screen.
     Meltdown,
+    /// Pet egg: hatches on a cleared room into one of six combat pets.
+    Egg,
 }
 
 impl DropKind {
     #[allow(dead_code)]
-    pub const ALL: [DropKind; 6] = [
+    pub const ALL: [DropKind; 7] = [
         DropKind::Pad,
         DropKind::Shard,
         DropKind::Card,
         DropKind::Medkit,
         DropKind::Cell,
         DropKind::Meltdown,
+        DropKind::Egg,
     ];
 
     pub fn index(self) -> usize {
@@ -795,6 +800,7 @@ impl DropKind {
             DropKind::Medkit => 3,
             DropKind::Cell => 4,
             DropKind::Meltdown => 5,
+            DropKind::Egg => 6,
         }
     }
 
@@ -806,6 +812,7 @@ impl DropKind {
             DropKind::Medkit => "急救包",
             DropKind::Cell => "护盾电池",
             DropKind::Meltdown => "熔核",
+            DropKind::Egg => "宠物蛋",
         }
     }
 
@@ -818,6 +825,7 @@ impl DropKind {
             DropKind::Medkit => (255, 92, 110),
             DropKind::Cell => (56, 168, 255),
             DropKind::Meltdown => (255, 156, 56),
+            DropKind::Egg => (255, 232, 148),
         }
     }
 }
@@ -3244,7 +3252,11 @@ const NORMAL_DROPS: [DropKind; 5] = [
     DropKind::Cell,
     DropKind::Pad,
 ];
-const ELITE_DROPS: [DropKind; 2] = [DropKind::Card, DropKind::Meltdown];
+/// Elites pay the two run-defining drops or, one time in five, a pet egg.
+const ELITE_DROPS: [DropKind; 3] = [DropKind::Card, DropKind::Meltdown, DropKind::Egg];
+/// A rare normal kill can also leave an egg, so a run that skips elites still
+/// gets to meet the pet system.  Luck scales it like the other loot.
+const EGG_DROP_CHANCE: f32 = 0.035;
 /// Chance a normal monster gives up a gun, capped like the loot above.  One in
 /// eleven trash bodies lands roughly two guns per room, so a room never feels
 /// empty of choices, and every elite drops one for certain.
@@ -4021,6 +4033,12 @@ pub struct Game {
     /// draws the "press A" prompt.
     pub near_pickup: Option<usize>,
     pub drops: Vec<Drop>,
+    /// 宠物蛋：拾取后跟在身后，每次清房都有机会孵出战斗宠物。
+    pub eggs: Vec<crate::pets::Egg>,
+    /// 本局的战斗宠物。它们有血、会升级，也能替玩家挡弹。
+    pub pets: Vec<crate::pets::Pet>,
+    /// 宠物共享的击杀经验；到门槛全队一起升级。
+    pub pet_xp: u32,
     /// Guns this room is allowed to drop.  Copied out of the room definition on
     /// load, so a kill can roll a weapon without rebuilding the room.
     pub gun_pool: Vec<WeaponKind>,
@@ -4204,6 +4222,9 @@ impl Game {
             pickups: Vec::new(),
             near_pickup: None,
             drops: Vec::new(),
+            eggs: Vec::new(),
+            pets: Vec::new(),
+            pet_xp: 0,
             gun_pool: Vec::new(),
             platforms: Vec::new(),
             gun: Roll::stock(WeaponKind::Pulse),
@@ -5269,6 +5290,10 @@ pub fn start_wave(&mut self) {
         // stock is gone whether or not the run goes well.
         self.apply_kit();
         self.boons = [0; BOON_COUNT];
+        // 宠物只活一局：上一局孵出来的不会带进这一局，正如蛋不会被存进档案。
+        self.eggs.clear();
+        self.pets.clear();
+        self.pet_xp = 0;
         self.kills_since_heal = 0;
         self.kills_since_siphon = 0;
         // The hero's own bookkeeping resets with the build: a cheat-death is
@@ -6086,6 +6111,231 @@ pub fn start_wave(&mut self) {
         }
     }
 
+    /// A cleared room gives every egg a hatch roll. Failures stay and get
+    /// likelier next time; successes join the companion row, capped at four so
+    /// the HUD and the draw loop stay bounded.
+    fn hatch_eggs(&mut self) {
+        if self.eggs.is_empty() {
+            return;
+        }
+        use crate::pets::PetKind;
+        let mut hatched: Vec<PetKind> = Vec::new();
+        let mut ready: Vec<crate::pets::Egg> = Vec::new();
+        // Take the eggs out first so `next_rand` can borrow `self` freely.
+        let pending: Vec<crate::pets::Egg> = self.eggs.drain(..).collect();
+        let full = self.pets.len() >= crate::pets::MAX_PETS;
+        for egg in pending {
+            if !full && self.next_rand() < crate::pets::Egg::hatch_chance(egg.misses) {
+                hatched.push(egg.kind);
+            } else {
+                ready.push(egg);
+            }
+        }
+        self.eggs = ready;
+        for kind in hatched {
+            let slot = self.pets.len();
+            // A pet hatched mid-run starts at the team's current level, so a
+            // late egg is not a level-one liability after thirty kills.
+            let mut pet = crate::pets::Pet::new(kind, slot);
+            let level = crate::pets::Pet::level_for_xp(self.pet_xp);
+            pet.set_level(level);
+            self.fx_burst(Fx::Victory, self.player.rect.x, self.player.rect.y - 10.0, 14);
+            self.pets.push(pet);
+            self.toast = format!(
+                "孵化 · {} · {} · 吃{}",
+                kind.label(),
+                kind.skill(),
+                kind.affinity_hint()
+            );
+            self.toast_timer = 3.0;
+        }
+    }
+
+    /// Advance every companion: tick cooldowns, fire their ability, then let
+    /// the team share the kill counter. Called once per combat frame.
+    fn update_pets(&mut self, dt: f32) {
+        if self.pets.is_empty() && self.eggs.is_empty() {
+            return;
+        }
+        use crate::pets::PetKind;
+        let (px, py) = (
+            self.player.rect.x + self.player.rect.w * 0.5,
+            self.player.rect.y + self.player.rect.h * 0.5,
+        );
+        let facing = self.player.facing;
+        let time = self.time;
+        // Positions first, so an ability fired this frame starts from the
+        // pet's current spot rather than last frame's.
+        let spots: Vec<Rect> = self
+            .pets
+            .iter()
+            .map(|pet| pet.follow_rect(px, py, facing, time))
+            .collect();
+        let egg_spots: Vec<Rect> = self
+            .eggs
+            .iter()
+            .enumerate()
+            .map(|(i, egg)| crate::pets::egg_rect(egg, px, py, facing, i, time))
+            .collect();
+        for egg in &mut self.eggs {
+            egg.phase += dt * 2.0;
+        }
+        let _ = egg_spots;
+
+        // Nearest living body to each pet, copied out so the fire loop can
+        // borrow the bullet pool freely.
+        let targets: Vec<(f32, f32)> = self
+            .enemies
+            .iter()
+            .filter(|e| e.hp > 0)
+            .map(|e| {
+                (
+                    e.rect.x + e.rect.w * 0.5,
+                    e.rect.y + e.rect.h * 0.5,
+                )
+            })
+            .collect();
+
+        // Synergies are read from `self` before the mutable pet loop, so no
+        // borrow of the companions overlaps a call into the bullet pool.
+        let synergies: Vec<f32> = self
+            .pets
+            .iter()
+            .map(|pet| {
+                crate::pets::synergy(self.family_tier(pet.kind.affinity()) as u8)
+            })
+            .collect();
+        for i in 0..self.pets.len() {
+            // Copy the fields we need: the calls below mutate `self`, so we
+            // must not hold a borrow into `self.pets` across them.
+            let (kind, level, cooldown) = {
+                let pet = &self.pets[i];
+                (pet.kind, pet.level, pet.cooldown - dt)
+            };
+            self.pets[i].phase += dt * (2.2 + level as f32 * 0.3);
+            self.pets[i].cooldown = cooldown;
+            if cooldown > 0.0 {
+                continue;
+            }
+            let center = (
+                spots[i].x + spots[i].w * 0.5,
+                spots[i].y + spots[i].h * 0.5,
+            );
+            let synergy = synergies[i];
+            match kind {
+                PetKind::Homing | PetKind::Sentry => {
+                    let dir = if kind == PetKind::Homing {
+                        targets
+                            .iter()
+                            .min_by(|a, b| {
+                                let da = (a.0 - center.0).powi(2) + (a.1 - center.1).powi(2);
+                                let db = (b.0 - center.0).powi(2) + (b.1 - center.1).powi(2);
+                                da.total_cmp(&db)
+                            })
+                            .map(|&(tx, ty)| (tx - center.0, ty - center.1))
+                    } else {
+                        Some((facing * 200.0, -8.0))
+                    };
+                    if let Some((dx, dy)) = dir {
+                        let len = (dx * dx + dy * dy).sqrt().max(1.0);
+                        let speed = 300.0;
+                        let dmg =
+                            (crate::pets::Pet::power(kind, level) as f32 * synergy).round() as i32;
+                        self.spawn_bullet(
+                            center.0,
+                            center.1,
+                            dx / len * speed,
+                            dy / len * speed,
+                            true,
+                            dmg.max(1),
+                            6,
+                            0,
+                        );
+                        crate::audio::play(Sfx::Shoot);
+                    }
+                    self.pets[i].cooldown = crate::pets::Pet::period(kind, level);
+                }
+                PetKind::Spark => {
+                    // Chain to the closest body inside a short radius.
+                    if let Some(&(tx, ty)) = targets.iter().min_by(|a, b| {
+                        let da = (a.0 - center.0).powi(2) + (a.1 - center.1).powi(2);
+                        let db = (b.0 - center.0).powi(2) + (b.1 - center.1).powi(2);
+                        da.total_cmp(&db)
+                    }) {
+                        let dist2 = (tx - center.0).powi(2) + (ty - center.1).powi(2);
+                        if dist2 < 170.0 * 170.0 {
+                            let dmg = (crate::pets::Pet::power(kind, level) as f32 * synergy)
+                                .round()
+                                .max(1.0) as i32;
+                            for enemy in &mut self.enemies {
+                                if enemy.hp > 0 {
+                                    let ex = enemy.rect.x + enemy.rect.w * 0.5;
+                                    let ey = enemy.rect.y + enemy.rect.h * 0.5;
+                                    if (ex - tx).abs() < 1.0 && (ey - ty).abs() < 1.0 {
+                                        enemy.take_hit(dmg);
+                                        enemy.hit_flash = 0.1;
+                                        break;
+                                    }
+                                }
+                            }
+                            self.fx_burst(Fx::Chain, tx, ty, 10);
+                            crate::audio::play(Sfx::Arc);
+                        }
+                    }
+                    self.pets[i].cooldown = crate::pets::Pet::period(kind, level);
+                }
+                // Passives are resolved where they are used: the magnet in
+                // `update_drops`, the shield in `update_bullets`, the leech in
+                // `register_kill`. Just tick the clock here.
+                PetKind::Bulwark | PetKind::Magnet | PetKind::Leech => {
+                    self.pets[i].cooldown = 0.5;
+                }
+            }
+        }
+    }
+
+    /// Remove pets that died this frame, after the bullet loop has finished
+    /// borrowing the vector.
+    fn reap_pets(&mut self) {
+        self.pets.retain(|pet| pet.hp > 0);
+    }
+
+    /// Extra magnet range from a 拾荒蛾 companion.  Used by `update_drops`.
+    fn pet_magnet_range(&self) -> f32 {
+        let mut bonus = 0.0;
+        for pet in &self.pets {
+            if pet.kind == crate::pets::PetKind::Magnet {
+                bonus += crate::pets::Pet::aura(pet.kind, pet.level);
+            }
+        }
+        bonus
+    }
+
+    /// Give the team a kill of experience and level them up at the thresholds.
+    fn pet_gain_xp(&mut self) {
+        if self.pets.is_empty() {
+            return;
+        }
+        self.pet_xp += 1;
+        let level = crate::pets::Pet::level_for_xp(self.pet_xp);
+        for i in 0..self.pets.len() {
+            let (gained, label, pet_level) = {
+                let pet = &mut self.pets[i];
+                let gained = pet.set_level(level);
+                (gained, pet.kind.label(), pet.level)
+            };
+            if gained > 0 {
+                self.toast = if pet_level >= crate::pets::MAX_LEVEL {
+                    format!("{} 进化 · Lv{}", label, pet_level)
+                } else {
+                    format!("{} 升级 · Lv{}", label, pet_level)
+                };
+                self.toast_timer = 2.4;
+                self.fx_burst(Fx::Victory, self.player.rect.x, self.player.rect.y - 12.0, 12);
+            }
+        }
+    }
+
     fn update_combat(&mut self, dt: f32, input: InputState) {
         let mut p = self.player.clone();
 
@@ -6338,7 +6588,9 @@ pub fn start_wave(&mut self) {
         }
 
         self.update_enemies(dt);
+        self.update_pets(dt);
         self.update_bullets(dt);
+        self.reap_pets();
         self.update_pickups(dt, input.interact);
         self.update_drops(dt);
 
@@ -6383,6 +6635,8 @@ pub fn start_wave(&mut self) {
                 self.gate_open = true;
                 self.rooms_cleared += 1;
                 self.bonus_echoes += ROOM_CLEAR_BONUS;
+                // 清房是孵化的时刻：蛋在这里破壳，宠物也在这里长经验。
+                self.hatch_eggs();
                 let risk = self.node_kind == NodeKind::Risk;
                 let boss = self.node_kind == NodeKind::Boss;
                 let trial = self.node_kind == NodeKind::Trial;
@@ -7039,6 +7293,9 @@ pub fn start_wave(&mut self) {
     /// loot or the coin purse.
     fn register_kill(&mut self, x: f32, y: f32, elite: bool, affix: Option<EliteAffix>) {
         self.kills += 1;
+        // Companions learn from every body that drops.  The team shares one
+        // XP counter, so an egg picked up late hatches at the current level.
+        self.pet_gain_xp();
         self.combo += 1;
         self.combo_timer = COMBO_WINDOW;
         if self.combo > self.best_combo {
@@ -7097,6 +7354,25 @@ pub fn start_wave(&mut self) {
                 if self.player.hp < self.player.max_hp {
                     self.player.hp += 1;
                     self.fx_burst(Fx::Echo, x, y, 7);
+                }
+            }
+        }
+        // 血蛭 companion: every few kills returns a cell.  It shares the tally
+        // with 虹吸 so a leech build and a siphon gun each keep their schedule.
+        let pet_leech = self
+            .pets
+            .iter()
+            .filter(|pet| pet.kind == crate::pets::PetKind::Leech)
+            .map(|pet| crate::pets::Pet::aura(pet.kind, pet.level) as u32)
+            .min()
+            .unwrap_or(0);
+        if pet_leech > 0 {
+            self.kills_since_heal += 1;
+            if self.kills_since_heal >= pet_leech {
+                self.kills_since_heal = 0;
+                if self.player.hp < self.player.max_hp {
+                    self.player.hp += 1;
+                    self.fx_burst(Fx::Echo, x, y, 8);
                 }
             }
         }
@@ -7464,6 +7740,29 @@ pub fn start_wave(&mut self) {
         let mut killed: Vec<Enemy> = Vec::new();
         let mut conduction: Vec<(f32, f32)> = Vec::new();
         let mut player_hit = false;
+        // Pets stand between the hero and incoming fire.  Positions are read
+        // once here because the loop below borrows `bullets` mutably.
+        let pet_guards: Vec<(f32, f32, f32)> = if self.pets.is_empty() {
+            Vec::new()
+        } else {
+            let (px, py) = (
+                self.player.rect.x + self.player.rect.w * 0.5,
+                self.player.rect.y + self.player.rect.h * 0.5,
+            );
+            self.pets
+                .iter()
+                .map(|pet| {
+                    let r = pet.follow_rect(px, py, self.player.facing, self.time);
+                    let hit_r = if pet.kind == crate::pets::PetKind::Bulwark {
+                        crate::pets::Pet::aura(pet.kind, pet.level)
+                    } else {
+                        9.0
+                    };
+                    (r.x + r.w * 0.5, r.y + r.h * 0.5, hit_r)
+                })
+                .collect()
+        };
+        let mut pet_damage: Vec<i32> = vec![0; pet_guards.len()];
         // Two build milestones read once per frame instead of once per bullet.
         let pierce_wide = self.family_tier(BoonFamily::Pierce) >= 2;
         let knock = self.family_tier(BoonFamily::Power) >= 2;
@@ -7564,9 +7863,48 @@ pub fn start_wave(&mut self) {
                         bullet.active = false;
                     }
                 }
-            } else if br.overlaps(player_rect) && !invulnerable {
-                bullet.active = false;
-                player_hit = true;
+            } else if !bullet.friendly {
+                // A shot can be eaten by a companion before it reaches the
+                // hero.  Bulwark's wider body makes this a deliberate build
+                // choice, not a random rewrite of the hit.
+                let mut blocked = None;
+                for (k, &(cx, cy, hit_r)) in pet_guards.iter().enumerate() {
+                    if (bullet.x - cx).powi(2) + (bullet.y - cy).powi(2) < hit_r * hit_r {
+                        blocked = Some(k);
+                        break;
+                    }
+                }
+                if let Some(k) = blocked {
+                    bullet.active = false;
+                    pet_damage[k] += 1;
+                    bursts.push((bullet.x, bullet.y, 6, Fx::Fracture));
+                } else if br.overlaps(player_rect) && !invulnerable {
+                    bullet.active = false;
+                    player_hit = true;
+                }
+            }
+        }
+
+        // Pet damage lands after the bullet loop releases its borrow.  A
+        // companion dying mid-volley still soaks that volley, then leaves.
+        for (k, damage) in pet_damage.iter().enumerate() {
+            if *damage > 0 && k < self.pets.len() {
+                self.pets[k].hp -= *damage;
+                if self.pets[k].hp <= 0 {
+                    let (cx, cy, label) = {
+                        let pet = &self.pets[k];
+                        let r = pet.follow_rect(
+                            player_rect.x + player_rect.w * 0.5,
+                            player_rect.y + player_rect.h * 0.5,
+                            self.player.facing,
+                            self.time,
+                        );
+                        (r.x + r.w * 0.5, r.y + r.h * 0.5, pet.kind.label())
+                    };
+                    self.fx_burst(Fx::Glitch, cx, cy, 14);
+                    self.toast = format!("{} 阵亡", label);
+                    self.toast_timer = 2.0;
+                }
             }
         }
 
@@ -7765,6 +8103,8 @@ pub fn start_wave(&mut self) {
             self.player.rect.x + self.player.rect.w / 2.0,
             self.player.rect.y + self.player.rect.h / 2.0,
         );
+        // 拾荒蛾 stretches the arm's reach; a magnet build stacks with it.
+        let magnet_range = MAGNET_RANGE + self.pet_magnet_range();
         for drop in &mut self.drops {
             if !drop.active {
                 continue;
@@ -7776,8 +8116,8 @@ pub fn start_wave(&mut self) {
             let dcy = drop.rect.y + drop.rect.h / 2.0;
             let (dx, dy) = (px - dcx, py - dcy);
             let dist = (dx * dx + dy * dy).sqrt();
-            if dist < MAGNET_RANGE && dist > 1.0 {
-                let pull = MAGNET_SPEED * dt * (1.0 - dist / MAGNET_RANGE).max(0.35);
+            if dist < magnet_range && dist > 1.0 {
+                let pull = MAGNET_SPEED * dt * (1.0 - dist / magnet_range).max(0.35);
                 drop.rect.x += dx / dist * pull;
                 drop.rect.y += dy / dist * pull;
             }
@@ -7825,6 +8165,14 @@ pub fn start_wave(&mut self) {
                 self.fx_burst(Fx::RiftLine, x, y, 30);
                 self.shake = self.shake.max(7.0);
             }
+            DropKind::Egg => {
+                // The kind is rolled now and stored on the egg, so the hatch
+                // card can name what is inside without depending on luck then.
+                let pet = crate::pets::PetKind::ALL
+                    [(self.next_rand() * crate::pets::PetKind::COUNT as f32) as usize
+                        % crate::pets::PetKind::COUNT];
+                self.eggs.push(crate::pets::Egg::new(pet));
+            }
         }
         self.toast = format!("拾取：{}", kind.label());
         self.toast_timer = 1.6;
@@ -7845,9 +8193,22 @@ pub fn start_wave(&mut self) {
             return;
         }
         let pick = if elite {
-            // Elites hand out the two run-defining drops, cards more often.
+            // Elites hand out the two run-defining drops, cards most often and
+            // an egg one time in five.
             let roll = self.next_rand();
-            ELITE_DROPS[if roll < 0.6 { 0 } else { 1 }]
+            ELITE_DROPS[if roll < 0.48 {
+                0
+            } else if roll < 0.8 {
+                1
+            } else {
+                2
+            }]
+        } else if self.eggs.len() < crate::pets::MAX_EGGS
+            && self.next_rand() < EGG_DROP_CHANCE * luck
+        {
+            // A rare egg from trash, so a run that dodges every elite still
+            // gets to meet the hatch loop.
+            DropKind::Egg
         } else {
             NORMAL_DROPS[(self.next_rand() * NORMAL_DROPS.len() as f32) as usize
                 % NORMAL_DROPS.len()]
@@ -8233,6 +8594,105 @@ mod tests {
             guard += 1;
         }
         assert!(game.gate_open, "gate never opened after the last wave");
+    }
+
+    // ---- 宠物蛋 / 战斗宠物 ------------------------------------------------
+
+    #[test]
+    fn picking_up_an_egg_keeps_it_until_a_room_clears() {
+        use crate::pets::{Egg, PetKind};
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.apply_drop(DropKind::Egg, 100.0, 320.0);
+        assert_eq!(game.eggs.len(), 1);
+        assert!(game.pets.is_empty(), " picking the egg alone must not hatch it");
+        let inside = game.eggs[0].kind;
+        assert!(PetKind::ALL.contains(&inside));
+
+        // A failed roll keeps the egg and raises its odds; force a guaranteed
+        // hatch by clearing with enough misses banked.
+        game.eggs[0].misses = 9;
+        let _ = Egg::hatch_chance(9);
+        game.hatch_eggs();
+        assert!(game.eggs.is_empty());
+        assert_eq!(game.pets.len(), 1);
+        assert_eq!(game.pets[0].kind, inside);
+    }
+
+    #[test]
+    fn eggs_retry_on_a_failed_hatch_and_never_vanish() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.eggs.push(crate::pets::Egg::new(crate::pets::PetKind::Homing));
+        // With rng 0 the first roll fails; the egg must stay and get likelier.
+        for _ in 0..3 {
+            game.hatch_eggs();
+            if game.pets.is_empty() {
+                assert_eq!(game.eggs.len(), 1, "a failed hatch must keep the egg");
+            }
+        }
+    }
+
+    #[test]
+    fn kills_level_the_whole_pet_team() {
+        use crate::pets::PetKind;
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.pets.push(crate::pets::Pet::new(PetKind::Homing, 0));
+        game.pets.push(crate::pets::Pet::new(PetKind::Spark, 1));
+        for _ in 0..10 {
+            game.pet_gain_xp();
+        }
+        assert_eq!(game.pet_xp, 10);
+        assert!(game.pets.iter().all(|pet| pet.level == 2));
+        for _ in 0..20 {
+            game.pet_gain_xp();
+        }
+        assert!(game.pets.iter().all(|pet| pet.level == 3 && pet.evolved()));
+    }
+
+    #[test]
+    fn a_pet_eats_a_shot_before_it_reaches_the_hero() {
+        use crate::pets::{Pet, PetKind};
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+        game.bullets.clear();
+        game.scene = Scene::Combat;
+        game.player.invuln = 0.0;
+        game.pets.push(Pet::new(PetKind::Bulwark, 0));
+        game.pets[0].hp = 9;
+        let hp = game.player.hp;
+        // Fire at the exact spot the companion occupies.
+        let (px, py) = (
+            game.player.rect.x + game.player.rect.w * 0.5,
+            game.player.rect.y + game.player.rect.h * 0.5,
+        );
+        let r = game.pets[0].follow_rect(px, py, game.player.facing, game.time);
+        let (cx, cy) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
+        game.spawn_bullet(cx, cy, 0.0, 0.0, false, 3, 0, 0);
+        game.update_bullets(1.0 / 60.0);
+        assert_eq!(game.player.hp, hp, "the companion took the hit");
+        assert!(game.pets[0].hp < 9, "the companion lost health");
+    }
+
+    #[test]
+    fn a_magnet_pet_widens_the_pickup_radius() {
+        use crate::pets::{Pet, PetKind};
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        assert_eq!(game.pet_magnet_range(), 0.0);
+        game.pets.push(Pet::new(PetKind::Magnet, 0));
+        assert!(game.pet_magnet_range() > 0.0);
+    }
+
+    #[test]
+    fn the_drop_table_can_pay_an_egg() {
+        // The table must stay complete as new drops are added.
+        for kind in DropKind::ALL {
+            assert!(!kind.label().is_empty());
+        }
+        assert!(ELITE_DROPS.contains(&DropKind::Egg));
     }
 
     /// Walk the whole route, resolving rest stops the way a player would.
