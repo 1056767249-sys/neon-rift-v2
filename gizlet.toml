@@ -4,7 +4,7 @@ version = "0.11.0"
 kind = "app"
 category = "game"
 subcategories = ["action", "platformer", "shooter", "rpg"]
-description = "Cyberpunk platform roguelite in 640x480: a boot cut-scene, a title, then a shelter whose map, roster, talent and shop stalls you walk between. Seven floors of 9x7 maps from 888 neon rooms over eight themes. Cross 1280x480 combat rooms against eight machine bosses. Thirty-six guns drop with rolled rarity and affixes, three reacting elemental loads, a thousand-node talent board, and pet eggs that hatch into levelling combat pets. Full Chinese UI, pixel art, code-synthesised soundtrack."
+description = "Cyberpunk platform roguelite across seven neon floors: clear rooms, choose doors, swap guns, stack boons and hatch pet eggs, then face each floor's keeper and the question at the core. Echoes banked on death buy permanent talents in the shelter. 640x480 pixel art, full Chinese UI, code-synthesised soundtrack."
 color = "#28E0D0"
 license = "MIT"
 runtime = 1
@@ -25,7 +25,7 @@ screenshots = [
 zh-CN = "霓虹裂隙 V2"
 
 [descriptions]
-zh-CN = "开机动画、标题页，再到灾民临时聚集地：地图板、角色档案、天赋、商店都是营地里要走过去打开的摊位。从地图出发，七层各长出一张 9×7 的房间图，四向门、清房开路，房间池由八套手绘霓虹主题、九副平台骨架与四档深度衍生出八百八十八间；在 640×480 视口、1280×480 滚动战斗地图里打八只霓虹机械区主，小怪也按层换涂装；三十六把枪掉落时随机稀有度与至多三条词缀，灼热、弧光、冰结三种元素装药各有克制与抗性，补给站的改装台还能重掷手里这把；三种装药之间会碎冰、蒸汽爆、引燃、烧着的尸体把火递给下一具；宠物蛋清房后孵化成六种带血量、等级与进化的战斗宠物，还会和同族增幅协同；死亡后带回的残响花在一张一千个节点的天赋盘上（五条支系各四十层）；音效与背景循环全部由代码合成，包里没有一个音频文件。"
+zh-CN = "七层霓虹裂隙里的赛博朋克横版射击肉鸽：清房开路、选门深入、换枪、叠增幅、孵宠物蛋，一路打过每层区主，直到在裂隙核心回答那个问题。死亡带回的残响能在营地天赋盘上换成下一局的永久成长。640×480 像素画面，全中文界面。"
 
 [about]
 en = "store/about.en.md"
