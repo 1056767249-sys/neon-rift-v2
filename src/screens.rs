@@ -9,8 +9,8 @@ use crate::actor_frames::HERO_NAMES;
 use crate::paint;
 use crate::backgrounds;
 use crate::game::{
-    self, Game, Panel, Scene, BOOT_LEN, CHAPTERS, HUB_STATIONS, KIT_COUNT,
-    KIT_STOCK_MAX, LAMP_COUNT, LAMPS, NODE_COUNT, PANEL_SAVE_PAGES,
+    self, hub_stall_x, Game, Panel, Scene, BOOT_LEN, CHAPTERS, HUB_FLOOR_Y, HUB_STATIONS,
+    HUB_WORLD_W, KIT_COUNT, KIT_STOCK_MAX, LAMP_COUNT, LAMPS, NODE_COUNT, PANEL_SAVE_PAGES,
 };
 use crate::talents;
 use crate::palette::{
@@ -34,7 +34,6 @@ const VENDOR_SCALE: f32 = 0.55;
 /// Keeper stands at the right end of the counter, the hero answers from the
 /// left, so the two read as a conversation rather than a stack.
 const VENDOR_OFFSET: f32 = 18.0;
-const HERO_OFFSET: f32 = 24.0;
 
 /// Deterministic 0..1 from an integer, so ambient motion costs no RNG state
 /// and a still capture always lands on the same frame.
@@ -377,10 +376,13 @@ unsafe fn draw_title_hero(game: &Game) {
 
 // ----------------------------------------------------------------- hub ----
 
-/// 灾民临时聚集地: six stalls along a plank floor.  The hero stands at the
-/// selected one; the panel behind it opens on confirm.
+/// 灾民临时聚集地: a 1920 px boardwalk camp you walk through freely.  Six
+/// stalls stand along it; the camera follows the hero and scrolls with them,
+/// and a keeper only greets and opens their terminal once the hero actually
+/// walks up to the counter.
 pub unsafe fn draw_hub(game: &Game) {
-    backgrounds::draw_sheet(&assets().backgrounds, 0, game.time, 48.0);
+    let cam = game.hub_cam();
+    backgrounds::draw_sheet(&assets().backgrounds, 0, game.time, 48.0 + cam);
     if game.save.weather {
         backgrounds::draw_weather(0, game.time);
     }
@@ -390,20 +392,27 @@ pub unsafe fn draw_hub(game: &Game) {
     paint::rectangle_gradient_v(0, 200, 640, 280, Color { a: 0, ..DARK }, tint(DARK, 200));
     vignette(150);
 
-    draw_shelter_props(game.time);
+    draw_shelter_props(game.time, cam);
 
-    // Floor.
-    fill_rect(0.0, 424.0, 640.0, 56.0, tint(DARK, 236));
-    fill_rect(0.0, 424.0, 640.0, 1.0, tint(CYAN, 80));
-    for x in (0..640).step_by(18) {
-        fill_rect(x as f32, 424.0, 9.0, 2.0, tint(ORANGE, 70));
+    // A plank floor across the viewport; dash marks and seams scroll with the
+    // camera so walking reads as real travel over boards.
+    fill_rect(0.0, HUB_FLOOR_Y, 640.0, 56.0, tint(DARK, 236));
+    fill_rect(0.0, HUB_FLOOR_Y, 640.0, 1.0, tint(CYAN, 80));
+    let mut x = -cam.rem_euclid(18.0);
+    while x < 640.0 {
+        fill_rect(x, HUB_FLOOR_Y, 9.0, 2.0, tint(ORANGE, 70));
+        x += 18.0;
     }
-    for x in (16..640).step_by(72) {
-        fill_rect(x as f32, 428.0, 1.0, 52.0, tint(GRID, 170));
+    let mut x = 16.0 - cam.rem_euclid(72.0);
+    while x < 640.0 {
+        fill_rect(x, HUB_FLOOR_Y + 4.0, 1.0, 52.0, tint(GRID, 170));
+        x += 72.0;
     }
 
-    draw_floor_litter();
-    draw_canopy();
+    draw_floor_dressing(cam);
+    draw_canopy(cam);
+
+    let near = game.hub_near_stall();
     let talking = game.panel == Panel::None;
     // A bow only plays while the hero has just walked up; once the timer runs
     // out the keeper is back on their idle loop.
@@ -413,30 +422,43 @@ pub unsafe fn draw_hub(game: &Game) {
         None
     };
     for (i, (name, _panel, tag)) in HUB_STATIONS.iter().enumerate() {
-        let cx = station_center(i);
-        let focused = game.hub_focus == i;
-        draw_stall_back(cx, i, name, tag, focused, game.time);
-        draw_vendor_at(i, focused && talking, greet_elapsed.filter(|_| focused), game.time);
-        draw_stall_front(cx, i, focused);
+        let cx = hub_stall_x(i);
+        if cx + 70.0 < cam || cx - 70.0 > cam + 640.0 {
+            continue;
+        }
+        let focused = near == Some(i);
+        draw_stall_back(cx, cam, i, name, tag, focused, game.time);
+        draw_vendor_at(
+            i,
+            cx,
+            cam,
+            focused && talking,
+            greet_elapsed.filter(|_| focused),
+            game.time,
+        );
+        draw_stall_front(cx, cam, i, focused);
     }
 
-    let cx = station_center(game.hub_focus);
-
-    // Hero in front of the selected stall, half a step left of its keeper.
-    // Idle animation stops while a terminal is open, so the panel gets the
-    // attention.
+    // 主角：脚底中心就是 hub_x；朝向、步态和战斗里是同一套帧。打开面板时
+    // 站定不动，把注意力让给面板。
+    let sx = game.hub_x - cam;
     let mut p = game::Player::default();
-    p.rect.x = cx - HERO_OFFSET - p.rect.w * 0.5;
-    p.rect.y = 424.0 - p.rect.h;
-    p.facing = 1.0;
+    p.rect.x = sx - p.rect.w * 0.5;
+    p.rect.y = HUB_FLOOR_Y - p.rect.h;
+    p.facing = game.hub_facing;
     p.on_ground = true;
-    // 与局内同一条呼吸曲线；拉开面板时角色站定，时钟停住。
-    p.anim = if game.panel == Panel::None {
-        game.time * game::IDLE_RATE
+    p.vx = if game.panel == Panel::None {
+        game.hub_vx
     } else {
         0.0
     };
-    fill_circle(cx - HERO_OFFSET, 424.0, 34.0, tint(STATION_COLORS[game.hub_focus], 22));
+    p.anim = if game.panel == Panel::None {
+        game.hub_anim
+    } else {
+        0.0
+    };
+    let glow = near.map(|i| STATION_COLORS[i]).unwrap_or(CYAN);
+    fill_circle(sx, HUB_FLOOR_Y, 34.0, tint(glow, 22));
     draw_player(&p, game.hero);
 
     draw_hub_top(game);
@@ -455,93 +477,293 @@ pub unsafe fn draw_hub(game: &Game) {
     }
 }
 
-/// Centre of stall `index`, spread evenly with room for the outer margins.
-pub fn station_center(index: usize) -> f32 {
-    84.0 + index as f32 * 94.0
+/// 灯串：相邻两家摊位之间挂一条，皮线垂一点弧，灯泡按布色轮着亮。
+unsafe fn draw_string_lights(x0: f32, x1: f32, y: f32, time: f32, cam: f32) {
+    let bulbs = [YELLOW, CYAN, MAGENTA, ORANGE, GREEN];
+    let n = ((x1 - x0) / 16.0) as i32;
+    let mut px = x0;
+    let mut py = y;
+    for k in 1..=n {
+        let t = k as f32 / n as f32;
+        let wx = x0 + (x1 - x0) * t;
+        let wy = y + 4.0 * t * (1.0 - t) * 14.0;
+        line(px - cam, py, wx - cam, wy, tint(GRID, 150));
+        if k % 2 == 0 {
+            let c = bulbs[(k as usize / 2) % bulbs.len()];
+            let tw = 150.0
+                + ((time * (2.0 + (k as usize % 3) as f32 * 0.5) + k as f32).sin() * 0.5 + 0.5)
+                    * 90.0;
+            let sx = wx - cam;
+            fill_rect(sx, wy, 1.0, 3.0, tint(GRID, 170));
+            fill_circle(sx, wy + 4.0, 6.0, tint(c, 24));
+            fill_circle(sx, wy + 4.0, 1.9, tint(c, tw as u8));
+        }
+        px = wx;
+        py = wy;
+    }
 }
 
-unsafe fn draw_shelter_props(time: f32) {
-    // Tarp overhead: three wires with hanging lamps, so the camp has a roof.
-    for (i, x0) in [0.0_f32, 210.0, 430.0].iter().enumerate() {
-        let y = 96.0 + i as f32 * 6.0;
-        line(*x0, y, x0 + 210.0, y + 14.0, tint(GRID, 190));
-        for k in 0..3 {
-            let x = x0 + 40.0 + k as f32 * 62.0;
-            let ly = y + (x - x0) / 210.0 * 14.0;
-            let flicker = 130.0 + ((time * 5.0 + k as f32 * 2.1).sin() * 0.5 + 0.5) * 70.0;
-            fill_rect(x, ly, 1.0, 10.0, tint(GRID, 190));
-            fill_circle(x, ly + 12.0, 2.0, tint(ORANGE, flicker as u8));
-            fill_circle(x, ly + 12.0, 7.0, tint(ORANGE, 18));
-        }
+/// 营地正中的休息帐篷：A 字帆布、暖光帘口、一面小旗。它搭在第三、四家
+/// 摊位之间的空地上，是这片木板地为什么能叫「休息场所」的答案。
+unsafe fn draw_tent(x: f32, time: f32) {
+    let base = HUB_FLOOR_Y;
+    // 拉绳与地钉。
+    line(x, 292.0, x - 116.0, base, tint(GRID, 150));
+    line(x, 292.0, x + 116.0, base, tint(GRID, 150));
+    // 外帐：两片帆布，右片略亮，拼出一道中脊。
+    paint::triangle(
+        Vector2 { x, y: 288.0 },
+        Vector2 { x: x - 96.0, y: base },
+        Vector2 { x, y: base },
+        tint(PANEL, 246),
+    );
+    paint::triangle(
+        Vector2 { x, y: 288.0 },
+        Vector2 { x, y: base },
+        Vector2 { x: x + 96.0, y: base },
+        tint(PANEL, 232),
+    );
+    // 布边与缝线：从顶到底的经线。
+    for (ex, ey) in [(x - 96.0, base), (x + 96.0, base)] {
+        line(x, 288.0, ex, ey, tint(CYAN, 130));
     }
+    for (tx, ty) in [(x - 32.0, base), (x + 32.0, base)] {
+        line(x, 296.0, tx, ty, tint(GRID, 120));
+    }
+    // 帘口：暗着的内帐，再往里是一盏暖灯。
+    paint::triangle(
+        Vector2 { x, y: 322.0 },
+        Vector2 { x: x - 38.0, y: base },
+        Vector2 { x: x + 38.0, y: base },
+        tint(DARK, 250),
+    );
+    let glow = 0.5 + 0.5 * (time * 4.0 + 0.7).sin();
+    paint::triangle(
+        Vector2 { x, y: 344.0 },
+        Vector2 { x: x - 22.0, y: base },
+        Vector2 { x: x + 22.0, y: base },
+        tint(ORANGE, (46.0 + glow * 26.0) as u8),
+    );
+    fill_circle(x, 398.0, 16.0, tint(ORANGE, 26));
+    fill_circle(x, 398.0, 6.0, tint(YELLOW, 190));
+    fill_rect(x - 1.0, 400.0, 2.0, 24.0, tint(DARK, 240));
+    // 两片掀起扎好的门帘。
+    paint::triangle(
+        Vector2 { x, y: 322.0 },
+        Vector2 { x: x - 38.0, y: base },
+        Vector2 { x: x - 26.0, y: base },
+        tint(CYAN, 92),
+    );
+    paint::triangle(
+        Vector2 { x, y: 322.0 },
+        Vector2 { x: x + 26.0, y: base },
+        Vector2 { x: x + 38.0, y: base },
+        tint(CYAN, 92),
+    );
+    // 脊杆与小旗。
+    fill_rect(x - 1.0, 276.0, 2.0, 14.0, tint(GRID, 210));
+    paint::triangle(
+        Vector2 { x: x + 1.0, y: 276.0 },
+        Vector2 { x: x + 18.0, y: 281.0 },
+        Vector2 { x: x + 1.0, y: 286.0 },
+        MAGENTA,
+    );
+}
 
-    // Camp fire at the far left, behind the first stall.
-    let cx = 26.0;
-    let cy = 416.0;
-    fill_circle(cx, cy, 26.0, tint(ORANGE, 26));
-    fill_circle(cx, cy, 14.0, tint(ORANGE, 40));
+/// 入口左侧的篝火：石圈、柴、火舌与往上飘的火星。
+unsafe fn draw_campfire(x: f32, y: f32, time: f32) {
+    let flicker = 0.5 + 0.5 * (time * 7.0).sin();
+    fill_circle(x, y - 10.0, 54.0, tint(ORANGE, (10.0 + flicker * 8.0) as u8));
+    fill_circle(x, y - 8.0, 28.0, tint(ORANGE, 24));
+    // 石圈。
+    for k in 0..6 {
+        let a = k as f32 / 6.0 * std::f32::consts::TAU + 0.3;
+        fill_circle(x + a.cos() * 17.0, y + 2.0 + a.sin() * 3.0, 2.6, tint(PANEL, 240));
+    }
+    // 柴。
+    line(x - 10.0, y + 3.0, x + 8.0, y - 2.0, tint(ORANGE, 150));
+    line(x + 10.0, y + 3.0, x - 8.0, y - 2.0, tint(ORANGE, 130));
+    // 火舌。
     for k in 0..5 {
-        let h = 6.0 + hash01((time * 7.0) as u32 * 5 + k) * 12.0;
-        let dx = (k as f32 - 2.0) * 2.2;
+        let h = 8.0 + hash01((time * 8.0) as u32 * 5 + k) * 14.0;
+        let dx = (k as f32 - 2.0) * 2.3;
         paint::triangle(
-            Vector2 { x: cx + dx, y: cy - h },
-            Vector2 { x: cx + dx - 3.0, y: cy + 2.0 },
-            Vector2 { x: cx + dx + 3.0, y: cy + 2.0 },
-            tint(if k % 2 == 0 { ORANGE } else { YELLOW }, 190),
+            Vector2 { x: x + dx, y: y - h },
+            Vector2 { x: x + dx - 3.2, y: y + 2.0 },
+            Vector2 { x: x + dx + 3.2, y: y + 2.0 },
+            tint(if k % 2 == 0 { ORANGE } else { YELLOW }, 200),
         );
     }
-    fill_rect(cx - 10.0, 414.0, 20.0, 3.0, tint(DARK, 220));
-
-    // Crates and a barrel between stalls: someone is living here.
-    for (bx, by, bw, bh) in [(150.0, 398.0, 26.0, 26.0), (176.0, 408.0, 20.0, 16.0), (452.0, 402.0, 24.0, 22.0), (588.0, 404.0, 22.0, 20.0)] {
-        fill_rect(bx, by, bw, bh, tint(PANEL, 235));
-        outline_rect(bx, by, bw, bh, tint(GRID, 225));
-        fill_rect(bx + 2.0, by + 2.0, bw - 4.0, 1.0, tint(ORANGE, 80));
+    // 火星。
+    for k in 0..4 {
+        let p = (time * 0.55 + k as f32 * 0.27).fract();
+        let ex = x + (hash01(k * 13 + 5) - 0.5) * 16.0 + (time * 2.0 + k as f32).sin() * 3.0;
+        let ey = y - 6.0 - p * 34.0;
+        fill_circle(ex, ey, 1.2, tint(YELLOW, (180.0 * (1.0 - p)) as u8));
     }
 }
 
-/// A tarpaulin strung over the whole row of stalls.  Without it the upper
-/// third of the hub is empty sky, and the camp reads as six isolated boxes.
-/// Scraps on the boards: enough to say people sleep here, not enough to pull
-/// the eye off the counters.
-unsafe fn draw_floor_litter() {
-    for (x, y, w, c) in [
-        (86.0, 438.0, 5.0, GRID),
-        (152.0, 441.0, 3.0, MUTED),
-        (268.0, 437.0, 6.0, GRID),
-        (352.0, 442.0, 4.0, MUTED),
-        (446.0, 438.0, 5.0, GRID),
-        (556.0, 441.0, 3.0, MUTED),
+/// 货箱与铁桶：散在摊与摊之间，全是布景，不挡路也不拦人。
+unsafe fn draw_camp_crate(x: f32, y: f32, w: f32, h: f32, kind: usize) {
+    if kind == 2 {
+        fill_rect(x + 2.0, y, w - 4.0, h, tint(PANEL, 240));
+        fill_circle(x + w * 0.5, y + 3.0, (w - 4.0) * 0.5, tint(PANEL, 248));
+        fill_rect(x + 2.0, y + 1.0, w - 4.0, 1.0, tint(GRID, 200));
+        fill_rect(x + 2.0, y + h - 3.0, w - 4.0, 1.0, tint(ORANGE, 90));
+        outline_rect(x + 2.0, y, w - 4.0, h, tint(GRID, 215));
+        return;
+    }
+    fill_rect(x, y, w, h, tint(PANEL, 238));
+    outline_rect(x, y, w, h, tint(GRID, 225));
+    fill_rect(x + 2.0, y + 2.0, w - 4.0, 1.0, tint(ORANGE, 75));
+    line(x + 2.0, y + h - 2.0, x + w - 2.0, y + 2.0, tint(GRID, 170));
+    if kind == 1 {
+        fill_rect(x + 2.0, y + h * 0.5, w - 4.0, 1.0, tint(GRID, 180));
+    }
+}
+
+/// 营地布景（世界坐标）：灯串、休息帐篷、篝火、货箱与铁桶。帐篷与篝火
+/// 都在摊位背后一层的深度上，地板随后盖住它们的底边。
+unsafe fn draw_shelter_props(time: f32, cam: f32) {
+    // 相邻摊位之间的灯串。
+    for i in 0..HUB_STATIONS.len().saturating_sub(1) {
+        let x0 = hub_stall_x(i) + 44.0;
+        let x1 = hub_stall_x(i + 1) - 44.0;
+        if x1 < cam - 10.0 || x0 > cam + 650.0 {
+            continue;
+        }
+        draw_string_lights(x0, x1, 212.0 + (i % 2) as f32 * 4.0, time, cam);
+    }
+
+    // 正中的休息帐篷（第三、四家之间）。
+    let tx = 960.0;
+    if tx + 140.0 > cam && tx - 140.0 < cam + 640.0 {
+        draw_tent(tx - cam, time);
+    }
+
+    // 入口左侧的篝火。
+    let fx = 68.0 - cam;
+    if fx > -70.0 && fx < 700.0 {
+        draw_campfire(fx, HUB_FLOOR_Y - 6.0, time);
+    }
+
+    // 货箱、铁皮盒、铁桶：沿营地一路摆过去，说明这里一直有人住。
+    for (wx, wy, ww, wh, kind) in [
+        (128.0, 398.0, 26.0, 26.0, 0u8),
+        (154.0, 408.0, 20.0, 16.0, 1),
+        (350.0, 402.0, 26.0, 22.0, 0),
+        (378.0, 410.0, 18.0, 14.0, 1),
+        (612.0, 406.0, 22.0, 18.0, 2),
+        (1318.0, 400.0, 26.0, 24.0, 0),
+        (1346.0, 409.0, 18.0, 15.0, 1),
+        (1560.0, 402.0, 22.0, 22.0, 2),
+        (1852.0, 398.0, 28.0, 26.0, 0),
+        (1880.0, 410.0, 18.0, 14.0, 1),
     ] {
-        fill_rect(x, y, w, 1.0, tint(c, 90));
+        let sx = wx - cam;
+        if sx + ww < -4.0 || sx > 644.0 {
+            continue;
+        }
+        draw_camp_crate(sx, wy, ww, wh, kind as usize);
     }
 }
 
-unsafe fn draw_canopy() {
+/// 地板上的生活痕迹：帐篷前的花毯、篝火边摊开的睡袋、几片纸屑。这些
+/// 要等木地板铺好之后才画，所以它们真的"落在地上"。
+unsafe fn draw_floor_dressing(cam: f32) {
+    // 帐篷口的花毯与入口篝火边的小垫子。
+    for (wx, half, c) in [(960.0_f32, 52.0_f32, MAGENTA), (68.0, 32.0, CYAN)] {
+        let sx = wx - cam;
+        if sx + half < -10.0 || sx - half > 650.0 {
+            continue;
+        }
+        fill_rect(sx - half, HUB_FLOOR_Y + 6.0, half * 2.0, 16.0, tint(c, 42));
+        outline_rect(sx - half, HUB_FLOOR_Y + 6.0, half * 2.0, 16.0, tint(c, 96));
+        for k in 0..5 {
+            fill_rect(
+                sx - half + 8.0 + k as f32 * (half * 2.0 - 16.0) / 4.6,
+                HUB_FLOOR_Y + 10.0,
+                4.0,
+                8.0,
+                tint(c, 60),
+            );
+        }
+    }
+    // 篝火边的两条铺盖：卷起的睡袋与一只枕头。
+    for (wx, c) in [(128.0_f32, CYAN), (164.0, MAGENTA)] {
+        let sx = wx - cam;
+        if sx + 46.0 < 0.0 || sx - 46.0 > 640.0 {
+            continue;
+        }
+        // 只占可见地板那一条（424..448），底下的 HUD 条不会把它盖住。
+        fill_rect(sx - 18.0, HUB_FLOOR_Y + 8.0, 36.0, 10.0, tint(PANEL, 240));
+        fill_rect(sx - 18.0, HUB_FLOOR_Y + 8.0, 36.0, 2.0, tint(c, 150));
+        fill_rect(sx - 14.0, HUB_FLOOR_Y + 11.0, 10.0, 5.0, tint(TEXT, 120));
+        fill_circle(sx + 18.0, HUB_FLOOR_Y + 13.0, 5.0, tint(PANEL, 240));
+        fill_circle(sx + 18.0, HUB_FLOOR_Y + 13.0, 2.4, tint(c, 120));
+        outline_rect(sx - 18.0, HUB_FLOOR_Y + 8.0, 36.0, 10.0, tint(GRID, 200));
+    }
+    // 木屑与纸片。
+    for (wx, dy, w, c) in [
+        (86.0_f32, 14.0_f32, 5.0_f32, GRID),
+        (152.0, 17.0, 3.0, MUTED),
+        (268.0, 13.0, 6.0, GRID),
+        (352.0, 18.0, 4.0, MUTED),
+        (446.0, 14.0, 5.0, GRID),
+        (556.0, 17.0, 3.0, MUTED),
+        (700.0, 15.0, 4.0, GRID),
+        (906.0, 14.0, 3.0, MUTED),
+        (1032.0, 18.0, 5.0, GRID),
+        (1210.0, 14.0, 4.0, MUTED),
+        (1470.0, 17.0, 4.0, GRID),
+        (1690.0, 15.0, 3.0, MUTED),
+        (1888.0, 18.0, 5.0, GRID),
+    ] {
+        let sx = wx - cam;
+        if sx + w < 0.0 || sx > 640.0 {
+            continue;
+        }
+        fill_rect(sx, HUB_FLOOR_Y + dy, w, 1.0, tint(c, 90));
+    }
+}
+
+/// A tarpaulin strung over the whole camp.  Without it the upper third of
+/// the hub is empty sky, and the camp reads as six isolated boxes.
+unsafe fn draw_canopy(cam: f32) {
     fill_rect(0.0, 168.0, 640.0, 22.0, tint(DARK, 240));
     fill_rect(0.0, 168.0, 640.0, 1.0, tint(GRID, 240));
     fill_rect(0.0, 189.0, 640.0, 3.0, tint(GRID, 210));
     fill_rect(0.0, 190.0, 640.0, 1.0, tint(ORANGE, 70));
-    for x in (0..640).step_by(64) {
-        fill_rect(x as f32, 169.0, 12.0, 20.0, tint(MAGENTA, 38));
+    // 条纹按世界坐标取模：走起来时顶棚钉在营地头上，不跟着屏幕走。
+    let mut x = -cam.rem_euclid(64.0) - 64.0;
+    while x < 700.0 {
+        fill_rect(x, 169.0, 12.0, 20.0, tint(MAGENTA, 38));
+        x += 64.0;
     }
     // Scalloped valance: one triangle per 32 px, alternating deep and light.
-    for x in (0..640).step_by(32) {
-        let c = if (x / 32) % 2 == 0 {
+    let mut wx = (cam / 32.0).floor() * 32.0 - 32.0;
+    while wx < cam + 672.0 {
+        let sx = wx - cam;
+        let c = if ((wx / 32.0) as i32) % 2 == 0 {
             tint(PANEL, 245)
         } else {
             tint(DARK, 235)
         };
         paint::triangle(
-            Vector2 { x: x as f32, y: 191.0 },
-            Vector2 { x: x as f32 + 32.0, y: 191.0 },
-            Vector2 { x: x as f32 + 16.0, y: 206.0 },
+            Vector2 { x: sx, y: 191.0 },
+            Vector2 { x: sx + 32.0, y: 191.0 },
+            Vector2 { x: sx + 16.0, y: 206.0 },
             c,
         );
+        wx += 32.0;
     }
-    // Guy ropes to the floor at both ends.
-    line(6.0, 170.0, 0.0, 424.0, tint(GRID, 150));
-    line(634.0, 170.0, 640.0, 424.0, tint(GRID, 150));
+    // Guy ropes at both ends of the camp: only visible when you walk there.
+    for (wx, ex) in [(6.0_f32, 0.0_f32), (HUB_WORLD_W - 6.0, HUB_WORLD_W)] {
+        let sx = wx - cam;
+        if (-20.0..660.0).contains(&sx) {
+            line(sx, 170.0, ex - cam, 424.0, tint(GRID, 150));
+        }
+    }
 }
 
 /// Everything behind the vendor: legs, back board, badge and signage.
@@ -551,12 +773,14 @@ unsafe fn draw_canopy() {
 /// feet instead of the whole stall covering the person.
 unsafe fn draw_stall_back(
     cx: f32,
+    cam: f32,
     index: usize,
     name: &str,
     tag: &str,
     selected: bool,
     time: f32,
 ) {
+    let cx = cx - cam;
     let accent = STATION_COLORS[index];
 
     // Counter legs.  They stop at the counter surface, so the boards read as a
@@ -648,7 +872,8 @@ unsafe fn draw_stall_back(
 }
 
 /// The counter, drawn over the vendor so they stand behind the boards.
-unsafe fn draw_stall_front(cx: f32, index: usize, selected: bool) {
+unsafe fn draw_stall_front(cx: f32, cam: f32, index: usize, selected: bool) {
+    let cx = cx - cam;
     let accent = STATION_COLORS[index];
     // Waist-high counter, a touch narrower than the board behind it so the six
     // stalls still read as six separate booths instead of one long bench.
@@ -674,8 +899,15 @@ unsafe fn draw_stall_front(cx: f32, index: usize, selected: bool) {
 /// an in-progress bow: the keeper plays the whole four-frame track from its
 /// first frame, so arriving at a stall always produces one clean bow instead of
 /// a loop that never settles.
-unsafe fn draw_vendor_at(index: usize, focused: bool, greet: Option<f32>, time: f32) {
-    let cx = station_center(index) + VENDOR_OFFSET;
+unsafe fn draw_vendor_at(
+    index: usize,
+    world_cx: f32,
+    cam: f32,
+    focused: bool,
+    greet: Option<f32>,
+    time: f32,
+) {
+    let cx = world_cx + VENDOR_OFFSET - cam;
     // Idle loops are phase-shifted per keeper so six idle breathing cycles
     // never tick in lockstep.
     let clock = time + index as f32 * 0.37;
@@ -782,13 +1014,17 @@ unsafe fn draw_hub_top(game: &Game) {
 unsafe fn draw_hub_footer(game: &Game) {
     widgets::slab(0.0, 448.0, 640.0, 32.0, tint(DARK, 232));
     fill_rect(0.0, 448.0, 640.0, 1.0, tint(GRID, 210));
-    // The counter is a conversation, not a button: name the person you are
-    // standing in front of, then put the other two keys after it in a
-    // quieter colour so the eye lands on the name first.
-    let talk = format!("与{}交谈", VENDOR_NAMES[game.hub_focus]);
-    let w = widgets::key_hint(16.0, 459.0, "A", &talk, 12, CYAN);
-    let w2 = widgets::key_hint(16.0 + w + 14.0, 459.0, "←/→", "换摊位", 12, tint(MUTED, 205));
-    widgets::key_hint(16.0 + w + w2 + 28.0, 459.0, "P", "回到标题", 12, tint(MUTED, 205));
+    // 走到柜台前才出现「与某交谈」，走在两摊之间只提示能随便走；返回键
+    // 统一叫 ST（手柄 Start），桌面上映射到 Start 的那颗键也一样。
+    let mut x = 16.0;
+    if let Some(i) = game.hub_near_stall() {
+        let talk = format!("与{}交谈", VENDOR_NAMES[i]);
+        x += widgets::key_hint(x, 459.0, "A", &talk, 12, CYAN) + 14.0;
+        x += widgets::key_hint(x, 459.0, "←/→", "走动", 12, tint(MUTED, 205)) + 16.0;
+    } else {
+        x += widgets::key_hint(x, 459.0, "←/→", "自由走动", 12, tint(MUTED, 205)) + 16.0;
+    }
+    widgets::key_hint(x, 459.0, "ST", "回到标题", 12, tint(MUTED, 205));
 
     let kits = game.save.kit_shield + game.save.kit_coins + game.save.kit_health;
     widgets::text_right(
@@ -808,7 +1044,7 @@ unsafe fn draw_panel(game: &Game) {
     let (x, y, w, h) = (52.0_f32, 44.0_f32, 536.0_f32, 392.0_f32);
     widgets::plate(x, y, w, h, CYAN, 254);
     widgets::masthead(x, y + 12.0, w, game.panel.title(), game.panel.subtitle(), CYAN);
-    let back = "P 返回";
+    let back = "ST 返回";
     text(
         back,
         (x + w - 20.0 - text_width(back, 12)) as i32,
@@ -845,7 +1081,7 @@ unsafe fn draw_panel(game: &Game) {
 
 fn panel_hint(game: &Game) -> &'static str {
     match game.panel {
-        Panel::Map => "P 返回聚集地 · 出发在下方按钮",
+        Panel::Map => "ST 返回聚集地 · 出发在下方按钮",
         Panel::Roster => "←/→ 换人    A 确认",
         Panel::Talents => "←/→ 换支系    ↑/↓ 选节点    A 安装",
         Panel::Market => "↑/↓ 选择补给    A 购买",

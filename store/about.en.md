@@ -24,7 +24,7 @@ At the end, the Core asks one question — "how many more times will you come ba
 ## How to play
 
 - Press A to skip the boot cut-scene; the title offers start, save and settings.
-- In the shelter, walk left and right and press A at a stall: map (pick a floor and depart), roster, talents, shop, archive, settings.
+- The shelter is a three-screens-wide boardwalk camp you can walk freely from end to end. Six stalls line the way, with a campfire, string lights, a rest tent and sleeping rolls between them; walk up to a counter and the keeper bows, and A opens map (pick a floor and depart), roster, talents, shop, archive or settings. Press ST to leave the camp and return to the title.
 - In combat: D-pad or left stick moves and aims (pushing up or down aims up or down), A jumps, B fires, down+B slides (brief invulnerability), X uses the character's skill.
 - Swapping and gates: stand on a dropped gun and press R1; once a room is clear, walk to the exit gate on the far right and press R1.
 - Death or a keeper kill banks echoes and returns you to the shelter — spend them on talents before the next descent. The save writes itself after every settlement.

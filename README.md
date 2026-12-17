@@ -8,8 +8,11 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
 
 - Three screens before the first shot: a skippable boot cut-scene (signal handshake, a rift
   tearing the grid open, the wordmark), a title with 开始游戏 / 存档 / 设置, and 灾民临时聚集地 —
-  the shelter hub.  Six stalls stand along the floor, 地图 / 角色 / 天赋 / 商店 / 存档 / 设置, and
-  each one opens a terminal panel over the camp instead of pushing a menu onto a list.  The hub is
+  the shelter hub.  The hub is a 1920 px boardwalk camp you walk freely, not a menu grid: six
+  stalls stand along it, 地图 / 角色 / 天赋 / 商店 / 存档 / 设置, with a campfire, string lights, a
+  rest tent and sleeping rolls between them; the camera follows the hero and scrolls, and a keeper
+  only bows and opens their terminal once you actually walk up to that counter and press A.
+  Each counter opens a terminal panel over the camp instead of pushing a menu onto a list.  The hub is
   where a run is armed: the map board shows the seven floors, the finale who holds the last one,
   and the supplies waiting for you, and its button walks you through the rift.
 - Every stall has a keeper, and the keeper is the option.  One person stands at the right end of
@@ -333,13 +336,13 @@ Gizlet buttons are read through `gizlet-device-input`, which applies the player'
 | Gizlet button | Action | Default desktop key |
 | --- | --- | --- |
 | D-pad / left stick | Move and aim (the stick is analogue, so a half push walks at half pace); Up/Down picks a row in a panel or the shop | Arrow keys / WASD |
-| Left/Right | Walk between shelter stalls; swap character, adjust a setting; pick a card | Q / E |
-| A | Jump; confirm in menus; open a stall | Space, Enter, K |
+| Left/Right | Walk freely along the 1920 px camp (continuous, the camera follows); swap character, adjust a setting; pick a card | Q / E |
+| A | Jump; confirm in menus; open a stall when standing at its counter | Space, Enter, K |
 | R1 | Take the gun underfoot, or enter an open gate / shaft | E |
 | B | Fire the equipped weapon; leave the shop | Backspace, J |
 | Down + B | Slide dash | Down + Backspace |
 | X | EMP burst: clears nearby bullets and chips nearby enemies | I |
-| Start | Pause; close a panel; leave the shelter for the title | P |
+| Start (ST) | Pause; close a panel; leave the shelter for the title | P |
 | — | 设置 → 显示方式 switches 窗口 / 全屏, remembered in the save | F11 |
 
 ## Displays

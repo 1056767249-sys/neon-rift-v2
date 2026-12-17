@@ -2437,7 +2437,7 @@ unsafe fn draw_paused(game: &Game) {
     }
 
     let hint_y = py + ph - 64.0;
-    text_centered("按 P 继续", 320.0, hint_y as i32, 12, YELLOW);
+    text_centered("按 ST 继续", 320.0, hint_y as i32, 12, YELLOW);
     text_centered("Y / F 切换粒子密度", 320.0, (hint_y + 18.0) as i32, 12, tint(CYAN, 220));
     text_centered("关闭窗口返回启动器", 320.0, (hint_y + 36.0) as i32, 12, tint(MUTED, 210));
 }
@@ -2829,6 +2829,15 @@ fn main() {
                 if let Some(greet) = args.get(4).and_then(|v| v.parse::<f32>().ok()) {
                     game.hub_greet_t = (crate::game::HUB_GREET_LEN - greet).max(0.0);
                 }
+                // station [seconds] [greet] [stall]: 停在某一家柜台前，镜头
+                // 停在对应位置；不带就是营地入口的地图摊。
+                if let Some(stall) = args.get(5).and_then(|v| v.parse::<usize>().ok()) {
+                    let i = stall.min(game::HUB_STATIONS.len() - 1);
+                    game.hub_x = crate::game::hub_stall_spot(i);
+                    game.hub_vx = 0.0;
+                    game.hub_near = Some(i);
+                    game.hub_focus = i;
+                }
                 game.toast.clear();
                 game.toast_timer = 0.0;
                 game.scene = Scene::Station;
@@ -2878,6 +2887,10 @@ fn main() {
                     Panel::Save => 4,
                     _ => 5,
                 };
+                // 面板后面是站在那家柜台前的主角与滚到那一家的镜头。
+                game.hub_x = crate::game::hub_stall_spot(game.hub_focus);
+                game.hub_vx = 0.0;
+                game.hub_near = Some(game.hub_focus);
                 game.open_panel(panel, Scene::Station);
                 // 档案柜有三个抽屉，截图时用第 4 个参数指定页。
                 if panel == Panel::Save {

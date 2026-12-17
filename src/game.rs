@@ -177,6 +177,38 @@ pub const HUB_STATIONS: [(&str, Panel, &str); 6] = [
 /// keeper settles back into their idle loop afterwards.
 pub const HUB_GREET_LEN: f32 = 0.8;
 
+/// 聚集地是一整条能自由走动的营地，不是一屏六格的菜单。营地宽三屏，
+/// 六个摊位沿木板地排开，镜头跟着角色滚；走到摊位跟前才会招呼你。
+pub const HUB_WORLD_W: f32 = 1920.0;
+/// 营地地板线：脚底就落在这条线上。
+pub const HUB_FLOOR_Y: f32 = 424.0;
+/// 第一个摊位（地图）的中心，其余每隔 `HUB_STALL_GAP` 一个。
+pub const HUB_STALL_X0: f32 = 210.0;
+pub const HUB_STALL_GAP: f32 = 300.0;
+/// 站在摊位中心左侧多远处说话：柜台正中是招牌与摊主，主角站在柜台左
+/// 半边，两个人才不会叠在一起。
+pub const HUB_TALK_SPOT: f32 = 24.0;
+/// 站在说话点两侧多近才算「到了柜台前」。
+pub const HUB_REACH: f32 = 30.0;
+/// 营地里散步的速度；不冲刺、不战斗，就是随便走走。
+pub const HUB_WALK_SPEED: f32 = 165.0;
+/// 营地两端留出的边距，角色不会走出木台。
+pub const HUB_MARGIN: f32 = 36.0;
+
+pub fn hub_stall_x(index: usize) -> f32 {
+    HUB_STALL_X0 + index as f32 * HUB_STALL_GAP
+}
+
+/// 这一家柜台前主角站的位置（摊位中心往左半步）。
+pub fn hub_stall_spot(index: usize) -> f32 {
+    hub_stall_x(index) - HUB_TALK_SPOT
+}
+
+/// 营地的横向镜头：角色大致居中，走到两端时停住，不露出营地外的空白。
+pub fn hub_camera(hero_x: f32) -> f32 {
+    (hero_x - 320.0).clamp(0.0, HUB_WORLD_W - 640.0)
+}
+
 /// How long the boot animation runs before the title fades in.
 pub const BOOT_LEN: f32 = 3.4;
 
@@ -3997,14 +4029,20 @@ pub struct Game {
     pub panel_cursor: usize,
     /// Which 天赋 branch the board is showing.
     pub talent_branch: usize,
-    /// 营地摊位的摇杆锁：推到 ±1 记一次，回中才能再推一次，免得从一头
-    /// 一路滑到另一头。
-    pub hub_stick: i32,
+    /// 营地的自由走动：脚底中心的横坐标（营地世界坐标）、横向速度、朝向
+    /// 与步态时钟。镜头由 `hub_cam` 按 `hub_x` 推出，不再把六家摊位摆成
+    /// 一屏可选格。
+    pub hub_x: f32,
+    pub hub_vx: f32,
+    pub hub_facing: f32,
+    pub hub_anim: f32,
+    /// 此刻站在哪个摊位的交谈范围里；走在半路时是 None。
+    pub hub_near: Option<usize>,
     /// 档案柜三页：0 = 七章档案，1 = 成就灯牌，2 = 统计与两个操作。
     pub panel_page: usize,
     /// Two-step confirmation for the destructive save action.
     pub panel_armed: bool,
-    /// Which stall the hero is standing at in the shelter.
+    /// 最近招呼过的摊位（摊主行礼与底部交谈提示读它）。
     pub hub_focus: usize,
     /// Seconds left in the keeper's greeting bow.  Counts down on its own, so
     /// a keeper bows once when the hero arrives and then goes back to idling.
@@ -4197,7 +4235,11 @@ impl Game {
             panel_origin: Scene::Title,
             panel_cursor: 0,
             talent_branch: 0,
-            hub_stick: 0,
+            hub_x: hub_stall_spot(0),
+            hub_vx: 0.0,
+            hub_facing: 1.0,
+            hub_anim: 0.0,
+            hub_near: Some(0),
             panel_page: 0,
             panel_armed: false,
             hub_focus: 0,
@@ -5360,7 +5402,7 @@ pub fn start_wave(&mut self) {
         match self.scene {
             Scene::Boot => {}
             Scene::Title => self.update_title(input),
-            Scene::Station => self.update_station(input),
+            Scene::Station => self.update_station(dt, input),
             Scene::Boon | Scene::Weapon => self.update_boon(input),
             Scene::Shop => self.update_shop(input),
             Scene::Event => self.update_event(input),
@@ -5381,7 +5423,7 @@ pub fn start_wave(&mut self) {
                         self.plan_run();
                     }
                     self.scene = Scene::Station;
-                    self.hub_greet_t = HUB_GREET_LEN;
+                    self.enter_hub();
                 }
             }
             Scene::Paused => {}
@@ -5415,8 +5457,7 @@ pub fn start_wave(&mut self) {
                     self.plan_run();
                 }
                 self.scene = Scene::Station;
-                self.hub_focus = 0;
-                self.hub_greet_t = HUB_GREET_LEN;
+                self.enter_hub();
                 self.toast = "已抵达 · 灾民临时聚集地".into();
                 self.toast_timer = 2.4;
             }
@@ -6050,37 +6091,82 @@ pub fn start_wave(&mut self) {
     /// Shelter hub: the hero walks between six stalls instead of picking from
     /// one long list, so 地图 / 角色 / 天赋 / 商店 / 存档 / 设置 all read as
     /// places in the camp rather than menu rows.
-    fn update_station(&mut self, input: InputState) {
-        let count = HUB_STATIONS.len();
-        // 左摇杆横推也换摊位，和十字键等价；过 0.7 才算一次，回中才解锁。
-        let push = if input.stick.0 > 0.7 {
-            1
-        } else if input.stick.0 < -0.7 {
-            -1
+    /// 镜头位置：跟着角色在 1920 px 宽的营地里滚，走到两端就停。
+    pub fn hub_cam(&self) -> f32 {
+        hub_camera(self.hub_x)
+    }
+
+    /// 此刻站在哪个摊位跟前：只有走进柜台两侧 `HUB_REACH` 以内才算，
+    /// 所以从摊与摊之间走过时不会误开面板，也不会被吸到某一格上。
+    pub fn hub_near_stall(&self) -> Option<usize> {
+        (0..HUB_STATIONS.len()).find(|&i| (self.hub_x - hub_stall_spot(i)).abs() <= HUB_REACH)
+    }
+
+    /// 回到营地：从标题进来或结算回来都落在营地入口、地图摊跟前，站定
+    /// 并让向导招呼一声。之后往哪走、走多远都不再有格子或焦点。
+    pub fn enter_hub(&mut self) {
+        self.hub_x = hub_stall_spot(0);
+        self.hub_vx = 0.0;
+        self.hub_facing = 1.0;
+        self.hub_near = Some(0);
+        self.hub_focus = 0;
+        self.hub_greet_t = HUB_GREET_LEN;
+    }
+
+    /// 营地是能自由走动的休息处：方向键 / 十字键 / 左摇杆连续走动，
+    /// 镜头跟着滚，路过摊位不会发生任何事；只有站在柜台前按 A 才交谈，
+    /// 打开那一家自己的终端。
+    fn update_station(&mut self, dt: f32, input: InputState) {
+        let keys = (input.right as i32 - input.left as i32) as f32;
+        let axis = if keys != 0.0 {
+            keys
+        } else if input.stick.0.abs() > 0.18 {
+            input.stick.0.clamp(-1.0, 1.0)
         } else {
-            0
+            0.0
         };
-        let flicked = push != 0 && self.hub_stick == 0;
-        self.hub_stick = push;
-        if flicked {
-            self.hub_focus =
-                (self.hub_focus as i32 + push).rem_euclid(count as i32) as usize;
-            self.hub_greet_t = HUB_GREET_LEN;
-            self.fx_burst(Fx::Sweep, 320.0, 300.0, 6);
+        let target = axis * HUB_WALK_SPEED;
+        let follow = 1.0 - (-14.0 * dt).exp();
+        self.hub_vx += (target - self.hub_vx) * follow;
+        if axis == 0.0 && self.hub_vx.abs() < 4.0 {
+            self.hub_vx = 0.0;
         }
-        if input.left_pressed {
-            self.hub_focus = (self.hub_focus + count - 1) % count;
-            self.hub_greet_t = HUB_GREET_LEN;
-            self.fx_burst(Fx::Sweep, 320.0, 300.0, 6);
+        let next = (self.hub_x + self.hub_vx * dt).clamp(HUB_MARGIN, HUB_WORLD_W - HUB_MARGIN);
+        // 顶到营地两头就把速度收掉，免得人停在边上腿还在原地跑。
+        if (next - (self.hub_x + self.hub_vx * dt)).abs() > 0.001 {
+            self.hub_vx = 0.0;
         }
-        if input.right_pressed {
-            self.hub_focus = (self.hub_focus + 1) % count;
-            self.hub_greet_t = HUB_GREET_LEN;
-            self.fx_burst(Fx::Sweep, 320.0, 300.0, 6);
+        self.hub_x = next;
+
+        if self.hub_vx > 12.0 {
+            self.hub_facing = 1.0;
+        } else if self.hub_vx < -12.0 {
+            self.hub_facing = -1.0;
         }
+        let speed = self.hub_vx.abs();
+        let stride = if speed > 12.0 {
+            (speed / 240.0).clamp(0.45, 1.55)
+        } else {
+            IDLE_RATE
+        };
+        self.hub_anim += dt * stride;
+
+        let near = self.hub_near_stall();
+        if near != self.hub_near {
+            self.hub_near = near;
+            if let Some(i) = near {
+                self.hub_focus = i;
+                self.hub_greet_t = HUB_GREET_LEN;
+                let sx = hub_stall_x(i) - self.hub_cam();
+                self.fx_burst(Fx::Sweep, sx, 330.0, 6);
+            }
+        }
+
         if input.confirm {
-            let panel = HUB_STATIONS[self.hub_focus].1;
-            self.open_panel(panel, Scene::Station);
+            if let Some(i) = near {
+                let panel = HUB_STATIONS[i].1;
+                self.open_panel(panel, Scene::Station);
+            }
         }
     }
 
@@ -9785,45 +9871,93 @@ mod tests {
     }
 
     #[test]
-    fn the_stick_steps_between_stalls_once_per_push() {
+    fn the_hub_is_a_free_roaming_camp() {
         let mut game = Game::new(SaveData::default());
         game.scene = Scene::Station;
-        let start = game.hub_focus;
-        let count = HUB_STATIONS.len();
-        // Holding the stick over for ten frames must move the focus once, not
-        // ten times: the lock only opens again when the stick comes back.
-        for _ in 0..10 {
-            game.update(
-                1.0 / 60.0,
-                InputState {
-                    stick: (0.9, 0.0),
-                    ..InputState::default()
-                },
-            );
-        }
-        assert_eq!(game.hub_focus, (start + 1) % count);
-        game.update(1.0 / 60.0, InputState::default());
-        for _ in 0..10 {
-            game.update(
-                1.0 / 60.0,
-                InputState {
-                    stick: (0.9, 0.0),
-                    ..InputState::default()
-                },
-            );
-        }
-        assert_eq!(game.hub_focus, (start + 2) % count);
+        game.enter_hub();
+        let start = game.hub_x;
 
-        // And the other way.
-        game.update(1.0 / 60.0, InputState::default());
+        // 推一半摇杆：角色按半速连续走过去，而不是一格一格跳。
+        for _ in 0..40 {
+            game.update(
+                1.0 / 60.0,
+                InputState {
+                    stick: (0.5, 0.0),
+                    ..InputState::default()
+                },
+            );
+        }
+        assert!(
+            game.hub_x > start + 30.0 && game.hub_x < hub_stall_x(1) - HUB_REACH,
+            "half stick walks at half pace and does not snap to a slot: {}",
+            game.hub_x
+        );
+        // 走在两个摊位之间时没有人可交谈，按 A 不会弹任何面板。
+        assert_eq!(game.hub_near_stall(), None);
         game.update(
             1.0 / 60.0,
             InputState {
-                stick: (-0.9, 0.0),
+                confirm: true,
                 ..InputState::default()
             },
         );
-        assert_eq!(game.hub_focus, (start + 1) % count);
+        assert_eq!(game.panel, Panel::None);
+
+        // 走到角色摊位跟前，摊主才招呼，按 A 打开的是这一家的终端。
+        let mut frames = 0;
+        while game.hub_near_stall() != Some(1) && frames < 400 {
+            game.update(
+                1.0 / 60.0,
+                InputState {
+                    right: true,
+                    ..InputState::default()
+                },
+            );
+            frames += 1;
+        }
+        assert_eq!(game.hub_near_stall(), Some(1));
+        assert_eq!(game.hub_focus, 1);
+        assert!(game.hub_greet_t > 0.0, "walking up starts the keeper's bow");
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                confirm: true,
+                ..InputState::default()
+            },
+        );
+        assert_eq!(game.panel, Panel::Roster);
+        game.close_panel();
+
+        // 松手就停下，不会自己滑到下一个摊位。
+        let rest = game.hub_x;
+        for _ in 0..60 {
+            game.update(1.0 / 60.0, InputState::default());
+        }
+        assert!((game.hub_x - rest).abs() < 20.0);
+
+        // 营地两头有边界：能走到最右端，但走不出木板地；镜头跟着滚并停住。
+        for _ in 0..1200 {
+            game.update(
+                1.0 / 60.0,
+                InputState {
+                    right: true,
+                    ..InputState::default()
+                },
+            );
+        }
+        assert!((game.hub_x - (HUB_WORLD_W - HUB_MARGIN)).abs() < 0.01);
+        assert!((game.hub_cam() - (HUB_WORLD_W - 640.0)).abs() < 0.01);
+        for _ in 0..1200 {
+            game.update(
+                1.0 / 60.0,
+                InputState {
+                    left: true,
+                    ..InputState::default()
+                },
+            );
+        }
+        assert!((game.hub_x - HUB_MARGIN).abs() < 0.01);
+        assert_eq!(game.hub_cam(), 0.0);
     }
 
     #[test]
@@ -11071,13 +11205,16 @@ mod tests {
             (4, Panel::Save),
             (5, Panel::Options),
         ] {
-            game.hub_focus = focus;
+            // 走到这一家柜台前再按 A；站在别处按 A 已经由自由走动那条测试
+            // 证明不会弹出任何东西。
+            game.hub_x = hub_stall_spot(focus);
+            game.hub_vx = 0.0;
             game.update(1.0 / 60.0, confirm);
             assert_eq!(game.panel, panel, "stall {focus}");
             assert_eq!(game.panel_origin, Scene::Station);
             game.close_panel();
         }
-        // The hub is reached from the title, and P walks back out to it.
+        // The hub is reached from the title, and Start walks back out to it.
         game.update(
             1.0 / 60.0,
             InputState {
@@ -11101,17 +11238,23 @@ mod tests {
             },
         );
         assert_eq!(game.scene, Scene::Station);
+        assert_eq!(game.hub_near_stall(), Some(0));
         assert!(game.hub_greet_t > 0.0, "arriving starts the first bow");
 
-        // Walking to the next stall starts that keeper's bow.
+        // 走到下一家摊位跟前，那家的摊主才起身行礼；路上经过的摊位不算。
         game.hub_greet_t = 0.0;
-        game.update(
-            1.0 / 60.0,
-            InputState {
-                right_pressed: true,
-                ..InputState::default()
-            },
-        );
+        let mut frames = 0;
+        while game.hub_near_stall() != Some(1) && frames < 400 {
+            game.update(
+                1.0 / 60.0,
+                InputState {
+                    right: true,
+                    ..InputState::default()
+                },
+            );
+            frames += 1;
+        }
+        assert_eq!(game.hub_near_stall(), Some(1));
         assert_eq!(game.hub_focus, 1);
         assert!(game.hub_greet_t > 0.0, "a new stall bows again");
 
@@ -11130,7 +11273,7 @@ mod tests {
         save.kit_health = 1;
         let mut game = Game::new(save);
         game.scene = Scene::Station;
-        game.hub_focus = 0;
+        game.hub_x = hub_stall_spot(0);
         let confirm = InputState {
             confirm: true,
             interact: true,
