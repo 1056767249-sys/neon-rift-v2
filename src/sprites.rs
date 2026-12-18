@@ -12,8 +12,9 @@ use crate::actor_frames::{
 use crate::boss_frames::BOSS_COUNT;
 use crate::vendor_frames::{VENDOR_COUNT, VENDORS};
 use crate::game::{
-    BossKind, Drop, DropKind, EliteAffix, Enemy, EnemyKind, Pickup, Player, WeaponKind,
-    BOSS_BREAK_TIME, BOSS_DEATH_TIME, BOSS_POSE_TIME, PICKUP_FADE, THEME_COUNT,
+    ATTACK_ANIM, BossKind, Drop, DropKind, EliteAffix, Enemy, EnemyKind, HURT_ANIM, LAND_ANIM,
+    Pickup, Player, SKILL_ANIM, WeaponKind, BOSS_BREAK_TIME, BOSS_DEATH_TIME, BOSS_POSE_TIME,
+    PICKUP_FADE, THEME_COUNT,
 };
 use crate::loadout::Rarity;
 use raylib_sys::{
@@ -610,33 +611,194 @@ unsafe fn draw_frame(
     DrawTexturePro(texture, source, dest, Vector2 { x: 0.0, y: 0.0 }, 0.0, tint);
 }
 
-/// One-shot timers live in `game.rs`; these are the seconds of animation each
-/// covers.  The run cycle is four frames at 14 fps, so a full stride is 0.28 s.
-const HURT_ANIM: f32 = 0.30;
-const ATTACK_ANIM: f32 = 0.22;
-const SKILL_ANIM: f32 = 0.40;
+/// 主角跑动表的帧率与帧数：相位和步频都按这张表换算。
+const HERO_RUN_FPS: f32 = 14.0;
+const HERO_RUN_COUNT: f32 = 4.0;
 
-fn player_track(player: &Player) -> (&'static str, f32) {
-    if player.hurt_time > 0.0 {
-        // Two frames at 10 fps.
-        ("hit", (1.0 - player.hurt_time / HURT_ANIM).max(0.0) * 0.2)
-    } else if player.attack_time > 0.0 {
-        // Four frames at 14 fps.  This used to multiply a 0..4 progress by the
-        // track's fps again, which played the whole attack fourteen times
-        // inside 0.22 s — the character vibrated instead of swinging.
-        ("attack", (1.0 - player.attack_time / ATTACK_ANIM).max(0.0) * (4.0 / 14.0))
-    } else if player.skill_time > 0.0 {
-        // Four frames at 10 fps: exactly 0.40 s, which is the timer itself.
-        ("skill", (1.0 - player.skill_time / SKILL_ANIM).max(0.0) * SKILL_ANIM)
-    } else if !player.on_ground || player.dash_time > 0.0 {
-        // The supplied sheets have no airborne pose; the second run frame reads
-        // as a stride mid-air, which is what a platformer jump needs here.
-        ("run", 0.25)
-    } else if player.vx.abs() > 12.0 {
-        ("run", player.anim)
-    } else {
-        ("idle", player.anim)
+/// 画一帧时叠在骨子里的程序化动势：以脚底为支点的倾斜、压缩拉伸、沿
+/// 地面方向的位移。只作用于主角，敌人仍走 `draw_frame` 的纯切帧路径。
+#[derive(Clone, Copy)]
+struct FramePose {
+    dx: f32,
+    dy: f32,
+    rot: f32,
+    sx: f32,
+    sy: f32,
+}
+
+impl FramePose {
+    fn rest() -> Self {
+        Self {
+            dx: 0.0,
+            dy: 0.0,
+            rot: 0.0,
+            sx: 1.0,
+            sy: 1.0,
+        }
     }
+}
+
+/// 主角此刻播哪条轨、播到轨上的第几秒、是否把最后一帧停在计时结尾。
+///
+/// 攻击 / 技能 / 受击都只有四帧或两帧，以前用错的帧率换算，会在倒计时
+/// 快结束时绕回起手帧，读起来就是动作"闪一下又从头"。现在计时和播放
+/// 共用 `ATTACK_ANIM` 等常量，一次只播一轮并停在收势帧。
+fn player_track(player: &Player) -> (&'static str, f32, bool) {
+    let speed = player.vx.abs();
+    if player.hurt_time > 0.0 {
+        // Two frames at 10 fps; the second one holds for the rest of the
+        // 0.28 s window instead of replaying frame one.
+        let p = (1.0 - player.hurt_time / HURT_ANIM).clamp(0.0, 1.0);
+        ("hit", p * (2.0 / 10.0), true)
+    } else if player.dash_time > 0.0 {
+        ("run", player.anim, false)
+    } else if player.on_ground && speed > 12.0 {
+        // 跑动优先于射击：边跑边打时腿仍在跑循环里，后坐力和倾斜只做
+        // 叠加，不会整只人钉在站定射击的姿势上滑步。
+        ("run", player.anim, false)
+    } else if player.attack_time > 0.0 {
+        // Four frames at 16 fps across ATTACK_ANIM (0.24 s), clamped to the
+        // recovery frame instead of wrapping back into the windup.
+        let p = (1.0 - player.attack_time / ATTACK_ANIM).clamp(0.0, 1.0);
+        ("attack", p * (4.0 / 16.0), true)
+    } else if player.skill_time > 0.0 {
+        let p = (1.0 - player.skill_time / SKILL_ANIM).clamp(0.0, 1.0);
+        ("skill", p * (4.0 / 10.0), true)
+    } else if !player.on_ground {
+        // No airborne art in the supplied sheets: hold the mid-stride frame
+        // that reads as a jump and let the pose do the stretch.
+        ("run", 0.25, true)
+    } else {
+        ("idle", player.anim, false)
+    }
+}
+
+/// 从动作状态算这一帧的动势。跑动是一条双步弹跳曲线：触地压扁、腾空
+/// 拉长并前倾；起跳与下落用纵向拉伸和前后倾交代速度；落地按
+/// `land_time` 压扁回弹；射击的每一发按 `recoil` 往后一顶并让上身微仰。
+/// 所有量都相对脚底，所以角色不会离开地面。
+fn hero_pose(player: &Player, track: &str) -> FramePose {
+    let mut pose = FramePose::rest();
+    let facing = if player.facing < 0.0 { -1.0 } else { 1.0 };
+    let speed = player.vx.abs();
+
+    // 后坐力：往身后顶 2.6 px，上身微微后仰。跑动中也叠加，所以边跑
+    // 边射的枪口会一跳一跳。
+    let kick = player.recoil.clamp(0.0, 1.0);
+    if kick > 0.0 && track != "hit" {
+        pose.dx -= facing * 2.6 * kick;
+        pose.rot -= facing * 1.6 * kick;
+    }
+
+    if track == "run" && player.on_ground {
+        // 四帧循环的相位；双步频率是一个完整循环的两倍。
+        let cycle = player.anim * HERO_RUN_FPS / HERO_RUN_COUNT * std::f32::consts::TAU;
+        let step = (cycle * 2.0).cos(); // +1 触地，-1 腾空
+        let pace = (speed / 240.0).clamp(0.0, 1.6);
+        let amp = 0.65 + 0.35 * pace.min(1.0);
+        pose.dy += step * 1.5 * amp;
+        pose.sy *= 1.0 - 0.024 * step * amp;
+        pose.sx *= 1.0 + 0.012 * step * amp;
+        pose.rot += facing * (1.2 + 1.8 * (pace / 1.6).min(1.0));
+        if player.dash_time > 0.0 {
+            pose.sx *= 1.06;
+            pose.sy *= 0.94;
+            pose.rot += facing * 5.0;
+        }
+    } else if track == "run" && !player.on_ground {
+        // 空中：上升拉高，下落也略拉长一点；上升微后仰，下落微前倾。
+        let rise = (-player.vy / 560.0).clamp(0.0, 1.0);
+        let fall = (player.vy / 640.0).clamp(0.0, 1.0);
+        let stretch = 0.055 * rise + 0.02 * fall;
+        pose.sy *= 1.0 + stretch;
+        pose.sx *= 1.0 - stretch * 0.5;
+        pose.rot += facing * (2.0 * fall - 2.0 * rise);
+    } else if track == "idle" {
+        // 四帧呼吸之间补一条很浅的起伏，帧切换不再是唯一动势。
+        let breathe = (player.anim * 7.0 / 4.0 * std::f32::consts::TAU).sin();
+        pose.dy += breathe * 0.7;
+        pose.sy *= 1.0 + 0.008 * breathe;
+        pose.sx *= 1.0 - 0.004 * breathe;
+    } else if track == "hit" {
+        // 受击：短促左右抖动，配合闪白读成被打得晃了一下。
+        pose.dx += (player.hurt_time * 78.0).sin() * 1.6;
+    }
+
+    // 落地压缩在所有站地动作之上叠加（跑动落地也压）。
+    if player.land_time > 0.0 && player.on_ground {
+        let k = (player.land_time / LAND_ANIM).clamp(0.0, 1.0);
+        pose.sy *= 1.0 - 0.12 * k;
+        pose.sx *= 1.0 + 0.08 * k;
+    }
+    pose
+}
+
+/// Which local frame of a track a playback clock lands on.  Looping tracks
+/// wrap; one-shot tracks (`hold_last`) clamp at the final frame so a windup
+/// or recovery pose never flashes back to frame zero at the end of its timer.
+fn track_frame(time: f32, fps: f32, count: i32, hold_last: bool) -> i32 {
+    let count = count.max(1);
+    let raw = (time * fps).floor() as i32;
+    if hold_last {
+        raw.clamp(0, count - 1)
+    } else {
+        raw.rem_euclid(count)
+    }
+}
+
+/// 带动势的一帧：和 `draw_frame` 同一张源表，但以脚底中心为轴心旋转并
+/// 允许压缩拉伸；`hold_last` 让一次性动作停在最后一帧而不是循环。
+#[allow(clippy::too_many_arguments)]
+unsafe fn draw_frame_posed(
+    texture: Texture2D,
+    geom: (f32, f32, f32),
+    track: &Track,
+    time: f32,
+    center_x: f32,
+    bottom: f32,
+    flip: bool,
+    tint: Color,
+    scale: f32,
+    hold_last: bool,
+    pose: FramePose,
+) {
+    let (frame_w, frame_h, anchor_y) = geom;
+    let count = track.count.max(1) as i32;
+    let local = track_frame(time, track.fps, count, hold_last);
+    let index = track.start as i32 + local;
+    let width = frame_w;
+    let mut source = Rectangle {
+        x: index as f32 * width,
+        y: 0.0,
+        width,
+        height: frame_h,
+    };
+    if flip {
+        source.x += width;
+        source.width = -width;
+    }
+    let dest_w = width * scale * pose.sx;
+    let dest_h = frame_h * scale * pose.sy;
+    let anchor_px = anchor_y * scale * pose.sy;
+    let dest = Rectangle {
+        // DrawTexturePro 把 dest 的 x/y 当作轴心：换算出脚底落点后把
+        // origin 放到同一处，倾斜和压缩都会绕脚底发生。
+        x: center_x + pose.dx,
+        y: bottom + pose.dy,
+        width: dest_w,
+        height: dest_h,
+    };
+    DrawTexturePro(
+        texture,
+        source,
+        dest,
+        Vector2 {
+            x: dest_w / 2.0,
+            y: anchor_px,
+        },
+        pose.rot,
+        tint,
+    );
 }
 
 /// Actor sheets share one 224x128 frame with the feet on y=120.
@@ -680,8 +842,9 @@ pub unsafe fn draw_player(bank: &SpriteBank, player: &Player, hero: usize) {
     let texture = bank.player[hero.min(HERO_COUNT - 1)];
     let center = player.rect.x + player.rect.w / 2.0;
     let bottom = player.rect.y + player.rect.h;
-    let (name, time) = player_track(player);
+    let (name, time, hold_last) = player_track(player);
     let track = sheet.track(name);
+    let pose = hero_pose(player, name);
 
     DrawEllipse(
         center as c_int,
@@ -696,7 +859,7 @@ pub unsafe fn draw_player(bank: &SpriteBank, player: &Player, hero: usize) {
         },
     );
 
-    draw_frame(
+    draw_frame_posed(
         texture,
         GEOM_HERO,
         &track,
@@ -706,18 +869,23 @@ pub unsafe fn draw_player(bank: &SpriteBank, player: &Player, hero: usize) {
         player.facing < 0.0,
         WHITE,
         ACTOR_SCALE,
+        hold_last,
+        pose,
     );
 
-    // Dash afterimages read as motion without extra art.
+    // Dash afterimages read as motion without extra art.  残影吃同一份动势
+    // 但位置往身后拖：跑动残影不会比本体更直。
     if player.dash_time > 0.0 {
         for (i, alpha) in [70u8, 42].iter().enumerate() {
             let offset = (i as f32 + 1.0) * 10.0 * ACTOR_SCALE * -player.facing;
-            draw_frame(
+            let mut ghost = pose;
+            ghost.dx += offset;
+            draw_frame_posed(
                 texture,
                 GEOM_HERO,
                 &track,
                 time - 0.05 * (i as f32 + 1.0),
-                center + offset,
+                center,
                 bottom,
                 player.facing < 0.0,
                 Color {
@@ -727,6 +895,8 @@ pub unsafe fn draw_player(bank: &SpriteBank, player: &Player, hero: usize) {
                     a: *alpha,
                 },
                 ACTOR_SCALE,
+                hold_last,
+                ghost,
             );
         }
     }
@@ -1647,5 +1817,131 @@ mod tests {
                 seen.push((r, g, b));
             }
         }
+    }
+
+    #[test]
+    fn attack_cycle_maps_four_frames_without_wrapping() {
+        // 0.24 s 的窗口放四帧 16 fps：走完整轮应当依次落在 0..3，最后停
+        // 在收势帧而不是终点前闪回起手帧。
+        for (p, want) in [(0.0, 0), (0.26, 1), (0.51, 2), (0.76, 3), (0.99, 3), (1.0, 3)] {
+            let local = track_frame(p * (4.0 / 16.0), 16.0, 4, true);
+            assert_eq!(local, want, "attack progress {p} landed on frame {local}");
+        }
+        // 循环轨照旧绕回。
+        assert_eq!(track_frame(4.0 / 14.0, 14.0, 4, false), 0);
+        // 两帧受击在 0.28 s 窗口里停在第二帧。
+        assert_eq!(track_frame(1.0, 10.0, 2, true), 1);
+        assert_eq!(track_frame(1.0, 10.0, 2, false), 0);
+    }
+
+    #[test]
+    fn running_and_gunning_keeps_the_run_cycle() {
+        let firing = Player {
+            on_ground: true,
+            attack_time: ATTACK_ANIM * 0.5,
+            anim: 0.21,
+            ..Player::default()
+        };
+        let (name, time, hold) = player_track(&firing);
+        assert_eq!(name, "attack");
+        assert!(hold);
+        assert_eq!(
+            track_frame(time, 16.0, 4, hold),
+            2,
+            "halfway through the window should be the third pose"
+        );
+
+        // 跑动中射击：腿继续跑循环，不再钉在站定射击帧上滑步。
+        let running = Player {
+            vx: 210.0,
+            attack_time: ATTACK_ANIM * 0.5,
+            ..firing.clone()
+        };
+        let (name, time, hold) = player_track(&running);
+        assert_eq!(name, "run");
+        assert!(!hold);
+        assert_eq!(time, 0.21);
+
+        // 受击压过跑动与射击。
+        let hurt = Player {
+            hurt_time: HURT_ANIM * 0.5,
+            ..running.clone()
+        };
+        assert_eq!(player_track(&hurt).0, "hit");
+
+        // 技能帧也按窗口播完停在最后一帧。
+        let skill = Player {
+            on_ground: true,
+            skill_time: SKILL_ANIM,
+            ..Player::default()
+        };
+        let (name, _time, hold) = player_track(&skill);
+        assert_eq!(name, "skill");
+        assert!(hold);
+    }
+
+    #[test]
+    fn hero_pose_bounces_leads_recoils_and_lands() {
+        let stride = 0.25 / (HERO_RUN_FPS / HERO_RUN_COUNT);
+        let contact = Player {
+            vx: 240.0,
+            on_ground: true,
+            facing: 1.0,
+            anim: 0.0,
+            ..Player::default()
+        };
+        let passing = Player {
+            anim: stride,
+            ..contact.clone()
+        };
+        let a = hero_pose(&contact, "run");
+        let b = hero_pose(&passing, "run");
+        assert!(
+            a.dy > b.dy,
+            "contact should sit lower ({}) than the passing frame ({})",
+            a.dy,
+            b.dy
+        );
+        assert!(a.sy < b.sy, "contact squashes, passing stretches");
+        assert!(a.rot > 0.0 && b.rot > 0.0, "running right leans forward");
+        let left = Player {
+            facing: -1.0,
+            ..contact.clone()
+        };
+        assert!(hero_pose(&left, "run").rot < 0.0, "running left leans the other way");
+
+        // 后坐力往后顶、上身微仰；朝左时镜像。
+        let shot = Player {
+            facing: 1.0,
+            recoil: 1.0,
+            ..Player::default()
+        };
+        let p = hero_pose(&shot, "idle");
+        assert!(p.dx < 0.0, "recoil should push the body backwards");
+        assert!(p.rot < 0.0, "recoil should tip the torso back");
+        let left = Player {
+            facing: -1.0,
+            ..shot.clone()
+        };
+        let p = hero_pose(&left, "idle");
+        assert!(p.dx > 0.0 && p.rot > 0.0, "left-facing recoil is mirrored");
+
+        // 落地压扁变宽，围绕脚底。
+        let land = Player {
+            on_ground: true,
+            land_time: LAND_ANIM,
+            ..Player::default()
+        };
+        let p = hero_pose(&land, "idle");
+        assert!(p.sy < 1.0 && p.sx > 1.0);
+
+        // 上升拉高变窄。
+        let rise = Player {
+            on_ground: false,
+            vy: -560.0,
+            ..Player::default()
+        };
+        let p = hero_pose(&rise, "run");
+        assert!(p.sy > 1.0 && p.sx < 1.0);
     }
 }

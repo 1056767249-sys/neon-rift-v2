@@ -8,9 +8,10 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
 
 - Three screens before the first shot: a skippable boot cut-scene (signal handshake, a rift
   tearing the grid open, the wordmark), a title with 开始游戏 / 存档 / 设置, and 灾民临时聚集地 —
-  the shelter hub.  The hub is a 1920 px boardwalk camp you walk freely, not a menu grid: six
-  stalls stand along it, 地图 / 角色 / 天赋 / 商店 / 存档 / 设置, with a campfire, string lights, a
-  rest tent and sleeping rolls between them; the camera follows the hero and scrolls, and a keeper
+  the shelter hub.  The hub is a 1280 px boardwalk camp you walk freely, not a menu grid: six
+  stalls stand shoulder to shoulder along it, 地图 / 角色 / 天赋 / 商店 / 存档 / 设置, with a campfire
+  at the entrance, string lights between the counters, and a rest tent with sleeping rolls at the
+  far end; the camera follows the hero and scrolls, and a keeper
   only bows and opens their terminal once you actually walk up to that counter and press A.
   Each counter opens a terminal panel over the camp instead of pushing a menu onto a list.  The hub is
   where a run is armed: the map board shows the seven floors, the finale who holds the last one,
@@ -253,9 +254,12 @@ The project follows `gizlet/skill` at commit `2f76ee12acfa84d75ff9385fe3c80b7170
   and a 60 / 120 / 144 / 240 target frame rate.  Saving is automatic after every settlement; the
   存档 board shows the file name, the totals and a two-step 清除进度 that keeps your settings.
 - Versioned save under `GIZLET_SAVE_DIR`; echoes survive death and v1 saves migrate automatically.
-- Frame-by-frame sprite animation: every character and enemy runs a hand-authored pose track
-  (idle breath, four-frame run, jump, dash with afterimages, muzzle kick, hover, shamble, float),
-  rebuilt at runtime from slices of the cut sprites so no extra art is needed.
+- Frame-by-frame sprite animation plus procedural secondary motion: every character and enemy runs a
+  hand-authored pose track (idle breath, four-frame run, jump, dash with afterimages, muzzle kick,
+  hover, shamble, float), and the seven heroes layer a continuous two-step bounce, forward lean,
+  landing squash and per-shot recoil over those frames at 60 fps; running and gunning keeps the run
+  cycle with the kick added, so nobody slides in a frozen firing pose.  Rebuilt at runtime from
+  slices of the cut sprites so no extra art is needed.
 - HUD, hit feedback, health bars, exit prompts and A/B-first controls for R36S.
 
 ## Setup
@@ -336,7 +340,7 @@ Gizlet buttons are read through `gizlet-device-input`, which applies the player'
 | Gizlet button | Action | Default desktop key |
 | --- | --- | --- |
 | D-pad / left stick | Move and aim (the stick is analogue, so a half push walks at half pace); Up/Down picks a row in a panel or the shop | Arrow keys / WASD |
-| Left/Right | Walk freely along the 1920 px camp (continuous, the camera follows); swap character, adjust a setting; pick a card | Q / E |
+| Left/Right | Walk freely along the 1280 px camp (continuous, the camera follows); swap character, adjust a setting; pick a card | Q / E |
 | A | Jump; confirm in menus; open a stall when standing at its counter | Space, Enter, K |
 | R1 | Take the gun underfoot, or enter an open gate / shaft | E |
 | B | Fire the equipped weapon; leave the shop | Backspace, J |

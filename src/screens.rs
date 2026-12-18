@@ -9,8 +9,9 @@ use crate::actor_frames::HERO_NAMES;
 use crate::paint;
 use crate::backgrounds;
 use crate::game::{
-    self, hub_stall_x, Game, Panel, Scene, BOOT_LEN, CHAPTERS, HUB_FLOOR_Y, HUB_STATIONS,
-    HUB_WORLD_W, KIT_COUNT, KIT_STOCK_MAX, LAMP_COUNT, LAMPS, NODE_COUNT, PANEL_SAVE_PAGES,
+    self, hub_stall_x, Game, Panel, Scene, BOOT_LEN, CHAPTERS, HUB_FIRE_X, HUB_FLOOR_Y,
+    HUB_STATIONS, HUB_TENT_X, HUB_WORLD_W, KIT_COUNT, KIT_STOCK_MAX, LAMP_COUNT, LAMPS,
+    NODE_COUNT, PANEL_SAVE_PAGES,
 };
 use crate::talents;
 use crate::palette::{
@@ -376,10 +377,10 @@ unsafe fn draw_title_hero(game: &Game) {
 
 // ----------------------------------------------------------------- hub ----
 
-/// 灾民临时聚集地: a 1920 px boardwalk camp you walk through freely.  Six
-/// stalls stand along it; the camera follows the hero and scrolls with them,
-/// and a keeper only greets and opens their terminal once the hero actually
-/// walks up to the counter.
+/// 灾民临时聚集地: a 1280 px boardwalk camp you walk through freely.  Six
+/// stalls stand shoulder to shoulder along it; the camera follows the hero
+/// and scrolls with them, and a keeper only greets and opens their terminal
+/// once the hero actually walks up to the counter.
 pub unsafe fn draw_hub(game: &Game) {
     let cam = game.hub_cam();
     backgrounds::draw_sheet(&assets().backgrounds, 0, game.time, 48.0 + cam);
@@ -480,7 +481,9 @@ pub unsafe fn draw_hub(game: &Game) {
 /// 灯串：相邻两家摊位之间挂一条，皮线垂一点弧，灯泡按布色轮着亮。
 unsafe fn draw_string_lights(x0: f32, x1: f32, y: f32, time: f32, cam: f32) {
     let bulbs = [YELLOW, CYAN, MAGENTA, ORANGE, GREEN];
-    let n = ((x1 - x0) / 16.0) as i32;
+    // 摊位排紧后两家之间只剩 60 px 的皮线：每 10 px 分一段、每 20 px
+    // 挂一只灯泡，窄过道里也看得到整串灯而不是孤零零一颗。
+    let n = ((x1 - x0) / 10.0).round().max(2.0) as i32;
     let mut px = x0;
     let mut py = y;
     for k in 1..=n {
@@ -503,8 +506,7 @@ unsafe fn draw_string_lights(x0: f32, x1: f32, y: f32, time: f32, cam: f32) {
     }
 }
 
-/// 营地正中的休息帐篷：A 字帆布、暖光帘口、一面小旗。它搭在第三、四家
-/// 摊位之间的空地上，是这片木板地为什么能叫「休息场所」的答案。
+/// 营地右端的休息帐篷：A 字帆布、暖光帘口，门口一人宽。
 unsafe fn draw_tent(x: f32, time: f32) {
     let base = HUB_FLOOR_Y;
     // 拉绳与地钉。
@@ -623,7 +625,8 @@ unsafe fn draw_camp_crate(x: f32, y: f32, w: f32, h: f32, kind: usize) {
 }
 
 /// 营地布景（世界坐标）：灯串、休息帐篷、篝火、货箱与铁桶。帐篷与篝火
-/// 都在摊位背后一层的深度上，地板随后盖住它们的底边。
+/// 都在摊位背后一层的深度上，地板随后盖住它们的底边。摊位排紧之后，
+/// 帐篷收在右端、篝火守在左端，货箱只塞进摊位之间的窄缝里。
 unsafe fn draw_shelter_props(time: f32, cam: f32) {
     // 相邻摊位之间的灯串。
     for i in 0..HUB_STATIONS.len().saturating_sub(1) {
@@ -635,30 +638,31 @@ unsafe fn draw_shelter_props(time: f32, cam: f32) {
         draw_string_lights(x0, x1, 212.0 + (i % 2) as f32 * 4.0, time, cam);
     }
 
-    // 正中的休息帐篷（第三、四家之间）。
-    let tx = 960.0;
+    // 右端的休息帐篷。
+    let tx = HUB_TENT_X;
     if tx + 140.0 > cam && tx - 140.0 < cam + 640.0 {
         draw_tent(tx - cam, time);
     }
 
-    // 入口左侧的篝火。
-    let fx = 68.0 - cam;
+    // 左端入口旁的篝火。
+    let fx = HUB_FIRE_X - cam;
     if fx > -70.0 && fx < 700.0 {
         draw_campfire(fx, HUB_FLOOR_Y - 6.0, time);
     }
 
-    // 货箱、铁皮盒、铁桶：沿营地一路摆过去，说明这里一直有人住。
+    // 货箱、铁皮盒、铁桶：塞在摊位之间的过道与营地两头。
     for (wx, wy, ww, wh, kind) in [
-        (128.0, 398.0, 26.0, 26.0, 0u8),
-        (154.0, 408.0, 20.0, 16.0, 1),
-        (350.0, 402.0, 26.0, 22.0, 0),
-        (378.0, 410.0, 18.0, 14.0, 1),
-        (612.0, 406.0, 22.0, 18.0, 2),
-        (1318.0, 400.0, 26.0, 24.0, 0),
-        (1346.0, 409.0, 18.0, 15.0, 1),
-        (1560.0, 402.0, 22.0, 22.0, 2),
-        (1852.0, 398.0, 28.0, 26.0, 0),
-        (1880.0, 410.0, 18.0, 14.0, 1),
+        (160.0, 400.0, 26.0, 24.0, 0u8),
+        (188.0, 410.0, 16.0, 14.0, 1),
+        (316.0, 402.0, 24.0, 22.0, 0),
+        (342.0, 411.0, 16.0, 13.0, 2),
+        (468.0, 404.0, 22.0, 20.0, 0),
+        (766.0, 402.0, 24.0, 22.0, 2),
+        (792.0, 410.0, 16.0, 14.0, 1),
+        (906.0, 398.0, 28.0, 26.0, 0),
+        (936.0, 406.0, 22.0, 20.0, 1),
+        (1198.0, 402.0, 24.0, 22.0, 0),
+        (1226.0, 410.0, 18.0, 14.0, 1),
     ] {
         let sx = wx - cam;
         if sx + ww < -4.0 || sx > 644.0 {
@@ -668,11 +672,11 @@ unsafe fn draw_shelter_props(time: f32, cam: f32) {
     }
 }
 
-/// 地板上的生活痕迹：帐篷前的花毯、篝火边摊开的睡袋、几片纸屑。这些
-/// 要等木地板铺好之后才画，所以它们真的"落在地上"。
+/// 地板上的生活痕迹：帐篷前的花毯、篝火边的垫子、帐篷口两条铺盖、几片
+/// 纸屑。这些要等木地板铺好之后才画，所以它们真的"落在地上"。
 unsafe fn draw_floor_dressing(cam: f32) {
     // 帐篷口的花毯与入口篝火边的小垫子。
-    for (wx, half, c) in [(960.0_f32, 52.0_f32, MAGENTA), (68.0, 32.0, CYAN)] {
+    for (wx, half, c) in [(HUB_TENT_X, 52.0_f32, MAGENTA), (HUB_FIRE_X, 32.0, CYAN)] {
         let sx = wx - cam;
         if sx + half < -10.0 || sx - half > 650.0 {
             continue;
@@ -689,8 +693,8 @@ unsafe fn draw_floor_dressing(cam: f32) {
             );
         }
     }
-    // 篝火边的两条铺盖：卷起的睡袋与一只枕头。
-    for (wx, c) in [(128.0_f32, CYAN), (164.0, MAGENTA)] {
+    // 帐篷口的两条铺盖：卷起的睡袋与一只枕头。
+    for (wx, c) in [(HUB_TENT_X - 30.0, CYAN), (HUB_TENT_X + 42.0, MAGENTA)] {
         let sx = wx - cam;
         if sx + 46.0 < 0.0 || sx - 46.0 > 640.0 {
             continue;
@@ -705,19 +709,20 @@ unsafe fn draw_floor_dressing(cam: f32) {
     }
     // 木屑与纸片。
     for (wx, dy, w, c) in [
-        (86.0_f32, 14.0_f32, 5.0_f32, GRID),
-        (152.0, 17.0, 3.0, MUTED),
-        (268.0, 13.0, 6.0, GRID),
-        (352.0, 18.0, 4.0, MUTED),
-        (446.0, 14.0, 5.0, GRID),
-        (556.0, 17.0, 3.0, MUTED),
-        (700.0, 15.0, 4.0, GRID),
-        (906.0, 14.0, 3.0, MUTED),
-        (1032.0, 18.0, 5.0, GRID),
-        (1210.0, 14.0, 4.0, MUTED),
-        (1470.0, 17.0, 4.0, GRID),
-        (1690.0, 15.0, 3.0, MUTED),
-        (1888.0, 18.0, 5.0, GRID),
+        (24.0_f32, 14.0_f32, 5.0_f32, GRID),
+        (88.0, 17.0, 3.0, MUTED),
+        (170.0, 13.0, 6.0, GRID),
+        (250.0, 18.0, 4.0, MUTED),
+        (330.0, 14.0, 5.0, GRID),
+        (420.0, 17.0, 3.0, MUTED),
+        (520.0, 15.0, 4.0, GRID),
+        (640.0, 14.0, 5.0, GRID),
+        (730.0, 17.0, 3.0, MUTED),
+        (840.0, 14.0, 4.0, MUTED),
+        (884.0, 18.0, 5.0, GRID),
+        (1020.0, 16.0, 3.0, MUTED),
+        (1160.0, 18.0, 5.0, GRID),
+        (1250.0, 14.0, 4.0, MUTED),
     ] {
         let sx = wx - cam;
         if sx + w < 0.0 || sx > 640.0 {

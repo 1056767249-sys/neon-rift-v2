@@ -177,23 +177,30 @@ pub const HUB_STATIONS: [(&str, Panel, &str); 6] = [
 /// keeper settles back into their idle loop afterwards.
 pub const HUB_GREET_LEN: f32 = 0.8;
 
-/// 聚集地是一整条能自由走动的营地，不是一屏六格的菜单。营地宽三屏，
-/// 六个摊位沿木板地排开，镜头跟着角色滚；走到摊位跟前才会招呼你。
-pub const HUB_WORLD_W: f32 = 1920.0;
+/// 聚集地是一整条能自由走动的营地，不是一屏六格的菜单。营地宽两屏，
+/// 六个摊位像霓虹深渊的据点那样挨着排成一排，镜头跟着角色滚；走到
+/// 摊位跟前才会招呼你。
+pub const HUB_WORLD_W: f32 = 1280.0;
 /// 营地地板线：脚底就落在这条线上。
 pub const HUB_FLOOR_Y: f32 = 424.0;
-/// 第一个摊位（地图）的中心，其余每隔 `HUB_STALL_GAP` 一个。
-pub const HUB_STALL_X0: f32 = 210.0;
-pub const HUB_STALL_GAP: f32 = 300.0;
+/// 第一个摊位（地图）的中心，其余每隔 `HUB_STALL_GAP` 一个。摊位背板
+/// 宽 80 px，148 px 的中心距只留下 68 px 的过道，六家挨着才像一条营地
+/// 街，而不是散在三屏空地上。
+pub const HUB_STALL_X0: f32 = 112.0;
+pub const HUB_STALL_GAP: f32 = 148.0;
 /// 站在摊位中心左侧多远处说话：柜台正中是招牌与摊主，主角站在柜台左
 /// 半边，两个人才不会叠在一起。
 pub const HUB_TALK_SPOT: f32 = 24.0;
 /// 站在说话点两侧多近才算「到了柜台前」。
 pub const HUB_REACH: f32 = 30.0;
 /// 营地里散步的速度；不冲刺、不战斗，就是随便走走。
-pub const HUB_WALK_SPEED: f32 = 165.0;
+pub const HUB_WALK_SPEED: f32 = 185.0;
 /// 营地两端留出的边距，角色不会走出木台。
-pub const HUB_MARGIN: f32 = 36.0;
+pub const HUB_MARGIN: f32 = 30.0;
+/// 营地右端的休息帐篷与左端的篝火：摊位排紧之后，装饰挪到两头，中间
+/// 的过道留给自由走动。
+pub const HUB_TENT_X: f32 = 1070.0;
+pub const HUB_FIRE_X: f32 = 36.0;
 
 pub fn hub_stall_x(index: usize) -> f32 {
     HUB_STALL_X0 + index as f32 * HUB_STALL_GAP
@@ -2968,6 +2975,8 @@ pub struct Player {
     pub attack_time: f32,
     pub skill_time: f32,
     pub hurt_time: f32,
+    /// 落地后的回弹倒计时（秒）：起跳落回地面那一下压扁一点再弹回来。
+    pub land_time: f32,
 }
 
 impl Default for Player {
@@ -2997,6 +3006,7 @@ impl Default for Player {
             attack_time: 0.0,
             skill_time: 0.0,
             hurt_time: 0.0,
+            land_time: 0.0,
         }
     }
 }
@@ -3303,6 +3313,15 @@ const MAX_PICKUPS: usize = 3;
 /// 的动势，所以取 0.34：约 1.7 秒一循环，比原来慢一半以上，站着不动
 /// 不再像在抖。菜单里的角色也用这一条，和局内是同一个呼吸。
 pub const IDLE_RATE: f32 = 0.34;
+
+/// 主角动作的时长（秒）。攻击、技能、受击表都只有四帧或两帧，这里按各自
+/// 帧率把一轮播满：状态倒计时与绘制共用一个数，帧不会在倒计时结束前
+/// 绕回起手帧，也不会在倒计时之后还停在最后一帧。落地压缩同样按这个
+/// 时长回弹。
+pub const ATTACK_ANIM: f32 = 0.24;
+pub const SKILL_ANIM: f32 = 0.40;
+pub const HURT_ANIM: f32 = 0.28;
+pub const LAND_ANIM: f32 = 0.16;
 
 pub const PICKUP_LIFE: f32 = 20.0;
 /// The last stretch of that life is spent blinking, so leaving a good gun
@@ -6091,7 +6110,7 @@ pub fn start_wave(&mut self) {
     /// Shelter hub: the hero walks between six stalls instead of picking from
     /// one long list, so 地图 / 角色 / 天赋 / 商店 / 存档 / 设置 all read as
     /// places in the camp rather than menu rows.
-    /// 镜头位置：跟着角色在 1920 px 宽的营地里滚，走到两端就停。
+    /// 镜头位置：跟着角色在 1280 px 宽的营地里滚，走到两端就停。
     pub fn hub_cam(&self) -> f32 {
         hub_camera(self.hub_x)
     }
@@ -6145,7 +6164,7 @@ pub fn start_wave(&mut self) {
         }
         let speed = self.hub_vx.abs();
         let stride = if speed > 12.0 {
-            (speed / 240.0).clamp(0.45, 1.55)
+            (speed / 200.0).clamp(0.5, 1.45)
         } else {
             IDLE_RATE
         };
@@ -6431,6 +6450,7 @@ pub fn start_wave(&mut self) {
         p.hurt_time = (p.hurt_time - dt).max(0.0);
         p.dash_cd = (p.dash_cd - dt).max(0.0);
         p.dash_time = (p.dash_time - dt).max(0.0);
+        p.land_time = (p.land_time - dt).max(0.0);
         p.skill_cd = (p.skill_cd - dt).max(0.0);
         p.fire_cd = (p.fire_cd - dt).max(0.0);
 
@@ -6554,6 +6574,9 @@ pub fn start_wave(&mut self) {
         p.rect.x += p.vx * dt;
         p.rect.y += p.vy * dt;
         p.rect.x = p.rect.x.clamp(0.0, WORLD_W - p.rect.w);
+        // 起跳那一帧已经把 on_ground 关掉了，所以只有真从空中落回平台
+        // 才触发落地压缩；贴着地面走时这个值一直是 true。
+        let was_ground = p.on_ground;
         p.on_ground = false;
 
         if p.vy >= 0.0 {
@@ -6568,6 +6591,11 @@ pub fn start_wave(&mut self) {
                     p.rect.y = platform.rect.y - p.rect.h;
                     p.vy = 0.0;
                     p.on_ground = true;
+                    // 落地压缩：从空中落下来压一下再弹回去，和脚下的灰
+                    // 一起把重量交代清楚。
+                    if !was_ground && fall > 160.0 {
+                        p.land_time = LAND_ANIM;
+                    }
                     // 硬着陆：两侧各一撮灰，落地有重量。
                     if fall > 420.0 {
                         let fx = p.rect.x + p.rect.w * 0.5;
@@ -6601,14 +6629,18 @@ pub fn start_wave(&mut self) {
         let stride = if self.player.dash_time > 0.0 {
             1.7
         } else if self.player.on_ground && speed > 12.0 {
-            (speed / 240.0).clamp(0.45, 1.55)
+            // 步频跟地面速度走并把上限收到 1.45 倍：冲刺叠满时四帧循环
+            // 也不会转成电风扇，同时中速就已有清楚的跑步节奏。
+            (speed / 210.0).clamp(0.5, 1.45)
         } else if self.player.on_ground {
             IDLE_RATE
         } else {
             0.0
         };
         self.player.anim += dt * stride;
-        self.player.recoil = (self.player.recoil - dt * 4.5).max(0.0);
+        // 后坐力 0.11 s 收完：单发看得见枪身回弹，连射时又不会一直顶在
+        // 满值上变成恒定后仰。
+        self.player.recoil = (self.player.recoil - dt * 9.0).max(0.0);
 
         // Footfall dust keeps the run readable even when the legs are hidden
         // behind a platform.
@@ -6958,7 +6990,12 @@ pub fn start_wave(&mut self) {
             .max(0.05)
         };
         self.player.recoil = 1.0;
-        self.player.attack_time = 0.22;
+        // 连射时让一轮攻击动作先播完：每发都把 attack_time 拨回 0.22 会让
+        // 四帧表不停跳回起手帧，枪像在抖。只有上一轮走完（包括慢枪单发）
+        // 才开新一轮；中间每一发仍然各自给一次后坐力。
+        if self.player.attack_time <= 0.0 {
+            self.player.attack_time = ATTACK_ANIM;
+        }
         // Slow guns get the low, heavy shot; the fast ones a short click.
         crate::audio::play(if weapon.cooldown() >= 0.28 {
             Sfx::ShootHeavy
@@ -6991,7 +7028,7 @@ pub fn start_wave(&mut self) {
         };
         self.player.skill_cd = cd;
         self.player.skill_cd_max = cd;
-        self.player.skill_time = 0.40;
+        self.player.skill_time = SKILL_ANIM;
         let cx = self.player.rect.x + self.player.rect.w / 2.0;
         let cy = self.player.rect.y + self.player.rect.h * 0.46;
         self.shake = self.shake.max(5.0);
@@ -8485,7 +8522,7 @@ pub fn start_wave(&mut self) {
         // pack crowding in, 0.75 s could expire while the hero was still inside
         // the same three bodies.
         self.player.invuln = if phantom { 2.2 } else { 0.95 };
-        self.player.hurt_time = 0.30;
+        self.player.hurt_time = HURT_ANIM;
         self.player.vx = -self.player.facing * 120.0;
         self.player.vy = -140.0;
         self.fx_burst(
@@ -9868,6 +9905,105 @@ mod tests {
         game.update(1.0 / 60.0, InputState { skill: true, ..InputState::default() });
         assert_eq!(game.enemies[0].hp, hp_before - 1);
         assert!(game.player.skill_cd > 0.0);
+    }
+
+    #[test]
+    fn the_six_stalls_sit_shoulder_to_shoulder() {
+        // 营地收成两屏、摊位中心距收到 148 px：六家摊像霓虹深渊的据点
+        // 那样挨着排，走到旁边就能谈下一家，不再隔着大段空地。
+        assert!(HUB_WORLD_W <= 1280.0);
+        assert!(HUB_STALL_GAP <= 160.0);
+        for i in 0..HUB_STATIONS.len() - 1 {
+            let gap = hub_stall_x(i + 1) - hub_stall_x(i);
+            assert!((gap - HUB_STALL_GAP).abs() < 0.01);
+            // 两家背板各宽 80 px，之间仍要留出过道。
+            assert!(gap > 80.0, "stall boards overlap");
+        }
+        // 篝火、第一家、最后一家与右端帐篷依次排开，互不压住。
+        assert!(HUB_FIRE_X + 20.0 < hub_stall_x(0) - 40.0);
+        let last = hub_stall_x(HUB_STATIONS.len() - 1) + 40.0;
+        assert!(last < HUB_TENT_X - 116.0, "the tent sits on the last stall");
+        assert!(HUB_TENT_X + 116.0 < HUB_WORLD_W, "the tent hangs off the camp");
+    }
+
+    #[test]
+    fn landing_from_a_jump_squashes_then_recovers() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.load_floor(0, NodeKind::Combat);
+        game.enemies.clear();
+        for _ in 0..30 {
+            game.update(1.0 / 60.0, InputState::default());
+        }
+        assert!(game.player.on_ground, "the hero never settled on the floor");
+
+        game.update(
+            1.0 / 60.0,
+            InputState {
+                jump: true,
+                ..InputState::default()
+            },
+        );
+        assert!(!game.player.on_ground);
+        assert_eq!(game.player.land_time, 0.0, "takeoff must not squash");
+
+        let mut frames = 0;
+        while !game.player.on_ground && frames < 240 {
+            game.update(1.0 / 60.0, InputState::default());
+            frames += 1;
+        }
+        assert!(frames > 1, "the jump should carry the hero off the ground");
+        assert!(game.player.on_ground, "the hero never landed");
+        assert!(
+            game.player.land_time > 0.0,
+            "landing from a jump should start the squash"
+        );
+        // 站着走两步不会重新触发落地压缩。
+        let land = game.player.land_time;
+        for _ in 0..4 {
+            game.update(1.0 / 60.0, InputState::default());
+        }
+        assert!(game.player.land_time < land);
+        for _ in 0..40 {
+            game.update(1.0 / 60.0, InputState::default());
+        }
+        assert_eq!(game.player.land_time, 0.0, "the squash should ease back out");
+    }
+
+    #[test]
+    fn sustained_fire_runs_one_attack_cycle_at_a_time() {
+        let mut game = Game::new(SaveData::default());
+        game.start_run();
+        game.enemies.clear();
+        game.bullets.clear();
+        game.gun = Roll::stock(WeaponKind::Pulse);
+        game.player.fire_cd = 0.0;
+        let mut shots = 0;
+        let mut restarts = 0;
+        let mut prev = game.player.attack_time;
+        for _ in 0..45 {
+            let before = game.player.fire_cd;
+            game.update(
+                1.0 / 60.0,
+                InputState {
+                    fire: true,
+                    ..InputState::default()
+                },
+            );
+            if game.player.fire_cd > before + 0.1 {
+                shots += 1;
+            }
+            if game.player.attack_time > prev + 0.001 {
+                restarts += 1;
+            }
+            prev = game.player.attack_time;
+        }
+        assert!(shots >= 2, "holding the trigger only fired {shots} shots");
+        assert!(
+            restarts < shots,
+            "attack animation restarted on every shot ({restarts}/{shots})"
+        );
+        assert!(restarts >= 1, "a sustained burst should still cycle the attack");
     }
 
     #[test]
